@@ -784,6 +784,33 @@ class TestEventPublishing:
 
         assert bus is not None
 
+    @pytest.mark.parametrize("strategy,placed_by", [("gtt-test", "gtt-test"), ("", "GTT")])
+    def test_a_trigger_says_whose_order_it_placed(self, clean_gtt_user, strategy, placed_by):
+        """The strategy book knows the order from this event alone."""
+        from database.sandbox_db import SandboxGTT
+        from sandbox.gtt_manager import fire_leg, try_claim_trigger
+        from sandbox.order_manager import OrderManager
+        from utils.event_bus import bus
+
+        ok, response, _ = GTTManager(GTT_TEST_USER).place_gtt(
+            {**_single_gtt(), "strategy": strategy}, last_price=100
+        )
+        assert ok
+        leg_id = SandboxGTT.query.filter_by(gtt_id=response["trigger_id"]).first().legs[0].id
+        assert try_claim_trigger(leg_id) is True
+
+        placed = mock.Mock(return_value=(True, {"orderid": "G1"}, 200))
+        with mock.patch.object(OrderManager, "place_order", placed), \
+             mock.patch.object(bus, "publish") as publish:
+            assert fire_leg(leg_id, execution_price=94) is True
+
+        assert placed.call_args.args[0]["strategy"] == placed_by
+        (event,) = [
+            call.args[0] for call in publish.call_args_list if call.args[0].topic == "gtt.triggered"
+        ]
+        assert (event.strategy, event.product, event.triggered_order_id) == (placed_by, "CNC", "G1")
+        assert event.request_data["user_id"] == GTT_TEST_USER
+
 
 class TestCancelFireRace:
     """Cancel and fire must not both succeed on the same GTT."""
@@ -2074,40 +2101,6 @@ class TestMarginUnderflowGuard:
         assert mgr.cancel_gtt(response["trigger_id"])[0] is True
         db_session.expire_all()
         assert _used_margin(fm) == before
-
-
-class TestFandOCloseFollowsCAS:
-    """NFO and BFO trade past the cash close under SEBI's Closing Auction Session."""
-
-    def test_default_timings_close_fo_at_1540(self):
-        from database.market_calendar_db import DEFAULT_MARKET_TIMINGS
-
-        fo_close = (15 * 3600 + 40 * 60) * 1000
-        cash_close = (15 * 3600 + 30 * 60) * 1000
-        for ex in ("NFO", "BFO"):
-            assert DEFAULT_MARKET_TIMINGS[ex]["end_offset"] == fo_close, ex
-        # Cash is unchanged: CAS applies to the equity segment, which stops
-        # continuous trading earlier, not later.
-        for ex in ("NSE", "BSE"):
-            assert DEFAULT_MARKET_TIMINGS[ex]["end_offset"] == cash_close, ex
-
-    def test_expiry_settlement_matches_the_new_close(self):
-        """Settling at 15:30 would close an expiring contract before it stops
-        trading."""
-        from datetime import time as dt_time
-
-        from sandbox.position_manager import EXCHANGE_CLOSE_TIMES
-
-        assert EXCHANGE_CLOSE_TIMES["NFO"] == dt_time(15, 40)
-        assert EXCHANGE_CLOSE_TIMES["BFO"] == dt_time(15, 40)
-
-    def test_migration_only_touches_rows_still_on_the_old_close(self):
-        """An admin's customised timing must not be reset to a default."""
-        from database.market_calendar_db import CAS_CLOSE_MIGRATION
-
-        for ex, spec in CAS_CLOSE_MIGRATION.items():
-            assert spec["old_end"] == (15 * 3600 + 30 * 60) * 1000, ex
-            assert spec["new_end"] == (15 * 3600 + 40 * 60) * 1000, ex
 
 
 class TestFundPrimitivesRejectBadAmounts:

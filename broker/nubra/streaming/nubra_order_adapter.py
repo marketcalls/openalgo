@@ -2,29 +2,24 @@
 Nubra order-update adapter — realtime order/trade events over the
 notifications WebSocket stream.
 
-Docs: broker-api-docs/nubra-api-rest-api-v3-llm-builder.md, "Realtime Order
-Updates" section.
-Endpoint: discovered per-session from GET /userinfo -> env_info.user_ws_url
-(the URL is environment specific, so it must not be hardcoded). Falls back to
-NUBRA_ORDER_WS_URL, then to the UAT endpoint.
-Auth: Bearer session token + x-device-id headers (same convention as
-broker/nubra/api/nubrawebsocket.py), then a post-open text handshake:
-    subscribe <session_token> notifications notification
+Docs: "Realtime Order Updates" in Nubra's REST API V3 documentation.
+Endpoint: read from GET /userinfo -> env_info.order_service_ws_url before every
+connection. It is environment specific, so it is never hardcoded.
+Auth: the session token in the address, then a text handshake after the open:
+    subscribe <session_token> direct_intent notification
 
 Payloads are binary protobuf: an outer google.protobuf.Any whose value is an
 inner Any whose type_url ends with "NubraToClientIntentUpdate". That message
-is NOT part of the in-tree broker/nubra/protos (only REST's
-NubraOrderRequest/Response are), so this adapter decodes the wire format
+is published in Nubra's documentation only, so this adapter decodes the wire format
 directly with a minimal varint/length-delimited walker — extracting only the
-fields OpenAlgo needs. Prices arrive in paise (÷100, matching
-nubrawebsocket.py's convention).
+fields OpenAlgo needs. Prices arrive in paise (÷100).
 """
 
-import os
+from urllib.parse import urlencode
 
 from google.protobuf.any_pb2 import Any as ProtoAny
 
-from broker.nubra.api.auth_api import get_ws_urls
+from broker.nubra.api.auth_api import get_env_info
 from broker.nubra.mapping.order_data import resolve_instrument
 from broker.nubra.mapping.transform_data import map_exchange
 from database.auth_db import get_auth_token
@@ -32,8 +27,6 @@ from utils.logging import get_logger
 from websocket_proxy.order_adapter import BaseOrderUpdateAdapter
 
 logger = get_logger(__name__)
-
-NUBRA_ORDER_WS_URL_DEFAULT = "wss://uatapi.nubra.io/ws"
 
 # NubraIntentOrderStatus enum -> OpenAlgo's lowercase order_status vocabulary.
 # GTE (good-till-triggered) is a still-armed working order -> "open".
@@ -123,34 +116,24 @@ class NubraOrderUpdateAdapter(BaseOrderUpdateAdapter):
         super().__init__(broker_name="nubra", user_id=user_id)
         self.session_token = session_token
         self.device_id = device_id
-        self._ws_url = None
 
     def get_ws_url(self) -> str:
-        """
-        Resolve the order-update stream URL for this session.
+        """The order-update address for this session, with its token.
 
-        Nubra publishes it per environment via GET /userinfo, so ask the API
-        first and only fall back to a configured/default endpoint if that call
-        fails. Resolved once per adapter, then reused across reconnects.
+        Raises:
+            ConnectionError: Nubra gave no address. The connection is tried again later.
         """
-        if self._ws_url is None:
-            user_ws_url, _market_ws_url = get_ws_urls(self.session_token, self.device_id)
-            if user_ws_url:
-                self.logger.info(f"Nubra order WS URL from /userinfo: {user_ws_url}")
-            self._ws_url = user_ws_url or os.getenv(
-                "NUBRA_ORDER_WS_URL", NUBRA_ORDER_WS_URL_DEFAULT
-            )
-        return self._ws_url
+        url = get_env_info(self.session_token, self.device_id).get("order_service_ws_url")
+        if not url:
+            raise ConnectionError("Nubra did not give an address for order updates")
+        return f"{url}?{urlencode({'token': self.session_token})}"
 
-    def get_headers(self):
-        return {
-            "Authorization": f"Bearer {self.session_token}",
-            "x-device-id": self.device_id,
-        }
+    def get_headers(self) -> dict | None:
+        return None
 
     def on_open_extra(self, ws) -> None:
-        ws.send(f"subscribe {self.session_token} notifications notification")
-        self.logger.info("Sent Nubra notifications subscribe")
+        ws.send(f"subscribe {self.session_token} direct_intent notification")
+        self.logger.debug("Subscribed to Nubra order updates")
 
     def normalize(self, raw_message):
         # Text frames are handshake acks / errors ("Invalid Token" -> the

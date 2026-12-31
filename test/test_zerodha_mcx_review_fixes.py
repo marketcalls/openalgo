@@ -16,11 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from broker.zerodha.mapping.mcx_contract_size import (
-    MCX_SIZE_REVISIONS,
-    McxQuantityError,
-    get_contract_size,
-)
+from broker.zerodha.mapping.mcx_contract_size import McxQuantityError
+from utils.mcx_contracts import MCX_SIZE_REVISIONS, get_contract_size
 
 
 class TestExpiryTransition:
@@ -109,7 +106,6 @@ class TestMasterContractIsAuthoritative:
         def boom(symbol, exchange):
             raise RuntimeError("no application context")
 
-        monkeypatch.setattr(mcx, "get_contract_size", get_contract_size)
         monkeypatch.setattr(
             "database.token_db_enhanced.get_symbol_info",
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no app context")),
@@ -680,10 +676,7 @@ class TestQuotationMultiplierResolvesTheFullRoot:
 
     def test_every_override_names_a_real_underlying(self):
         """An override for a root that does not exist can never fire."""
-        from broker.zerodha.mapping.mcx_contract_size import (
-            MCX_CONTRACT_SIZES,
-            MCX_QUOTATION_MULTIPLIERS,
-        )
+        from utils.mcx_contracts import MCX_CONTRACT_SIZES, MCX_QUOTATION_MULTIPLIERS
 
         unknown = set(MCX_QUOTATION_MULTIPLIERS) - set(MCX_CONTRACT_SIZES)
         assert not unknown, f"quotation multipliers for unknown roots: {sorted(unknown)}"
@@ -720,7 +713,7 @@ class TestMultiplierCommentsMatchTheirValues:
         import re
 
         src = pathlib.Path(
-            "broker/zerodha/mapping/mcx_contract_size.py"
+            "utils/mcx_contracts.py"
         ).read_text(encoding="utf-8")
         block = src.split("MCX_QUOTATION_MULTIPLIERS: dict[str, int] = {")[1].split("}")[0]
         rows = []
@@ -731,7 +724,7 @@ class TestMultiplierCommentsMatchTheirValues:
         return rows
 
     def test_every_override_is_annotated(self):
-        from broker.zerodha.mapping.mcx_contract_size import MCX_QUOTATION_MULTIPLIERS
+        from utils.mcx_contracts import MCX_QUOTATION_MULTIPLIERS
 
         assert len(self._annotations()) == len(MCX_QUOTATION_MULTIPLIERS)
 

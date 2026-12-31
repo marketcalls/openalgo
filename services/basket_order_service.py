@@ -16,6 +16,7 @@ from utils.constants import (
     VALID_PRODUCT_TYPES,
 )
 from utils.event_bus import bus
+from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
 
 # Initialize logger
@@ -134,9 +135,11 @@ def place_single_order(
     Returns:
         Order result dictionary
     """
+    unanswered: list[str] = []
     try:
         # Place the order
-        res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
+        with watch_for_unanswered_writes() as unanswered:
+            res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
 
         if res.status == 200:
             # No per-order event emission - a summary event is emitted at the end of all orders.
@@ -155,6 +158,8 @@ def place_single_order(
                 if isinstance(response_data, dict)
                 else "Failed to place order"
             )
+            if unanswered:
+                message = UNANSWERED_ORDER_MESSAGE
             return {"symbol": order_data["symbol"], "status": "error", "message": message}
 
     except BrokerBusyError as e:
@@ -172,7 +177,9 @@ def place_single_order(
         return {
             "symbol": order_data.get("symbol", "Unknown"),
             "status": "error",
-            "message": "Failed to place order due to internal error",
+            "message": UNANSWERED_ORDER_MESSAGE
+            if unanswered
+            else "Failed to place order due to internal error",
         }
 
 
@@ -424,10 +431,11 @@ def place_basket_order(
     # Case 1: API-based authentication
     if api_key and not (auth_token and broker):
         # Check if order should be routed to Action Center (semi-auto mode)
-        from services.order_router_service import queue_order, should_route_to_pending
+        from services.order_router_service import hold_for_approval
 
-        if should_route_to_pending(api_key, "basketorder"):
-            return queue_order(api_key, original_data, "basketorder")
+        held = hold_for_approval(api_key, original_data, "basketorder")
+        if held is not None:
+            return held
 
         AUTH_TOKEN, broker_name = get_auth_token_broker(api_key)
         if AUTH_TOKEN is None:

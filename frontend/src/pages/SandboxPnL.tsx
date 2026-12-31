@@ -1,86 +1,36 @@
-import { Activity, Briefcase, Calendar, Download, Package, Settings } from 'lucide-react'
+import { ChevronRight, Download, Receipt } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { type Figure, FigureLine, StatStrip } from '@/components/sandbox/PnLSummary'
+import { DailyView, HoldingsView, PositionsView, TradesView } from '@/components/sandbox/PnLViews'
+import { getPnLColor, type SandboxData, type Summary } from '@/components/sandbox/pnlTypes'
+import { SandboxBand, SandboxBandText, SandboxSectionNav } from '@/components/sandbox/SandboxParts'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  FIGURE,
+  INSET,
+  MICRO,
+  RULE,
+  SEGMENTED_LIST,
+  SEGMENTED_TRIGGER,
+} from '@/components/sandbox/sandboxLook'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { moneyOf } from '@/lib/sandboxCharges'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 
-interface DailyPnL {
-  date: string
-  realized_pnl: number
-  positions_unrealized: number
-  holdings_unrealized: number
-  total_unrealized: number
-  total_mtm: number
-  portfolio_value: number
-}
+/** Four views share a phone's width with the export button, so their labels stay at 12. */
+const VIEW_TRIGGER = cn(SEGMENTED_TRIGGER, 'px-1 text-xs md:px-[7px]')
 
-interface Position {
-  symbol: string
-  exchange: string
-  product: string
-  quantity: number
-  average_price: number
-  ltp: number
-  today_realized_pnl: number
-  all_time_realized_pnl: number
-  status: string
-  updated_at: string
-}
-
-interface Holding {
-  symbol: string
-  exchange: string
-  quantity: number
-  average_price: number
-  ltp: number
-  unrealized_pnl: number
-  pnl_percent: number
-  settlement_date: string
-}
-
-interface Trade {
-  tradeid: string
-  symbol: string
-  exchange: string
-  action: string
-  quantity: number
-  price: number
-  product: string
-  timestamp: string
-}
-
-interface Summary {
-  today_realized_pnl: number
-  positions_unrealized_pnl: number
-  holdings_unrealized_pnl: number
-  today_total_mtm: number
-  all_time_realized_pnl: number
-}
-
-interface SandboxData {
-  summary: Summary
-  daily_pnl: DailyPnL[]
-  positions: Position[]
-  holdings: Holding[]
-  trades: Trade[]
-}
-
-function getPnLColor(value: number): string {
-  if (value > 0) return 'text-green-500'
-  if (value < 0) return 'text-red-500'
-  return ''
+/** What each view is called above its table. */
+const VIEW_TITLES: Record<string, string> = {
+  daily: 'Date-wise P&L Report',
+  positions: 'Position-wise P&L',
+  holdings: 'Holdings P&L (T+1 Settled)',
+  trades: 'Recent Trades (Last 50)',
 }
 
 export default function SandboxPnL() {
@@ -89,8 +39,10 @@ export default function SandboxPnL() {
   const [data, setData] = useState<SandboxData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('daily')
+  // Below 768 the tables become one list row per entry.
+  const phone = useMediaQuery(PHONE_QUERY)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time data load on mount; fetchData has no reactive inputs
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time data load on mount; fetchData has no reactive inputs // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no inputs, so no reply can be superseded, and a reply after unmount only sets state React ignores
   useEffect(() => {
     fetchData()
   }, [])
@@ -117,440 +69,245 @@ export default function SandboxPnL() {
     window.location.href = `/sandbox/mypnl/export/${type}`
   }
 
+  const money = moneyOf(formatCurrency)
+
   if (isLoading) {
     return (
-      <div className="container mx-auto py-8 px-4 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      <div data-page-flush className="flex min-w-0 flex-col">
+        <SandboxSectionNav />
+        <div aria-hidden="true">
+          <SandboxBand>
+            <Skeleton className="h-4 w-72 max-w-full" />
+          </SandboxBand>
+          {[6, 3].map((cells) => (
+            <div key={cells} className={cn('flex flex-col gap-3 border-b py-3', RULE, INSET)}>
+              <Skeleton className="h-3 w-16" />
+              <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+                {Array.from({ length: cells }, (_, cell) => (
+                  <div key={cell} className="flex flex-col gap-2">
+                    <Skeleton className="h-3 w-20" />
+                    <Skeleton className="h-6 w-28" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div className={cn('flex h-10 items-center border-b', RULE, INSET)}>
+            <Skeleton className="h-7 w-72 max-w-full" />
+          </div>
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((row) => (
+            <div key={row} className={cn('border-grid flex h-9 items-center border-b', INSET)}>
+              <Skeleton className="h-3.5 w-full" />
+            </div>
+          ))}
+        </div>
       </div>
     )
   }
 
-  const summary = data?.summary || {
-    today_realized_pnl: 0,
-    positions_unrealized_pnl: 0,
-    holdings_unrealized_pnl: 0,
-    today_total_mtm: 0,
-    all_time_realized_pnl: 0,
+  const summary: Partial<Summary> = data?.summary ?? {}
+
+  const realized: Figure = { label: 'Realized P&L', value: summary.today_realized_pnl, pnl: true }
+  const positionsMtm: Figure = {
+    label: 'Positions MTM',
+    value: summary.positions_unrealized_pnl,
+    pnl: true,
+    caption: 'Unrealized',
+  }
+  const holdingsMtm: Figure = {
+    label: 'Holdings MTM',
+    value: summary.holdings_unrealized_pnl,
+    pnl: true,
+    caption: 'Unrealized',
+  }
+  const totalMtm: Figure = {
+    label: 'Total MTM',
+    value: summary.today_total_mtm,
+    pnl: true,
+    size: 'xl',
+  }
+  const todayCharges: Figure = { label: 'Charges', value: summary.today_charges }
+  const netOfCharges: Figure = {
+    label: 'Net of Charges',
+    value: summary.today_net_mtm,
+    pnl: true,
+    size: 'xl',
+  }
+  const allTime: Figure = {
+    label: 'All-Time P&L',
+    value: summary.all_time_realized_pnl,
+    pnl: true,
+    size: 'lg',
+  }
+  const lifetimeCharges: Figure = { label: 'Charges', value: summary.total_charges, size: 'lg' }
+  const realizedNet: Figure = {
+    label: 'Realized Net of Charges',
+    value: summary.all_time_net_realized_pnl,
+    pnl: true,
+    size: 'lg',
+  }
+
+  const transactionCosts = (
+    <Button
+      asChild
+      variant={phone ? 'ghost' : 'outline'}
+      className={cn(
+        phone &&
+          'text-foreground h-11 w-full justify-start rounded-none border-0 border-b px-3 text-base',
+        phone && RULE,
+        'md:h-9 xl:h-8'
+      )}
+    >
+      <Link to="/sandbox/commissions?tab=report">
+        <Receipt />
+        Transaction Costs
+        {phone && <ChevronRight className="text-text-3 ml-auto" />}
+      </Link>
+    </Button>
+  )
+
+  const exportButton = () => {
+    const rows =
+      activeTab === 'daily'
+        ? data?.daily_pnl
+        : activeTab === 'positions'
+          ? data?.positions
+          : activeTab === 'holdings'
+            ? data?.holdings
+            : data?.trades
+    if (!rows || rows.length === 0) return null
+    const label = activeTab === 'trades' ? 'Export All CSV' : 'Export CSV'
+    const type = activeTab as 'daily' | 'positions' | 'holdings' | 'trades'
+    return phone ? (
+      <Button
+        variant="ghost"
+        size="icon-touch"
+        aria-label={label}
+        onClick={() => handleExport(type)}
+        className="shrink-0"
+      >
+        <Download />
+      </Button>
+    ) : (
+      <Button
+        variant="outline"
+        onClick={() => handleExport(type)}
+        className="ml-auto h-9 xl:h-7 xl:px-[9px] xl:text-xs"
+      >
+        <Download />
+        {label}
+      </Button>
+    )
   }
 
   return (
-    <div className="container mx-auto py-6 px-4">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-        <div>
-          <h1 className="text-3xl font-bold">My P&L History</h1>
-          <p className="text-muted-foreground mt-1">
-            Track your daily and historical profit & loss
-          </p>
-        </div>
-        <Button asChild variant="outline">
-          <Link to="/sandbox">
-            <Settings className="h-4 w-4 mr-2" />
-            Sandbox Config
-          </Link>
-        </Button>
-      </div>
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <h1 className="sr-only">My P&L History</h1>
+      <SandboxSectionNav />
+      <SandboxBand>
+        <SandboxBandText>Track your daily and historical profit & loss</SandboxBandText>
+        {!phone && transactionCosts}
+      </SandboxBand>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
-        {/* Today's Realized P&L */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="text-sm text-muted-foreground">Realized P&L</div>
-            <div className={cn('text-2xl font-bold', getPnLColor(summary.today_realized_pnl))}>
-              {formatCurrency(summary.today_realized_pnl)}
-            </div>
-            <Badge
-              variant={summary.today_realized_pnl >= 0 ? 'default' : 'destructive'}
-              className="mt-1"
-            >
-              Today
-            </Badge>
-          </CardContent>
-        </Card>
-
-        {/* Positions Unrealized P&L */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="text-sm text-muted-foreground">Positions MTM</div>
+      {/* Today reads as a sum ending in the net; lifetime follows. P&L before charges, as a position book is. */}
+      {phone ? (
+        <>
+          <div className={cn('flex flex-col gap-1 border-b py-3', RULE, INSET)}>
+            <div className={MICRO}>{netOfCharges.label}</div>
             <div
-              className={cn('text-2xl font-bold', getPnLColor(summary.positions_unrealized_pnl))}
+              className={cn(
+                FIGURE,
+                'text-3xl leading-9 font-medium',
+                summary.today_net_mtm === undefined
+                  ? 'text-text-3'
+                  : getPnLColor(summary.today_net_mtm)
+              )}
             >
-              {formatCurrency(summary.positions_unrealized_pnl)}
+              {money(summary.today_net_mtm)}
             </div>
-            <Badge variant="secondary" className="mt-1">
-              Unrealized
-            </Badge>
-          </CardContent>
-        </Card>
+            <div className="text-text-3 text-xs leading-4">Today</div>
+          </div>
+          <div className={cn(MICRO, 'flex h-7 items-end', INSET)}>Today</div>
+          {[realized, positionsMtm, holdingsMtm, totalMtm, todayCharges].map((figure) => (
+            <FigureLine key={figure.label} figure={figure} money={money} />
+          ))}
+          <div className={cn(MICRO, 'flex h-7 items-end', INSET)}>Lifetime</div>
+          {[allTime, lifetimeCharges, realizedNet].map((figure) => (
+            <FigureLine key={figure.label} figure={figure} money={money} />
+          ))}
+          {transactionCosts}
+        </>
+      ) : (
+        <>
+          <StatStrip
+            title="Today"
+            figures={[realized, positionsMtm, holdingsMtm, totalMtm, todayCharges, netOfCharges]}
+            money={money}
+            columns="grid-cols-3 xl:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.5fr)]"
+          />
+          <StatStrip
+            title="Lifetime"
+            figures={[allTime, lifetimeCharges, realizedNet]}
+            money={money}
+            columns="grid-cols-3"
+          />
+        </>
+      )}
 
-        {/* Holdings Unrealized P&L */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="text-sm text-muted-foreground">Holdings MTM</div>
-            <div className={cn('text-2xl font-bold', getPnLColor(summary.holdings_unrealized_pnl))}>
-              {formatCurrency(summary.holdings_unrealized_pnl)}
-            </div>
-            <Badge variant="outline" className="mt-1">
-              Unrealized
-            </Badge>
-          </CardContent>
-        </Card>
-
-        {/* Today's Total MTM */}
-        <Card className="border-2 border-primary">
-          <CardContent className="p-4">
-            <div className="text-sm text-muted-foreground">Total MTM</div>
-            <div className={cn('text-2xl font-bold', getPnLColor(summary.today_total_mtm))}>
-              {formatCurrency(summary.today_total_mtm)}
-            </div>
-            <Badge className="mt-1">Today</Badge>
-          </CardContent>
-        </Card>
-
-        {/* All-Time Realized P&L */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="text-sm text-muted-foreground">All-Time P&L</div>
-            <div className={cn('text-2xl font-bold', getPnLColor(summary.all_time_realized_pnl))}>
-              {formatCurrency(summary.all_time_realized_pnl)}
-            </div>
-            <Badge
-              variant={summary.all_time_realized_pnl >= 0 ? 'default' : 'destructive'}
-              className="mt-1"
-            >
-              Lifetime
-            </Badge>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="mb-4">
-          <TabsTrigger value="daily" className="gap-2">
-            <Calendar className="h-4 w-4" />
-            Date-wise P&L
-          </TabsTrigger>
-          <TabsTrigger value="positions" className="gap-2">
-            <Briefcase className="h-4 w-4" />
-            Positions
-          </TabsTrigger>
-          <TabsTrigger value="holdings" className="gap-2">
-            <Package className="h-4 w-4" />
-            Holdings
-          </TabsTrigger>
-          <TabsTrigger value="trades" className="gap-2">
-            <Activity className="h-4 w-4" />
-            Recent Trades
-          </TabsTrigger>
-        </TabsList>
+      {/* Views: one switch on the table it controls, with that view's export. */}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-0">
+        <div
+          className={cn(
+            'flex min-h-14 items-center gap-3 border-b py-2 md:min-h-10 md:py-1.5',
+            RULE,
+            INSET
+          )}
+        >
+          <div className="min-w-0 flex-1 overflow-x-auto md:flex-none">
+            <TabsList className={SEGMENTED_LIST}>
+              <TabsTrigger value="daily" className={VIEW_TRIGGER}>
+                Date-wise P&L
+              </TabsTrigger>
+              <TabsTrigger value="positions" className={VIEW_TRIGGER}>
+                Positions
+              </TabsTrigger>
+              <TabsTrigger value="holdings" className={VIEW_TRIGGER}>
+                Holdings
+              </TabsTrigger>
+              <TabsTrigger value="trades" className={VIEW_TRIGGER}>
+                Recent Trades
+              </TabsTrigger>
+            </TabsList>
+          </div>
+          <div className="text-text-2 hidden min-w-0 truncate text-sm font-medium md:block">
+            {VIEW_TITLES[activeTab]}
+          </div>
+          {exportButton()}
+        </div>
+        {/* A phone's band has no room for the title, so it sits over the list: it carries
+            the "(Last 50)" and "(T+1 Settled)" notes the tab labels leave out. */}
+        <p className={cn('text-text-2 pt-2 text-xs leading-4 md:hidden', INSET)}>
+          {VIEW_TITLES[activeTab]}
+        </p>
 
         {/* Date-wise P&L Tab */}
         <TabsContent value="daily">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle>Date-wise P&L Report</CardTitle>
-              {data?.daily_pnl && data.daily_pnl.length > 0 && (
-                <Button variant="outline" size="sm" onClick={() => handleExport('daily')}>
-                  <Download className="h-4 w-4 mr-2" />
-                  Export CSV
-                </Button>
-              )}
-            </CardHeader>
-            <CardContent>
-              {data?.daily_pnl && data.daily_pnl.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Date</TableHead>
-                        <TableHead className="text-right">Realized P&L</TableHead>
-                        <TableHead className="text-right">Positions MTM</TableHead>
-                        <TableHead className="text-right">Holdings MTM</TableHead>
-                        <TableHead className="text-right">Total Unrealized</TableHead>
-                        <TableHead className="text-right">Total MTM</TableHead>
-                        <TableHead className="text-right">Portfolio Value</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.daily_pnl.map((day, index) => (
-                        <TableRow key={index}>
-                          <TableCell className="font-semibold">{day.date}</TableCell>
-                          <TableCell className={cn('text-right', getPnLColor(day.realized_pnl))}>
-                            {formatCurrency(day.realized_pnl)}
-                          </TableCell>
-                          <TableCell
-                            className={cn('text-right', getPnLColor(day.positions_unrealized))}
-                          >
-                            {formatCurrency(day.positions_unrealized)}
-                          </TableCell>
-                          <TableCell
-                            className={cn('text-right', getPnLColor(day.holdings_unrealized))}
-                          >
-                            {formatCurrency(day.holdings_unrealized)}
-                          </TableCell>
-                          <TableCell
-                            className={cn('text-right', getPnLColor(day.total_unrealized))}
-                          >
-                            {formatCurrency(day.total_unrealized)}
-                          </TableCell>
-                          <TableCell
-                            className={cn('text-right font-bold', getPnLColor(day.total_mtm))}
-                          >
-                            {formatCurrency(day.total_mtm)}
-                          </TableCell>
-                          <TableCell className="text-right text-primary">
-                            {formatCurrency(day.portfolio_value)}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="text-center py-8 text-muted-foreground">
-                  <Calendar className="h-16 w-16 mx-auto mb-4 opacity-50" />
-                  <p>No daily P&L data yet. Snapshots are captured at 23:59 IST daily.</p>
-                  <p className="text-sm mt-2">Start trading to see your date-wise P&L history.</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <DailyView rows={data?.daily_pnl} money={money} phone={phone} />
         </TabsContent>
 
         {/* Positions Tab */}
         <TabsContent value="positions">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle>Position-wise P&L</CardTitle>
-              {data?.positions && data.positions.length > 0 && (
-                <Button variant="outline" size="sm" onClick={() => handleExport('positions')}>
-                  <Download className="h-4 w-4 mr-2" />
-                  Export CSV
-                </Button>
-              )}
-            </CardHeader>
-            <CardContent>
-              {data?.positions && data.positions.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Symbol</TableHead>
-                        <TableHead>Exchange</TableHead>
-                        <TableHead>Product</TableHead>
-                        <TableHead className="text-right">Qty</TableHead>
-                        <TableHead className="text-right">Avg Price</TableHead>
-                        <TableHead className="text-right">LTP</TableHead>
-                        <TableHead className="text-right">Today's P&L</TableHead>
-                        <TableHead className="text-right">All-Time P&L</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>Last Updated</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.positions.map((pos, index) => (
-                        <TableRow key={index}>
-                          <TableCell className="font-semibold">{pos.symbol}</TableCell>
-                          <TableCell>
-                            <Badge variant="outline">{pos.exchange}</Badge>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant={
-                                pos.product === 'MIS'
-                                  ? 'secondary'
-                                  : pos.product === 'CNC'
-                                    ? 'default'
-                                    : 'outline'
-                              }
-                            >
-                              {pos.product}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">{pos.quantity}</TableCell>
-                          <TableCell className="text-right">
-                            {formatCurrency(pos.average_price)}
-                          </TableCell>
-                          <TableCell className="text-right">{formatCurrency(pos.ltp)}</TableCell>
-                          <TableCell
-                            className={cn('text-right', getPnLColor(pos.today_realized_pnl))}
-                          >
-                            {formatCurrency(pos.today_realized_pnl)}
-                          </TableCell>
-                          <TableCell
-                            className={cn('text-right', getPnLColor(pos.all_time_realized_pnl))}
-                          >
-                            {formatCurrency(pos.all_time_realized_pnl)}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={pos.status === 'Open' ? 'default' : 'secondary'}>
-                              {pos.status}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {pos.updated_at}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="text-center py-8 text-muted-foreground">
-                  <Briefcase className="h-16 w-16 mx-auto mb-4 opacity-50" />
-                  <p>No positions found. Start trading to see your P&L history.</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <PositionsView rows={data?.positions} money={money} phone={phone} />
         </TabsContent>
 
         {/* Holdings Tab */}
         <TabsContent value="holdings">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle>Holdings P&L (T+1 Settled)</CardTitle>
-              {data?.holdings && data.holdings.length > 0 && (
-                <Button variant="outline" size="sm" onClick={() => handleExport('holdings')}>
-                  <Download className="h-4 w-4 mr-2" />
-                  Export CSV
-                </Button>
-              )}
-            </CardHeader>
-            <CardContent>
-              {data?.holdings && data.holdings.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Symbol</TableHead>
-                        <TableHead>Exchange</TableHead>
-                        <TableHead className="text-right">Qty</TableHead>
-                        <TableHead className="text-right">Avg Price</TableHead>
-                        <TableHead className="text-right">LTP</TableHead>
-                        <TableHead className="text-right">Unrealized P&L</TableHead>
-                        <TableHead className="text-right">P&L %</TableHead>
-                        <TableHead>Settlement Date</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.holdings.map((holding, index) => (
-                        <TableRow key={index}>
-                          <TableCell className="font-semibold">{holding.symbol}</TableCell>
-                          <TableCell>
-                            <Badge variant="outline">{holding.exchange}</Badge>
-                          </TableCell>
-                          <TableCell className="text-right">{holding.quantity}</TableCell>
-                          <TableCell className="text-right">
-                            {formatCurrency(holding.average_price)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {formatCurrency(holding.ltp)}
-                          </TableCell>
-                          <TableCell
-                            className={cn('text-right', getPnLColor(holding.unrealized_pnl))}
-                          >
-                            {formatCurrency(holding.unrealized_pnl)}
-                          </TableCell>
-                          <TableCell className={cn('text-right', getPnLColor(holding.pnl_percent))}>
-                            {formatCurrency(holding.pnl_percent)}%
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {holding.settlement_date}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="text-center py-8 text-muted-foreground">
-                  <Package className="h-16 w-16 mx-auto mb-4 opacity-50" />
-                  <p>No holdings found. CNC positions settle to holdings after T+1.</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <HoldingsView rows={data?.holdings} money={money} phone={phone} />
         </TabsContent>
 
         {/* Recent Trades Tab */}
         <TabsContent value="trades">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle>Recent Trades (Last 50)</CardTitle>
-              {data?.trades && data.trades.length > 0 && (
-                <Button variant="outline" size="sm" onClick={() => handleExport('trades')}>
-                  <Download className="h-4 w-4 mr-2" />
-                  Export All CSV
-                </Button>
-              )}
-            </CardHeader>
-            <CardContent>
-              {data?.trades && data.trades.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Trade ID</TableHead>
-                        <TableHead>Symbol</TableHead>
-                        <TableHead>Exchange</TableHead>
-                        <TableHead>Action</TableHead>
-                        <TableHead className="text-right">Qty</TableHead>
-                        <TableHead className="text-right">Price</TableHead>
-                        <TableHead>Product</TableHead>
-                        <TableHead>Timestamp</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.trades.map((trade, index) => (
-                        <TableRow key={index}>
-                          <TableCell className="font-mono text-xs">
-                            {trade.tradeid.slice(0, 12)}...
-                          </TableCell>
-                          <TableCell className="font-semibold">{trade.symbol}</TableCell>
-                          <TableCell>
-                            <Badge variant="outline">{trade.exchange}</Badge>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={trade.action === 'BUY' ? 'default' : 'destructive'}>
-                              {trade.action}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">{trade.quantity}</TableCell>
-                          <TableCell className="text-right">
-                            {formatCurrency(trade.price)}
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant={
-                                trade.product === 'MIS'
-                                  ? 'secondary'
-                                  : trade.product === 'CNC'
-                                    ? 'default'
-                                    : 'outline'
-                              }
-                            >
-                              {trade.product}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {trade.timestamp}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="text-center py-8 text-muted-foreground">
-                  <Activity className="h-16 w-16 mx-auto mb-4 opacity-50" />
-                  <p>No trades found. Start trading to see your trade history.</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <TradesView rows={data?.trades} money={money} phone={phone} />
         </TabsContent>
       </Tabs>
     </div>

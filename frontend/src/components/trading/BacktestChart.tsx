@@ -309,7 +309,7 @@ export function BacktestChart({
   return (
     <div
       ref={host}
-      className={cn('h-60 w-full overflow-hidden rounded border border-border', className)}
+      className={cn('h-60 w-full overflow-hidden rounded-md border border-line', className)}
     />
   )
 }

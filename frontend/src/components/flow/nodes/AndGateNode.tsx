@@ -19,7 +19,7 @@ export const AndGateNode = memo(({ data, selected }: AndGateNodeProps) => {
   const inputCount = data.inputCount || 2
 
   return (
-    <div className={cn('workflow-node node-condition min-w-[100px]', selected && 'selected')}>
+    <div className={cn('workflow-node node-condition', selected && 'selected')}>
       {/* Multiple input handles */}
       {Array.from({ length: inputCount }).map((_, i) => {
         const position = ((i + 1) / (inputCount + 1)) * 100
@@ -34,19 +34,19 @@ export const AndGateNode = memo(({ data, selected }: AndGateNodeProps) => {
           />
         )
       })}
-      <div className="p-2">
+      <div className="p-3">
         <div className="mb-1.5 flex items-center justify-center gap-1.5">
-          <div className="node-icon flex h-6 w-6 items-center justify-center rounded bg-node-condition/20">
-            <span className="text-[10px] font-bold text-node-condition">AND</span>
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
+            <span className="text-xs font-bold text-node-condition">AND</span>
           </div>
         </div>
-        <div className="rounded bg-muted/50 px-2 py-1 text-center">
-          <div className="text-[9px] text-muted-foreground">All conditions must be true</div>
+        <div className="rounded-sm bg-pressed px-2 py-1 text-center">
+          <div className="text-xs text-text-2">All conditions must be true</div>
         </div>
         {/* Handle labels */}
-        <div className="mt-2 flex justify-between px-1 text-[8px]">
-          <span className="text-buy">True</span>
-          <span className="text-sell">False</span>
+        <div className="mt-2 flex justify-between px-1 text-xs">
+          <span className="text-text-2">True</span>
+          <span className="text-text-2">False</span>
         </div>
       </div>
       {/* True output (left) */}
@@ -54,7 +54,7 @@ export const AndGateNode = memo(({ data, selected }: AndGateNodeProps) => {
         type="source"
         position={Position.Bottom}
         id="true"
-        className="!bottom-0 !translate-y-1/2 !bg-buy !w-3 !h-3"
+        className="!bottom-0 !translate-y-1/2"
         style={{ left: '25%' }}
       />
       {/* False output (right) */}
@@ -62,7 +62,7 @@ export const AndGateNode = memo(({ data, selected }: AndGateNodeProps) => {
         type="source"
         position={Position.Bottom}
         id="false"
-        className="!bottom-0 !translate-y-1/2 !bg-sell !w-3 !h-3"
+        className="!bottom-0 !translate-y-1/2 !bg-surface !border-edge"
         style={{ left: '75%' }}
       />
     </div>

@@ -3,19 +3,33 @@ import { persist } from 'zustand/middleware'
 
 export type ThemeMode = 'light' | 'dark'
 export type AppMode = 'live' | 'analyzer'
-export type ThemeColor =
-  | 'zinc'
-  | 'slate'
-  | 'stone'
-  | 'gray'
-  | 'neutral'
-  | 'red'
-  | 'rose'
-  | 'orange'
-  | 'green'
-  | 'blue'
-  | 'yellow'
-  | 'violet'
+/** The Live accent. Green, blue and orange are not offered: they mean profit, buy and sell. */
+export type ThemeColor = 'magenta' | 'violet' | 'ink'
+/** Where the app's navigation sits: the side rail, or the classic top bar. */
+export type NavStyle = 'rail' | 'top'
+
+const NEUTRAL_ACCENTS = new Set(['zinc', 'slate', 'gray', 'neutral', 'stone', 'ink'])
+
+/**
+ * An accent saved from the earlier eight swatches, mapped to the three offered
+ * now: violet stays Violet, the greys become Ink, and every other value,
+ * including an unreadable one, becomes the default Magenta.
+ */
+export function migrateAccent(saved: unknown): ThemeColor {
+  if (saved === 'violet') return 'violet'
+  if (typeof saved === 'string' && NEUTRAL_ACCENTS.has(saved)) return 'ink'
+  return 'magenta'
+}
+
+/** Brings a theme saved by an earlier version to this one, keeping every other field. */
+export function migrateThemeState(persisted: unknown, _version: number): unknown {
+  const saved = (persisted ?? {}) as Record<string, unknown>
+  return {
+    ...saved,
+    color: migrateAccent(saved.color),
+    nav: saved.nav === 'top' ? 'top' : 'rail',
+  }
+}
 
 // Event emitter for mode changes
 type ModeChangeCallback = (newMode: AppMode) => void
@@ -36,10 +50,18 @@ interface ThemeStore {
   mode: ThemeMode
   color: ThemeColor
   appMode: AppMode
+  nav: NavStyle
+  /**
+   * The side rail folded (false) or open (true), as the trader last left it.
+   * Null until they press its toggle, so the rail follows the screen width.
+   */
+  railExpanded: boolean | null
   isTogglingMode: boolean
 
   setMode: (mode: ThemeMode) => void
   setColor: (color: ThemeColor) => void
+  setNav: (nav: NavStyle) => void
+  setRailExpanded: (expanded: boolean) => void
   setAppMode: (appMode: AppMode) => void
   toggleMode: () => void
   toggleAppMode: () => Promise<{ success: boolean; message?: string }>
@@ -50,8 +72,10 @@ export const useThemeStore = create<ThemeStore>()(
   persist(
     (set, get) => ({
       mode: 'light',
-      color: 'zinc',
+      color: 'magenta',
       appMode: 'live',
+      nav: 'rail',
+      railExpanded: null,
       isTogglingMode: false,
 
       setMode: (mode) => {
@@ -74,6 +98,14 @@ export const useThemeStore = create<ThemeStore>()(
         }
       },
 
+      // Where the navigation sits is layout, not colour, so Analyze mode allows it.
+      setNav: (nav) => set({ nav }),
+
+      // Kept here rather than in the frame, because the frame is drawn anew on
+      // every reload and by each page that draws its own (the agent, Historify
+      // charts), so a fold kept in the frame would be lost each time.
+      setRailExpanded: (railExpanded) => set({ railExpanded }),
+
       setAppMode: (appMode) => {
         const previousMode = get().appMode
         set({ appMode })
@@ -86,7 +118,8 @@ export const useThemeStore = create<ThemeStore>()(
             const savedMode = get().mode
             document.documentElement.classList.toggle('dark', savedMode === 'dark')
           } else {
-            // Analyzer mode uses its own dark purple theme (like dracula)
+            // Analyzer has its own look, a petrol ground with a cyan accent,
+            // whatever light or dark the trader saved.
             document.documentElement.classList.add('analyzer')
           }
         }
@@ -117,6 +150,14 @@ export const useThemeStore = create<ThemeStore>()(
           const csrfResponse = await fetch('/auth/csrf-token', {
             credentials: 'include',
           })
+          // Without a token the switch would be refused for a reason the
+          // trader cannot see, so stop here with one they can act on.
+          if (!csrfResponse.ok) {
+            return {
+              success: false,
+              message: 'Could not switch mode. Refresh the page and try again.',
+            }
+          }
           const csrfData = await csrfResponse.json()
 
           const response = await fetch('/auth/analyzer-toggle', {
@@ -171,10 +212,14 @@ export const useThemeStore = create<ThemeStore>()(
     }),
     {
       name: 'openalgo-theme',
+      version: 1,
+      migrate: migrateThemeState,
       partialize: (state) => ({
         mode: state.mode,
         color: state.color,
         appMode: state.appMode, // Persist appMode for visual continuity across logout
+        nav: state.nav,
+        railExpanded: state.railExpanded,
       }),
       onRehydrateStorage: () => (state) => {
         // Apply theme on rehydration

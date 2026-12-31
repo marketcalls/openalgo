@@ -1,0 +1,9 @@
+{
+  "comment": "Fixed by docs/prd/chart-sync.md (Versioning and compatibility). The server's accepted versions and the web's installed openalgo-charts are both pinned to this file by a test; an openalgo-charts bump that changes a number here changes this file, the server constants and the bump checklist together.",
+  "envelope": [1],
+  "library": "2.7.5",
+  "chart_state": [1, 2],
+  "drawings": [2, 3],
+  "timeframes": [1],
+  "scrub": 2
+}

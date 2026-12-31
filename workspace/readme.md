@@ -14,6 +14,7 @@ workspace/
     feeds/        live WebSocket       (/live-feed)
     data/         cached OHLCV
     output/       rendered .html / .png / .csv
+  execution/    /python strategies, by the python-strategy skill
   research/     ad-hoc analysis, notebooks, one-off scripts
   backtests/    backtest runs and their results
   notes/        working notes
@@ -71,8 +72,9 @@ uv run --group analysis streamlit run workspace/indicators/dashboards/app.py
 ```
 
 Scripts needing only `openalgo`, `pandas`, `numpy` or `plotly` can drop
-`--group analysis` — those are main dependencies. See
-`.claude/skills/indicator-setup/` for setup.
+`--group analysis`: those are main dependencies. The rest (Dash, Streamlit and
+the other analysis packages) is the `analysis` dependency group in
+`pyproject.toml`; install it once with `uv sync --group analysis`.
 
 ## Naming
 

@@ -161,7 +161,7 @@ def india_delivery(exchange: str = "NSE") -> CostSchedule:
     Every rate is the published statutory schedule; the exchange transaction
     fee is the only line that differs between the two venues.
     """
-    txn = 0.0000375 if exchange.upper() == "BSE" else 0.0000307
+    txn = 0.00003 if exchange.upper() == "BSE" else 0.0000307
     return CostSchedule(
         name=f"India delivery ({exchange.upper()})",
         currency="INR",
@@ -180,7 +180,7 @@ def india_delivery(exchange: str = "NSE") -> CostSchedule:
             Charge(
                 key="exchange_txn", label="Exchange txn charge", basis="turnover",
                 rate=txn, taxed=True,
-                note="NSE 0.00307%, BSE 0.00375% of turnover",
+                note="NSE 0.00307%, BSE 0.003% of turnover",
             ),
             Charge(
                 key="sebi", label="SEBI charges", basis="turnover",

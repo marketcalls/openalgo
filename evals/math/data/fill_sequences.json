@@ -1,0 +1,1042 @@
+{
+ "about": "One contract's fills in time order with the mark they are valued at, and the reference total (cash flow) and weighted-average-cost split. Written by python -m evals.math.vectors.",
+ "lot_size": 75,
+ "sequences": [
+  {
+   "id": "partial-exit-then-rally",
+   "fills": [
+    [
+     "BUY",
+     100,
+     100.0
+    ],
+    [
+     "SELL",
+     50,
+     110.0
+    ]
+   ],
+   "mark": 120.0,
+   "expected": {
+    "total": 1500.0,
+    "open_quantity": 50.0,
+    "average_price": 100.0,
+    "realized": 500.0
+   }
+  },
+  {
+   "id": "flip-long-to-short",
+   "fills": [
+    [
+     "BUY",
+     150,
+     200.0
+    ],
+    [
+     "SELL",
+     225,
+     210.0
+    ]
+   ],
+   "mark": 205.0,
+   "expected": {
+    "total": 1875.0,
+    "open_quantity": -75.0,
+    "average_price": 210.0,
+    "realized": 1500.0
+   }
+  },
+  {
+   "id": "short-cover-in-parts",
+   "fills": [
+    [
+     "SELL",
+     150,
+     300.0
+    ],
+    [
+     "BUY",
+     75,
+     290.0
+    ],
+    [
+     "BUY",
+     75,
+     305.0
+    ]
+   ],
+   "mark": 295.0,
+   "expected": {
+    "total": 375.0,
+    "open_quantity": 0.0,
+    "average_price": 0.0,
+    "realized": 375.0
+   }
+  },
+  {
+   "id": "exit-and-reenter",
+   "fills": [
+    [
+     "BUY",
+     75,
+     100.0
+    ],
+    [
+     "SELL",
+     75,
+     104.0
+    ],
+    [
+     "BUY",
+     150,
+     102.0
+    ]
+   ],
+   "mark": 106.0,
+   "expected": {
+    "total": 900.0,
+    "open_quantity": 150.0,
+    "average_price": 102.0,
+    "realized": 300.0
+   }
+  },
+  {
+   "id": "generated-00",
+   "fills": [
+    [
+     "SELL",
+     225,
+     258.5
+    ],
+    [
+     "BUY",
+     150,
+     251.0
+    ],
+    [
+     "SELL",
+     225,
+     246.0
+    ],
+    [
+     "BUY",
+     225,
+     237.5
+    ],
+    [
+     "BUY",
+     225,
+     246.0
+    ],
+    [
+     "BUY",
+     75,
+     232.0
+    ],
+    [
+     "SELL",
+     150,
+     241.5
+    ],
+    [
+     "BUY",
+     75,
+     225.5
+    ]
+   ],
+   "mark": 227.5,
+   "expected": {
+    "total": 3112.5,
+    "open_quantity": 150.0,
+    "average_price": 233.41666666666666,
+    "realized": 3999.9999999999986
+   }
+  },
+  {
+   "id": "generated-01",
+   "fills": [
+    [
+     "SELL",
+     75,
+     234.0
+    ],
+    [
+     "SELL",
+     150,
+     238.0
+    ],
+    [
+     "SELL",
+     75,
+     258.0
+    ],
+    [
+     "BUY",
+     75,
+     263.0
+    ],
+    [
+     "BUY",
+     300,
+     281.0
+    ],
+    [
+     "SELL",
+     225,
+     271.5
+    ],
+    [
+     "BUY",
+     225,
+     289.0
+    ]
+   ],
+   "mark": 276.0,
+   "expected": {
+    "total": -14662.5,
+    "open_quantity": 75.0,
+    "average_price": 289.0,
+    "realized": -13687.5
+   }
+  },
+  {
+   "id": "generated-02",
+   "fills": [
+    [
+     "BUY",
+     150,
+     238.0
+    ],
+    [
+     "BUY",
+     150,
+     241.0
+    ],
+    [
+     "SELL",
+     150,
+     253.0
+    ]
+   ],
+   "mark": 248.5,
+   "expected": {
+    "total": 3375.0,
+    "open_quantity": 150.0,
+    "average_price": 239.5,
+    "realized": 2025.0
+   }
+  },
+  {
+   "id": "generated-03",
+   "fills": [
+    [
+     "SELL",
+     300,
+     420.0
+    ],
+    [
+     "BUY",
+     375,
+     436.5
+    ],
+    [
+     "SELL",
+     225,
+     440.0
+    ]
+   ],
+   "mark": 439.0,
+   "expected": {
+    "total": -4537.5,
+    "open_quantity": -150.0,
+    "average_price": 440.0,
+    "realized": -4687.5
+   }
+  },
+  {
+   "id": "generated-04",
+   "fills": [
+    [
+     "BUY",
+     75,
+     420.5
+    ],
+    [
+     "SELL",
+     225,
+     417.0
+    ],
+    [
+     "BUY",
+     150,
+     427.5
+    ],
+    [
+     "BUY",
+     300,
+     410.0
+    ],
+    [
+     "SELL",
+     75,
+     410.0
+    ],
+    [
+     "SELL",
+     375,
+     425.5
+    ],
+    [
+     "BUY",
+     300,
+     431.5
+    ]
+   ],
+   "mark": 436.5,
+   "expected": {
+    "total": 1500.0,
+    "open_quantity": 150.0,
+    "average_price": 431.5,
+    "realized": 750.0
+   }
+  },
+  {
+   "id": "generated-05",
+   "fills": [
+    [
+     "BUY",
+     225,
+     176.5
+    ],
+    [
+     "SELL",
+     300,
+     179.0
+    ],
+    [
+     "BUY",
+     225,
+     195.0
+    ],
+    [
+     "SELL",
+     225,
+     175.5
+    ]
+   ],
+   "mark": 185.0,
+   "expected": {
+    "total": -4275.0,
+    "open_quantity": -75.0,
+    "average_price": 175.5,
+    "realized": -3562.5
+   }
+  },
+  {
+   "id": "generated-06",
+   "fills": [
+    [
+     "SELL",
+     150,
+     82.5
+    ],
+    [
+     "SELL",
+     300,
+     79.5
+    ],
+    [
+     "BUY",
+     300,
+     93.5
+    ],
+    [
+     "BUY",
+     225,
+     81.5
+    ],
+    [
+     "SELL",
+     75,
+     86.5
+    ],
+    [
+     "SELL",
+     300,
+     105.5
+    ]
+   ],
+   "mark": 98.5,
+   "expected": {
+    "total": -1575.0,
+    "open_quantity": -300.0,
+    "average_price": 105.5,
+    "realized": -3675.0
+   }
+  },
+  {
+   "id": "generated-07",
+   "fills": [
+    [
+     "SELL",
+     225,
+     401.5
+    ],
+    [
+     "BUY",
+     150,
+     417.5
+    ],
+    [
+     "BUY",
+     150,
+     419.0
+    ],
+    [
+     "SELL",
+     225,
+     403.0
+    ],
+    [
+     "BUY",
+     75,
+     391.0
+    ]
+   ],
+   "mark": 384.0,
+   "expected": {
+    "total": -2587.5,
+    "open_quantity": -75.0,
+    "average_price": 403.0,
+    "realized": -4012.5
+   }
+  },
+  {
+   "id": "generated-08",
+   "fills": [
+    [
+     "BUY",
+     300,
+     105.5
+    ],
+    [
+     "BUY",
+     300,
+     110.0
+    ],
+    [
+     "SELL",
+     525,
+     110.0
+    ],
+    [
+     "SELL",
+     300,
+     115.5
+    ],
+    [
+     "BUY",
+     375,
+     129.0
+    ],
+    [
+     "SELL",
+     225,
+     131.5
+    ],
+    [
+     "BUY",
+     75,
+     151.0
+    ]
+   ],
+   "mark": 150.5,
+   "expected": {
+    "total": -2362.5,
+    "open_quantity": 0.0,
+    "average_price": 0.0,
+    "realized": -2362.5
+   }
+  },
+  {
+   "id": "generated-09",
+   "fills": [
+    [
+     "BUY",
+     75,
+     254.5
+    ],
+    [
+     "BUY",
+     225,
+     236.5
+    ],
+    [
+     "BUY",
+     150,
+     254.0
+    ],
+    [
+     "BUY",
+     75,
+     239.5
+    ]
+   ],
+   "mark": 230.0,
+   "expected": {
+    "total": -7612.5,
+    "open_quantity": 525.0,
+    "average_price": 244.5,
+    "realized": 0.0
+   }
+  },
+  {
+   "id": "generated-10",
+   "fills": [
+    [
+     "SELL",
+     75,
+     234.0
+    ],
+    [
+     "BUY",
+     150,
+     250.0
+    ],
+    [
+     "SELL",
+     75,
+     259.0
+    ],
+    [
+     "BUY",
+     300,
+     244.0
+    ],
+    [
+     "BUY",
+     150,
+     245.5
+    ],
+    [
+     "SELL",
+     75,
+     236.0
+    ],
+    [
+     "SELL",
+     375,
+     216.5
+    ]
+   ],
+   "mark": 202.0,
+   "expected": {
+    "total": -11662.5,
+    "open_quantity": 0.0,
+    "average_price": 0.0,
+    "realized": -11662.5
+   }
+  },
+  {
+   "id": "generated-11",
+   "fills": [
+    [
+     "BUY",
+     300,
+     401.5
+    ],
+    [
+     "SELL",
+     225,
+     410.0
+    ],
+    [
+     "SELL",
+     75,
+     420.5
+    ],
+    [
+     "BUY",
+     150,
+     436.5
+    ],
+    [
+     "SELL",
+     225,
+     418.0
+    ]
+   ],
+   "mark": 418.5,
+   "expected": {
+    "total": 525.0,
+    "open_quantity": -75.0,
+    "average_price": 418.0,
+    "realized": 562.5
+   }
+  },
+  {
+   "id": "generated-12",
+   "fills": [
+    [
+     "BUY",
+     225,
+     252.5
+    ],
+    [
+     "BUY",
+     75,
+     268.5
+    ],
+    [
+     "BUY",
+     225,
+     264.5
+    ]
+   ],
+   "mark": 252.5,
+   "expected": {
+    "total": -3900.0,
+    "open_quantity": 525.0,
+    "average_price": 259.92857142857144,
+    "realized": 0.0
+   }
+  },
+  {
+   "id": "generated-13",
+   "fills": [
+    [
+     "BUY",
+     225,
+     262.5
+    ],
+    [
+     "SELL",
+     300,
+     243.5
+    ],
+    [
+     "BUY",
+     75,
+     239.0
+    ],
+    [
+     "SELL",
+     75,
+     253.0
+    ]
+   ],
+   "mark": 243.5,
+   "expected": {
+    "total": -3225.0,
+    "open_quantity": -75.0,
+    "average_price": 253.0,
+    "realized": -3937.5
+   }
+  },
+  {
+   "id": "generated-14",
+   "fills": [
+    [
+     "SELL",
+     150,
+     190.0
+    ],
+    [
+     "BUY",
+     225,
+     209.0
+    ],
+    [
+     "SELL",
+     225,
+     205.5
+    ],
+    [
+     "SELL",
+     75,
+     221.0
+    ],
+    [
+     "BUY",
+     150,
+     238.0
+    ],
+    [
+     "SELL",
+     300,
+     255.0
+    ],
+    [
+     "BUY",
+     225,
+     245.5
+    ],
+    [
+     "SELL",
+     150,
+     258.0
+    ]
+   ],
+   "mark": 254.0,
+   "expected": {
+    "total": -7650.0,
+    "open_quantity": -300.0,
+    "average_price": 252.06666666666666,
+    "realized": -7070.000000000004
+   }
+  },
+  {
+   "id": "generated-15",
+   "fills": [
+    [
+     "SELL",
+     150,
+     397.0
+    ],
+    [
+     "BUY",
+     75,
+     386.0
+    ],
+    [
+     "BUY",
+     75,
+     373.5
+    ],
+    [
+     "SELL",
+     150,
+     387.5
+    ],
+    [
+     "BUY",
+     225,
+     390.5
+    ],
+    [
+     "SELL",
+     150,
+     402.0
+    ],
+    [
+     "BUY",
+     75,
+     419.5
+    ]
+   ],
+   "mark": 407.5,
+   "expected": {
+    "total": 1687.5,
+    "open_quantity": 0.0,
+    "average_price": 0.0,
+    "realized": 1687.5
+   }
+  },
+  {
+   "id": "generated-16",
+   "fills": [
+    [
+     "BUY",
+     300,
+     393.5
+    ],
+    [
+     "SELL",
+     150,
+     407.5
+    ],
+    [
+     "SELL",
+     150,
+     425.5
+    ],
+    [
+     "SELL",
+     75,
+     425.0
+    ]
+   ],
+   "mark": 417.0,
+   "expected": {
+    "total": 7500.0,
+    "open_quantity": -75.0,
+    "average_price": 425.0,
+    "realized": 6900.0
+   }
+  },
+  {
+   "id": "generated-17",
+   "fills": [
+    [
+     "SELL",
+     225,
+     426.0
+    ],
+    [
+     "BUY",
+     300,
+     422.5
+    ],
+    [
+     "BUY",
+     75,
+     420.0
+    ],
+    [
+     "BUY",
+     300,
+     437.5
+    ]
+   ],
+   "mark": 426.5,
+   "expected": {
+    "total": -1725.0,
+    "open_quantity": 450.0,
+    "average_price": 432.0833333333333,
+    "realized": 787.5
+   }
+  },
+  {
+   "id": "generated-18",
+   "fills": [
+    [
+     "SELL",
+     75,
+     115.0
+    ],
+    [
+     "BUY",
+     225,
+     127.5
+    ],
+    [
+     "SELL",
+     75,
+     110.5
+    ],
+    [
+     "SELL",
+     225,
+     125.0
+    ],
+    [
+     "BUY",
+     300,
+     137.5
+    ],
+    [
+     "BUY",
+     150,
+     157.0
+    ]
+   ],
+   "mark": 170.0,
+   "expected": {
+    "total": 2550.0,
+    "open_quantity": 300.0,
+    "average_price": 147.25,
+    "realized": -4275.0
+   }
+  },
+  {
+   "id": "generated-19",
+   "fills": [
+    [
+     "SELL",
+     300,
+     423.0
+    ],
+    [
+     "BUY",
+     450,
+     422.5
+    ],
+    [
+     "SELL",
+     225,
+     427.0
+    ],
+    [
+     "SELL",
+     150,
+     410.0
+    ],
+    [
+     "BUY",
+     375,
+     404.0
+    ],
+    [
+     "BUY",
+     225,
+     410.5
+    ],
+    [
+     "SELL",
+     75,
+     414.0
+    ]
+   ],
+   "mark": 414.0,
+   "expected": {
+    "total": 5737.5,
+    "open_quantity": 300.0,
+    "average_price": 407.9,
+    "realized": 3907.500000000006
+   }
+  },
+  {
+   "id": "generated-20",
+   "fills": [
+    [
+     "SELL",
+     150,
+     417.0
+    ],
+    [
+     "BUY",
+     150,
+     402.0
+    ],
+    [
+     "BUY",
+     150,
+     412.5
+    ],
+    [
+     "SELL",
+     300,
+     431.5
+    ]
+   ],
+   "mark": 429.0,
+   "expected": {
+    "total": 5475.0,
+    "open_quantity": -150.0,
+    "average_price": 431.5,
+    "realized": 5100.0
+   }
+  },
+  {
+   "id": "generated-21",
+   "fills": [
+    [
+     "SELL",
+     150,
+     258.0
+    ],
+    [
+     "BUY",
+     300,
+     258.0
+    ],
+    [
+     "SELL",
+     225,
+     238.0
+    ],
+    [
+     "BUY",
+     225,
+     242.5
+    ]
+   ],
+   "mark": 257.5,
+   "expected": {
+    "total": -1087.5,
+    "open_quantity": 150.0,
+    "average_price": 242.5,
+    "realized": -3337.5
+   }
+  },
+  {
+   "id": "generated-22",
+   "fills": [
+    [
+     "BUY",
+     75,
+     408.0
+    ],
+    [
+     "SELL",
+     300,
+     397.0
+    ],
+    [
+     "BUY",
+     75,
+     394.0
+    ],
+    [
+     "BUY",
+     300,
+     393.0
+    ],
+    [
+     "SELL",
+     225,
+     399.5
+    ],
+    [
+     "BUY",
+     225,
+     380.5
+    ]
+   ],
+   "mark": 378.5,
+   "expected": {
+    "total": 2100.0,
+    "open_quantity": 150.0,
+    "average_price": 380.5,
+    "realized": 2400.0
+   }
+  },
+  {
+   "id": "generated-23",
+   "fills": [
+    [
+     "BUY",
+     300,
+     233.5
+    ],
+    [
+     "SELL",
+     225,
+     237.0
+    ],
+    [
+     "SELL",
+     75,
+     226.0
+    ],
+    [
+     "SELL",
+     150,
+     222.0
+    ],
+    [
+     "BUY",
+     225,
+     240.5
+    ],
+    [
+     "SELL",
+     75,
+     229.0
+    ],
+    [
+     "BUY",
+     150,
+     211.5
+    ]
+   ],
+   "mark": 221.0,
+   "expected": {
+    "total": -1987.5,
+    "open_quantity": 150.0,
+    "average_price": 211.5,
+    "realized": -3412.5
+   }
+  }
+ ]
+}

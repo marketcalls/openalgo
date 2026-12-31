@@ -92,8 +92,9 @@ export async function checkTradingWorkspace({ page, check, expect, report, reloa
       return { csv: t.exportDataCsv(), bars: t.chart.primaryBars().map(bar => ({ ...bar })), comparisons: t.comparisonState().items.length };
     });
     await toolbar().getByRole('button', { name: 'Chart snapshot', exact: true }).click();
-    const pending = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download CSV', exact: true }).click();
+    const pending = page.waitForEvent('download');
+    await page.getByRole('dialog', { name: 'Download chart data' }).getByRole('button', { name: 'Download CSV', exact: true }).click();
     const file = await pending;
     const csv = await readFile(await file.path(), 'utf8');
     assert.equal(csv, expected.csv, 'Downloaded CSV must come from the selected real chart');
@@ -215,7 +216,7 @@ export async function checkTradingWorkspace({ page, check, expect, report, reloa
         const t = window.__compatTerminals.filter(item => !item.destroyed && item.chart)[0];
         return t.comparisonState().items.length === 1 && t.comparisonState().items[0].status === 'ready';
       });
-      await page.getByLabel('Comparison scale', { exact: true }).selectOption('percentage');
+      await page.getByLabel('Comparison scale', { exact: true }).selectOption('percent');
       assert.deepEqual(await live(terminals => terminals.map(t => t.comparisonState().items.length)), [1, 0]);
       assert.equal(await live(terminals => terminals[0].price.priceScale().options.mode), 'percentage');
       await page.keyboard.press('Escape');
@@ -287,11 +288,13 @@ export async function checkTradingWorkspace({ page, check, expect, report, reloa
       await expect.poll(async () => (await catalog()).autosave).toBe(true);
       await close();
       const before = await catalog();
-      const volume = before.workspaces.find(item => item.id === saved.id).panes[0].volume;
+      const savedWorkspace = before.workspaces.find(item => item.id === saved.id);
+      assert(savedWorkspace, 'The saved workspace must be in the catalogue');
+      const volume = savedWorkspace.panes[0].volume;
       // Queue a real configuration save, then enter replay in the same event turn.
       await live((terminals, volume) => {
         terminals[0].setVolumeVisible(!volume);
-        document.querySelector('[data-toolbar-pane] button[title="Replay this session from a bar you pick"]').click();
+        document.querySelector('[data-toolbar-pane] button[aria-label="Replay"]').click();
       }, volume);
       await expect(replayBar()).toBeVisible();
       assert.equal((await state()).phase, 'picking');
@@ -310,7 +313,7 @@ export async function checkTradingWorkspace({ page, check, expect, report, reloa
       assert.equal((await catalog()).revision, before.revision, 'Queued autosave must not persist during picking');
       await replayBar().getByRole('button', { name: 'Cancel replay', exact: true }).click();
       await expect(replayBar()).toHaveCount(0);
-      await expect.poll(async () => (await catalog()).workspaces.find(item => item.id === saved.id).panes[0].volume).toBe(!volume);
+      await expect.poll(async () => (await catalog()).workspaces.find(item => item.id === saved.id)?.panes[0].volume).toBe(!volume);
       assert.deepEqual(await live(terminals => terminals.map(t => [t.workspaceReplayLocked, t.replayPickingBar(), t.replayActive()])), [[false, false, false], [false, false, false]]);
       assert(await live(terminals => terminals.every(t => t.replayShades.every(shade => shade._opts.index === null))));
       await focus(0);

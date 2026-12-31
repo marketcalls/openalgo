@@ -1,21 +1,17 @@
 import {
-  AlertTriangle,
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   ArrowUpDown,
-  Ban,
   Eye,
   EyeOff,
-  LogIn,
-  Monitor,
+  RefreshCw,
   Save,
-  Shield,
   Trash2,
+  TriangleAlert,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import { webClient } from '@/api/client'
+import { LIST_ROWS, Missing, PageBand, StatCell } from '@/components/log-pages/parts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,10 +23,24 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -40,6 +50,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -49,6 +60,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { MICRO, RULE } from '@/lib/classes'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 interface SecuritySettings {
@@ -114,6 +128,296 @@ interface ActiveSessionEntry {
   last_seen: string | null
 }
 
+type SortDir = 'asc' | 'desc'
+type SortState = { key: string; dir: SortDir }
+
+function SortIcon({ column, sort }: { column: string; sort: SortState }) {
+  if (sort.key !== column) return <ArrowUpDown className="size-3 shrink-0 text-text-3" />
+  return sort.dir === 'asc' ? (
+    <ArrowUp className="size-3 shrink-0 text-foreground" />
+  ) : (
+    <ArrowDown className="size-3 shrink-0 text-foreground" />
+  )
+}
+
+// A row near its threshold keeps its tint under the pointer.
+const TINT = 'bg-loss-soft hover:bg-loss-soft'
+// Rows of 28 with 12/16 text below 1280 and rows of 32 with 14/20 text from 1280; the first and
+// last columns sit 12 in, 16 from 1280.
+const TABLE =
+  '[&_td]:py-1.5 [&_td]:text-xs [&_td]:leading-4 xl:[&_td]:text-sm xl:[&_td]:leading-5 [&_th]:h-7 xl:[&_th]:h-8 [&_tr>*:first-child]:pl-3 [&_tr>*:last-child]:pr-3 xl:[&_tr>*:first-child]:pl-4 xl:[&_tr>*:last-child]:pr-4'
+
+/** A section on hairlines: title and its count line in one 40 band, then the body. */
+function Panel({
+  title,
+  meta,
+  actions,
+  children,
+}: {
+  title: string
+  meta?: ReactNode
+  actions?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <Card className="gap-0 rounded-none border-x-0 border-t-0 bg-surface">
+      <CardHeader className="flex min-h-10 flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5">
+        <CardTitle>{title}</CardTitle>
+        {meta !== undefined && (
+          <CardDescription className="text-xs leading-4 text-text-3">{meta}</CardDescription>
+        )}
+        {actions && (
+          <CardAction className="ml-auto self-center max-md:mt-1.5 max-md:basis-full">
+            {actions}
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent className="p-0">{children}</CardContent>
+    </Card>
+  )
+}
+
+function SortableHead({
+  label,
+  column,
+  sort,
+  onSort,
+  align = 'left',
+}: {
+  label: string
+  column: string
+  sort: SortState
+  onSort: (column: string) => void
+  align?: 'left' | 'right'
+}) {
+  return (
+    <TableHead
+      className={cn('cursor-pointer select-none', align === 'right' && 'text-right')}
+      onClick={() => onSort(column)}
+    >
+      <span
+        className={cn(
+          'inline-flex items-center gap-1',
+          align === 'right' && 'flex-row-reverse',
+          sort.key === column && 'text-foreground'
+        )}
+      >
+        {label}
+        <SortIcon column={column} sort={sort} />
+      </span>
+    </TableHead>
+  )
+}
+
+/** The phone form of the sortable headers: the same columns and the same sort state. */
+function ListSortHeader({
+  label,
+  columns,
+  sort,
+  onSort,
+}: {
+  label: string
+  columns: { key: string; label: string }[]
+  sort: SortState
+  onSort: (column: string) => void
+}) {
+  const current = columns.find((column) => column.key === sort.key)
+  return (
+    <div
+      className={cn(
+        'flex min-h-9 items-center justify-between gap-3 border-b border-line bg-raised pl-3 max-md:min-h-11',
+        RULE
+      )}
+    >
+      <span className={MICRO}>{label}</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="sm" className="max-md:h-11">
+            {sort.dir === 'asc' ? <ArrowUp /> : <ArrowDown />}
+            Sort: {current?.label}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuRadioGroup value={sort.key} onValueChange={onSort}>
+            {columns.map((column) => (
+              <DropdownMenuRadioItem key={column.key} value={column.key}>
+                {column.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
+/** A micro label and its value on a list row. */
+function Pair({
+  label,
+  children,
+  mono = true,
+}: {
+  label: string
+  children: ReactNode
+  mono?: boolean
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-baseline gap-1.5">
+      <span className="shrink-0 text-text-3">{label}</span>
+      <span className={cn('min-w-0 truncate text-foreground', mono && 'font-mono')}>
+        {children}
+      </span>
+    </span>
+  )
+}
+
+function EmptyRow({ colSpan, children }: { colSpan: number; children: string }) {
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell colSpan={colSpan} className="py-8 text-center text-sm text-text-2">
+        {children}
+      </TableCell>
+    </TableRow>
+  )
+}
+
+function SkeletonRows({ rows, columns }: { rows: number; columns: number }) {
+  return Array.from({ length: rows }, (_, row) => (
+    // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder rows hold no data or state
+    <TableRow key={row} className="hover:bg-transparent">
+      {Array.from({ length: columns }, (_, column) => (
+        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder cells hold no data or state
+        <TableCell key={column} className="py-2.5">
+          <Skeleton className="h-3 w-20" />
+        </TableCell>
+      ))}
+    </TableRow>
+  ))
+}
+
+const BANNED_SORT_COLUMNS = [
+  { key: 'ip_address', label: 'IP Address' },
+  { key: 'ban_reason', label: 'Reason' },
+  { key: 'banned_at', label: 'Banned At' },
+  { key: 'expires_at', label: 'Expires At' },
+  { key: 'ban_count', label: 'Ban Count' },
+  { key: 'created_by', label: 'Created By' },
+]
+const API_SORT_COLUMNS = [
+  { key: 'ip_address', label: 'IP Address' },
+  { key: 'attempt_count', label: 'Attempts' },
+  { key: 'first_attempt_at', label: 'First Attempt' },
+  { key: 'last_attempt_at', label: 'Last Attempt' },
+]
+const SUSPICIOUS_SORT_COLUMNS = [
+  { key: 'ip_address', label: 'IP Address' },
+  { key: 'error_count', label: '404 Count' },
+  { key: 'first_error_at', label: 'First Error' },
+  { key: 'last_error_at', label: 'Last Error' },
+]
+
+const DURATION_OPTIONS = (
+  <SelectContent>
+    <SelectItem value="24">24 Hours</SelectItem>
+    <SelectItem value="48">48 Hours</SelectItem>
+    <SelectItem value="72">72 Hours</SelectItem>
+    <SelectItem value="168">1 Week</SelectItem>
+    <SelectItem value="720">30 Days</SelectItem>
+    <SelectItem value="8760">1 Year</SelectItem>
+    <SelectItem value="0">Permanent</SelectItem>
+  </SelectContent>
+)
+
+function SettingField({
+  label,
+  hint,
+  children,
+}: {
+  label: string
+  hint: string
+  children: ReactNode
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Label className="block text-foreground">
+        {label} <span className="text-xs leading-4 font-normal text-text-3">{hint}</span>
+      </Label>
+      {children}
+    </div>
+  )
+}
+
+/** The OR between the two ban forms: a vertical rule beside them from 1280, a level one below. */
+function OrRule() {
+  return (
+    <div className="flex items-center gap-2 px-3 xl:flex-col xl:px-0">
+      <span
+        className={cn(
+          'h-px flex-1 border-t border-line xl:h-auto xl:w-px xl:border-t-0 xl:border-l',
+          RULE
+        )}
+      />
+      <span
+        className={cn(
+          MICRO,
+          'flex size-6 shrink-0 items-center justify-center rounded-full bg-raised tracking-normal'
+        )}
+      >
+        OR
+      </span>
+      <span
+        className={cn(
+          'h-px flex-1 border-t border-line xl:h-auto xl:w-px xl:border-t-0 xl:border-l',
+          RULE
+        )}
+      />
+    </div>
+  )
+}
+
+/** The link-look toggle that opens the hashed keys or sample paths under it. */
+function RevealList({
+  open,
+  onToggle,
+  label,
+  text,
+}: {
+  open: boolean
+  onToggle: () => void
+  label: string
+  text: string
+}) {
+  return (
+    <Collapsible open={open} onOpenChange={onToggle}>
+      <CollapsibleTrigger className="inline-flex items-center gap-1.5 rounded-sm text-xs leading-4 text-foreground underline decoration-current/45 underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11">
+        {open ? <EyeOff className="size-4 text-text-2" /> : <Eye className="size-4 text-text-2" />}
+        {label}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="mt-2 max-h-32 overflow-y-auto rounded-sm border border-line bg-raised p-2 font-mono text-xs leading-4 break-all whitespace-pre-wrap text-foreground">
+          {text}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/**
+ * A key per login attempt that survives filtering: its time, user, address and
+ * outcome, numbered among exact repeats over the whole list.
+ */
+function loginAttemptKeys(attempts: LoginAttemptEntry[]): Map<LoginAttemptEntry, string> {
+  const keys = new Map<LoginAttemptEntry, string>()
+  const seen = new Map<string, number>()
+  for (const attempt of attempts) {
+    const base = `${attempt.timestamp ?? ''}|${attempt.username}|${attempt.ip_address ?? ''}|${attempt.status}`
+    const repeat = seen.get(base) ?? 0
+    seen.set(base, repeat + 1)
+    keys.set(attempt, repeat === 0 ? base : `${base}#${repeat}`)
+  }
+  return keys
+}
+
 export default function SecurityDashboard() {
   const [isLoading, setIsLoading] = useState(true)
   const [settings, setSettings] = useState<SecuritySettings>({
@@ -137,6 +441,7 @@ export default function SecurityDashboard() {
 
   // Login activity & active sessions state
   const [loginAttempts, setLoginAttempts] = useState<LoginAttemptEntry[]>([])
+  const attemptKeys = useMemo(() => loginAttemptKeys(loginAttempts), [loginAttempts])
   const [activeSessions, setActiveSessions] = useState<ActiveSessionEntry[]>([])
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
   const [loginFilter, setLoginFilter] = useState<string>('all')
@@ -169,7 +474,6 @@ export default function SecurityDashboard() {
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
 
   // Sorting state
-  type SortDir = 'asc' | 'desc'
   const [bannedSort, setBannedSort] = useState<{ key: string; dir: SortDir }>({
     key: 'banned_at',
     dir: 'desc',
@@ -193,15 +497,6 @@ export default function SecurityDashboard() {
     } else {
       setter({ key, dir: 'desc' })
     }
-  }
-
-  const SortIcon = ({ column, sort }: { column: string; sort: { key: string; dir: SortDir } }) => {
-    if (sort.key !== column) return <ArrowUpDown className="h-3 w-3 ml-1 inline opacity-40" />
-    return sort.dir === 'asc' ? (
-      <ArrowUp className="h-3 w-3 ml-1 inline" />
-    ) : (
-      <ArrowDown className="h-3 w-3 ml-1 inline" />
-    )
   }
 
   // Parse DD-MM-YYYY HH:MM:SS AM/PM to comparable value
@@ -564,323 +859,144 @@ export default function SecurityDashboard() {
     })
   }
 
-  const getBadgeVariant = (
-    count: number,
-    threshold: number
-  ): 'default' | 'destructive' | 'secondary' | 'outline' => {
+  const getBadgeVariant = (count: number, threshold: number): 'loss' | 'warning' | 'outline' => {
     const ratio = count / threshold
-    if (ratio >= 0.8) return 'destructive'
-    if (ratio >= 0.5) return 'secondary'
+    if (ratio >= 0.8) return 'loss'
+    if (ratio >= 0.5) return 'warning'
     return 'outline'
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
-    )
-  }
+  const listRows = useMediaQuery(LIST_ROWS)
+  const sortBanned = (column: string) => toggleSort(bannedSort, setBannedSort, column)
+  const sortApi = (column: string) => toggleSort(apiSort, setApiSort, column)
+  const sortSuspicious = (column: string) => toggleSort(suspiciousSort, setSuspiciousSort, column)
+  const shownAttempts =
+    loginFilter === 'all' ? loginAttempts : loginAttempts.filter((a) => a.status === loginFilter)
+  const istTime = (value: string | null) =>
+    value ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : null
+  const loginStatusVariant = (status: string) =>
+    status === 'success' ? 'status-done' : status === 'failed' ? 'status-failed' : 'status-off'
+  const shortDevice = (device: string | null, length: number) =>
+    device ? device.replace(/^Mozilla\/5\.0\s*/, '').slice(0, length) : null
+
+  const touch = 'max-md:h-11'
+  // The trigger sets its height through data-size, so the phone height has to match that selector.
+  const selectTouch = 'max-md:data-[size=default]:h-11 max-md:data-[size=sm]:h-11'
+  const listEmpty = (text: string) => (
+    <p className="border-b border-grid px-3 py-8 text-center text-sm text-text-2">{text}</p>
+  )
+  const listLoading = (rows: number) => (
+    <div aria-hidden="true">
+      {Array.from({ length: rows }, (_, row) => (
+        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder rows hold no data or state
+        <div key={row} className="flex flex-col gap-2 border-b border-grid px-3 py-3">
+          <Skeleton className="h-3.5 w-32" />
+          <Skeleton className="h-3 w-48" />
+        </div>
+      ))}
+    </div>
+  )
 
   return (
-    <div className="py-6 space-y-6">
-      {/* Header */}
-      <div>
-        <div className="flex items-center gap-2 mb-2">
-          <Link to="/dashboard" className="text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Shield className="h-6 w-6" />
-            Security Dashboard
-          </h1>
-        </div>
-        <p className="text-muted-foreground">
-          Monitor and manage IP bans, suspicious activity, and security settings
-        </p>
-      </div>
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <PageBand
+        heading="Security Dashboard"
+        description="Monitor and manage IP bans, suspicious activity, and security settings"
+        back={{ to: '/dashboard', label: 'Back to Dashboard' }}
+      />
 
-      <Tabs defaultValue="threats" className="space-y-6">
-        <TabsList>
-          <TabsTrigger value="threats" className="gap-1.5">
-            <Shield className="h-4 w-4" />
-            Threats
-          </TabsTrigger>
-          <TabsTrigger value="login-activity" className="gap-1.5">
-            <LogIn className="h-4 w-4" />
-            Login Activity
-          </TabsTrigger>
-          <TabsTrigger value="active-sessions" className="gap-1.5">
-            <Monitor className="h-4 w-4" />
-            Active Sessions
-          </TabsTrigger>
-        </TabsList>
+      {/* Until the first answer the page shows its frame with nothing it can act on. */}
+      <fieldset disabled={isLoading} aria-busy={isLoading} className="m-0 min-w-0 border-0 p-0">
+        <Tabs defaultValue="threats" className="gap-0">
+          <TabsList className="h-10 w-full px-0.5 max-md:h-11 xl:px-1">
+            <TabsTrigger value="threats" className="flex-none">
+              Threats
+            </TabsTrigger>
+            <TabsTrigger value="login-activity" className="flex-none">
+              Login Activity
+            </TabsTrigger>
+            <TabsTrigger value="active-sessions" className="flex-none">
+              Active Sessions
+            </TabsTrigger>
+          </TabsList>
 
-        <TabsContent value="threats" className="space-y-6">
-          {/* Security Settings Card */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Security Threshold Settings</CardTitle>
-              <CardDescription>Configure auto-ban thresholds and durations</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-center justify-between mb-6 p-4 rounded-lg border bg-muted/30">
-                <div className="space-y-1">
-                  <Label className="text-base font-semibold">Auto-Ban</Label>
-                  <p className="text-sm text-muted-foreground">
-                    {formSettings.auto_ban_enabled
-                      ? 'IPs exceeding thresholds will be automatically banned'
-                      : 'Automatic banning is disabled — use manual ban only'}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`text-sm font-medium ${!formSettings.auto_ban_enabled ? 'text-foreground' : 'text-muted-foreground'}`}
-                  >
-                    Off
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={formSettings.auto_ban_enabled}
-                    onClick={() =>
-                      setFormSettings({
-                        ...formSettings,
-                        auto_ban_enabled: !formSettings.auto_ban_enabled,
-                      })
-                    }
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
-                      formSettings.auto_ban_enabled ? 'bg-destructive' : 'bg-input'
-                    }`}
-                  >
-                    <span
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out ${
-                        formSettings.auto_ban_enabled ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                  <span
-                    className={`text-sm font-medium ${formSettings.auto_ban_enabled ? 'text-destructive' : 'text-muted-foreground'}`}
-                  >
-                    On
-                  </span>
-                </div>
+          <TabsContent value="threats" className="flex flex-col">
+            {/* Counts */}
+            <div className="overflow-hidden">
+              <div className="-mr-px grid grid-cols-2 md:grid-cols-4">
+                <StatCell label="Total Bans" value={stats.total_bans} loading={isLoading} />
+                <StatCell label="Permanent Bans" value={stats.permanent_bans} loading={isLoading} />
+                <StatCell label="Suspicious IPs" value={stats.suspicious_ips} loading={isLoading} />
+                <StatCell label="Near Threshold" value={stats.near_threshold} loading={isLoading} />
               </div>
-              <div
-                className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 ${!formSettings.auto_ban_enabled ? 'opacity-50 pointer-events-none' : ''}`}
-              >
-                <div className="space-y-2">
-                  <Label>
-                    404 Error Threshold{' '}
-                    <span className="text-muted-foreground text-xs">(per day)</span>
-                  </Label>
+            </div>
+
+            {/* Manual ban: by address and by host, side by side from 1280 */}
+            <div className={cn('flex flex-col border-b border-line xl:flex-row', RULE)}>
+              <div className="flex min-w-0 flex-col gap-2 px-3 py-3 md:flex-row md:items-center md:gap-4 xl:flex-[576] xl:flex-col xl:items-stretch xl:gap-0 xl:px-4 xl:pt-0">
+                <h2 className="text-sm leading-5 font-semibold text-foreground md:w-40 md:shrink-0 xl:flex xl:h-10 xl:w-auto xl:items-center">
+                  Manual IP Ban
+                </h2>
+                <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,9rem)] gap-2 md:flex md:flex-1 md:items-center">
                   <Input
-                    type="number"
-                    value={formSettings['404_threshold']}
-                    onChange={(e) =>
-                      setFormSettings({
-                        ...formSettings,
-                        '404_threshold': parseInt(e.target.value, 10) || 20,
-                      })
-                    }
-                    min={1}
-                    max={1000}
+                    placeholder="IP Address"
+                    value={banIP}
+                    onChange={(e) => setBanIP(e.target.value)}
+                    className={cn(
+                      'font-mono max-md:col-start-1 max-md:row-start-1 md:w-[152px] md:flex-none',
+                      touch
+                    )}
                   />
-                </div>
-                <div className="space-y-2">
-                  <Label>
-                    404 Ban Duration <span className="text-muted-foreground text-xs">(hours)</span>
-                  </Label>
-                  <Select
-                    value={String(formSettings['404_ban_duration'])}
-                    onValueChange={(val) =>
-                      setFormSettings({
-                        ...formSettings,
-                        '404_ban_duration': parseInt(val, 10),
-                      })
-                    }
-                  >
-                    <SelectTrigger>
+                  <Input
+                    placeholder="Reason"
+                    value={banReason}
+                    onChange={(e) => setBanReason(e.target.value)}
+                    className={cn(
+                      'max-md:col-span-2 max-md:row-start-2 md:min-w-0 md:flex-1',
+                      touch
+                    )}
+                  />
+                  <Select value={banDuration} onValueChange={setBanDuration}>
+                    <SelectTrigger
+                      className={cn(
+                        'max-md:col-start-2 max-md:row-start-1 md:w-[120px] md:flex-none',
+                        selectTouch
+                      )}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="24">24 Hours</SelectItem>
                       <SelectItem value="48">48 Hours</SelectItem>
-                      <SelectItem value="72">72 Hours</SelectItem>
                       <SelectItem value="168">1 Week</SelectItem>
-                      <SelectItem value="720">30 Days</SelectItem>
-                      <SelectItem value="8760">1 Year</SelectItem>
-                      <SelectItem value="0">Permanent</SelectItem>
+                      <SelectItem value="permanent">Permanent</SelectItem>
                     </SelectContent>
                   </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>
-                    Invalid API Threshold{' '}
-                    <span className="text-muted-foreground text-xs">(per day)</span>
-                  </Label>
-                  <Input
-                    type="number"
-                    value={formSettings.api_threshold}
-                    onChange={(e) =>
-                      setFormSettings({
-                        ...formSettings,
-                        api_threshold: parseInt(e.target.value, 10) || 10,
-                      })
-                    }
-                    min={1}
-                    max={100}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>
-                    API Ban Duration <span className="text-muted-foreground text-xs">(hours)</span>
-                  </Label>
-                  <Select
-                    value={String(formSettings.api_ban_duration)}
-                    onValueChange={(val) =>
-                      setFormSettings({
-                        ...formSettings,
-                        api_ban_duration: parseInt(val, 10),
-                      })
-                    }
+                  <Button
+                    variant="danger-outline"
+                    onClick={handleBanIP}
+                    disabled={isBanning}
+                    className={cn('max-md:col-span-2 max-md:row-start-3', touch)}
                   >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="24">24 Hours</SelectItem>
-                      <SelectItem value="48">48 Hours</SelectItem>
-                      <SelectItem value="72">72 Hours</SelectItem>
-                      <SelectItem value="168">1 Week</SelectItem>
-                      <SelectItem value="720">30 Days</SelectItem>
-                      <SelectItem value="8760">1 Year</SelectItem>
-                      <SelectItem value="0">Permanent</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>
-                    Repeat Offender Limit{' '}
-                    <span className="text-muted-foreground text-xs">(before permanent)</span>
-                  </Label>
-                  <Input
-                    type="number"
-                    value={formSettings.repeat_offender_limit}
-                    onChange={(e) =>
-                      setFormSettings({
-                        ...formSettings,
-                        repeat_offender_limit: parseInt(e.target.value, 10) || 3,
-                      })
-                    }
-                    min={1}
-                    max={10}
-                  />
-                </div>
-              </div>
-              <div className="mt-4 flex items-center justify-between">
-                <Button onClick={handleSaveSettings} disabled={isSavingSettings}>
-                  <Save className="h-4 w-4 mr-2" />
-                  {isSavingSettings ? 'Saving...' : 'Save Settings'}
-                </Button>
-              </div>
-              <div className="mt-4 text-xs text-muted-foreground space-y-1">
-                <p>
-                  <strong>404 Threshold:</strong> Number of 404 errors per day before auto-ban
-                </p>
-                <p>
-                  <strong>API Threshold:</strong> Number of invalid API attempts per day before
-                  auto-ban
-                </p>
-                <p>
-                  <strong>Repeat Limit:</strong> Number of bans before permanent ban
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Stats Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-2xl font-bold text-destructive">{stats.total_bans}</p>
-                <p className="text-sm text-muted-foreground">Total Bans</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-2xl font-bold text-yellow-500">{stats.permanent_bans}</p>
-                <p className="text-sm text-muted-foreground">Permanent Bans</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-2xl font-bold text-blue-500">{stats.suspicious_ips}</p>
-                <p className="text-sm text-muted-foreground">Suspicious IPs</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-2xl font-bold text-purple-500">{stats.near_threshold}</p>
-                <p className="text-sm text-muted-foreground">Near Threshold</p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Manual Ban Form */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Ban className="h-5 w-5" />
-                Manual IP Ban
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <Input
-                  placeholder="IP Address"
-                  value={banIP}
-                  onChange={(e) => setBanIP(e.target.value)}
-                />
-                <Input
-                  placeholder="Reason"
-                  value={banReason}
-                  onChange={(e) => setBanReason(e.target.value)}
-                />
-                <Select value={banDuration} onValueChange={setBanDuration}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="24">24 Hours</SelectItem>
-                    <SelectItem value="48">48 Hours</SelectItem>
-                    <SelectItem value="168">1 Week</SelectItem>
-                    <SelectItem value="permanent">Permanent</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Button variant="destructive" onClick={handleBanIP} disabled={isBanning}>
-                  {isBanning ? 'Banning...' : 'Ban IP'}
-                </Button>
-              </div>
-
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <span className="w-full border-t" />
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-background px-2 text-muted-foreground">OR</span>
+                    {isBanning ? 'Banning...' : 'Ban IP'}
+                  </Button>
                 </div>
               </div>
 
-              <div>
-                <h3 className="text-lg font-semibold mb-2">Ban by Host/Domain</h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <OrRule />
+
+              <div className="flex min-w-0 flex-col gap-2 px-3 py-3 md:flex-row md:items-center md:gap-4 xl:flex-[464] xl:flex-col xl:items-stretch xl:gap-0 xl:px-4 xl:pt-0">
+                <h2 className="text-sm leading-5 font-semibold text-foreground md:w-40 md:shrink-0 xl:flex xl:h-10 xl:w-auto xl:items-center">
+                  Ban by Host/Domain
+                </h2>
+                <div className="flex min-w-0 flex-col gap-2 md:flex-1 md:flex-row md:items-center md:gap-4">
                   <Input
                     placeholder="Host/Domain (e.g., example.com)"
                     value={banHost}
                     onChange={(e) => setBanHost(e.target.value)}
+                    className={cn('md:min-w-0 md:flex-1', touch)}
                   />
-                  <div className="flex items-center space-x-2">
+                  <div className="flex shrink-0 items-center gap-2 max-md:min-h-11">
                     <Checkbox
                       id="host-permanent"
                       checked={hostPermanent}
@@ -888,106 +1004,170 @@ export default function SecurityDashboard() {
                     />
                     <label
                       htmlFor="host-permanent"
-                      className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+                      className="text-sm leading-5 whitespace-nowrap text-foreground peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
                     >
                       Permanent Ban
                     </label>
                   </div>
-                  <Button variant="destructive" onClick={handleBanHost} disabled={isBanningHost}>
+                  <Button
+                    variant="danger-outline"
+                    onClick={handleBanHost}
+                    disabled={isBanningHost}
+                    className={cn('md:shrink-0', touch)}
+                  >
                     {isBanningHost ? 'Banning...' : 'Ban Host'}
                   </Button>
                 </div>
               </div>
-            </CardContent>
-          </Card>
+            </div>
 
-          {/* Banned IPs Table */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Banned IPs</CardTitle>
-              <CardDescription>{bannedIPs.length} IPs currently banned</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="border rounded-md">
-                <Table>
+            {/* Banned IPs */}
+            <Panel
+              title="Banned IPs"
+              meta={isLoading ? undefined : `${bannedIPs.length} IPs currently banned`}
+            >
+              {listRows ? (
+                <>
+                  <ListSortHeader
+                    label="IP Address"
+                    columns={BANNED_SORT_COLUMNS}
+                    sort={bannedSort}
+                    onSort={sortBanned}
+                  />
+                  {isLoading ? (
+                    listLoading(3)
+                  ) : sortedBannedIPs.length === 0 ? (
+                    listEmpty('No banned IPs')
+                  ) : (
+                    <ul>
+                      {sortedBannedIPs.map((ban) => (
+                        <li
+                          key={ban.ip_address}
+                          className="flex flex-col gap-1 border-b border-grid px-3 py-2.5 text-xs leading-4"
+                        >
+                          <div className="flex items-baseline justify-between gap-3">
+                            <span className="truncate font-mono text-sm leading-5 font-medium text-foreground">
+                              {ban.ip_address}
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1.5">
+                              <span className="text-text-3">Ban Count</span>
+                              <Badge
+                                variant={ban.ban_count >= 3 ? 'loss' : 'secondary'}
+                                className="font-mono"
+                              >
+                                {ban.ban_count}
+                              </Badge>
+                            </span>
+                          </div>
+                          <span className="text-foreground">{ban.ban_reason}</span>
+                          <Pair label="Banned At">{ban.banned_at}</Pair>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="text-text-3">Expires At</span>
+                            {ban.is_permanent ? (
+                              <Badge variant="loss">Permanent</Badge>
+                            ) : (
+                              <span className="font-mono text-foreground">{ban.expires_at}</span>
+                            )}
+                          </span>
+                          <div className="flex items-center justify-between gap-3">
+                            <Pair label="Created By" mono={false}>
+                              {ban.created_by}
+                            </Pair>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className={touch}
+                              onClick={() => setUnbanIP(ban.ip_address)}
+                            >
+                              Unban
+                            </Button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <Table className={TABLE}>
                   <TableHeader>
                     <TableRow>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(bannedSort, setBannedSort, 'ip_address')}
-                      >
-                        IP Address
-                        <SortIcon column="ip_address" sort={bannedSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(bannedSort, setBannedSort, 'ban_reason')}
-                      >
-                        Reason
-                        <SortIcon column="ban_reason" sort={bannedSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(bannedSort, setBannedSort, 'banned_at')}
-                      >
-                        Banned At
-                        <SortIcon column="banned_at" sort={bannedSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(bannedSort, setBannedSort, 'expires_at')}
-                      >
-                        Expires At
-                        <SortIcon column="expires_at" sort={bannedSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(bannedSort, setBannedSort, 'ban_count')}
-                      >
-                        Ban Count
-                        <SortIcon column="ban_count" sort={bannedSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(bannedSort, setBannedSort, 'created_by')}
-                      >
-                        Created By
-                        <SortIcon column="created_by" sort={bannedSort} />
-                      </TableHead>
-                      <TableHead className="w-[80px]">Action</TableHead>
+                      <SortableHead
+                        label="IP Address"
+                        column="ip_address"
+                        sort={bannedSort}
+                        onSort={sortBanned}
+                      />
+                      <SortableHead
+                        label="Reason"
+                        column="ban_reason"
+                        sort={bannedSort}
+                        onSort={sortBanned}
+                      />
+                      <SortableHead
+                        label="Banned At"
+                        column="banned_at"
+                        sort={bannedSort}
+                        onSort={sortBanned}
+                      />
+                      <SortableHead
+                        label="Expires At"
+                        column="expires_at"
+                        sort={bannedSort}
+                        onSort={sortBanned}
+                      />
+                      <SortableHead
+                        label="Ban Count"
+                        column="ban_count"
+                        sort={bannedSort}
+                        onSort={sortBanned}
+                        align="right"
+                      />
+                      <SortableHead
+                        label="Created By"
+                        column="created_by"
+                        sort={bannedSort}
+                        onSort={sortBanned}
+                      />
+                      <TableHead className="w-[88px]">Action</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {sortedBannedIPs.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
-                          No banned IPs
-                        </TableCell>
-                      </TableRow>
+                    {isLoading ? (
+                      <SkeletonRows rows={3} columns={7} />
+                    ) : sortedBannedIPs.length === 0 ? (
+                      <EmptyRow colSpan={7}>No banned IPs</EmptyRow>
                     ) : (
                       sortedBannedIPs.map((ban) => (
                         <TableRow key={ban.ip_address}>
                           <TableCell className="font-mono">{ban.ip_address}</TableCell>
-                          <TableCell>{ban.ban_reason}</TableCell>
-                          <TableCell>{ban.banned_at}</TableCell>
-                          <TableCell>
+                          {/* Banned IPs has no detail view, so a long reason wraps here
+                              rather than hide behind a hover title touch cannot reach. */}
+                          <TableCell className="max-w-[160px] whitespace-normal xl:max-w-[240px]">
+                            {ban.ban_reason}
+                          </TableCell>
+                          <TableCell className="font-mono">{ban.banned_at}</TableCell>
+                          <TableCell className="font-mono">
                             {ban.is_permanent ? (
-                              <Badge variant="destructive">Permanent</Badge>
+                              <Badge variant="loss" className="font-sans">
+                                Permanent
+                              </Badge>
                             ) : (
                               ban.expires_at
                             )}
                           </TableCell>
-                          <TableCell>
-                            <Badge variant={ban.ban_count >= 3 ? 'destructive' : 'secondary'}>
+                          <TableCell className="text-right">
+                            <Badge
+                              variant={ban.ban_count >= 3 ? 'loss' : 'secondary'}
+                              className="font-mono"
+                            >
                               {ban.ban_count}
                             </Badge>
                           </TableCell>
                           <TableCell>{ban.created_by}</TableCell>
                           <TableCell>
                             <Button
-                              size="sm"
+                              size="xs"
                               variant="outline"
-                              className="text-green-600 hover:text-green-600"
                               onClick={() => setUnbanIP(ban.ip_address)}
                             >
                               Unban
@@ -998,106 +1178,145 @@ export default function SecurityDashboard() {
                     )}
                   </TableBody>
                 </Table>
-              </div>
-            </CardContent>
-          </Card>
+              )}
+            </Panel>
 
-          {/* Invalid API Key Attempts Table */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <AlertTriangle className="h-5 w-5" />
-                Invalid API Key Attempts
-              </CardTitle>
-              <CardDescription>{apiAbuseIPs.length} IPs with invalid API attempts</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="border rounded-md">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(apiSort, setApiSort, 'ip_address')}
-                      >
-                        IP Address
-                        <SortIcon column="ip_address" sort={apiSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(apiSort, setApiSort, 'attempt_count')}
-                      >
-                        Attempts
-                        <SortIcon column="attempt_count" sort={apiSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(apiSort, setApiSort, 'first_attempt_at')}
-                      >
-                        First Attempt
-                        <SortIcon column="first_attempt_at" sort={apiSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(apiSort, setApiSort, 'last_attempt_at')}
-                      >
-                        Last Attempt
-                        <SortIcon column="last_attempt_at" sort={apiSort} />
-                      </TableHead>
-                      <TableHead>API Keys Tried</TableHead>
-                      <TableHead className="w-[80px]">Action</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {sortedAPIAbuseIPs.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                          No invalid API key attempts detected
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      sortedAPIAbuseIPs.map((tracker) => (
-                        <TableRow
+            {/* Invalid API Key Attempts */}
+            <Panel
+              title="Invalid API Key Attempts"
+              meta={isLoading ? undefined : `${apiAbuseIPs.length} IPs with invalid API attempts`}
+            >
+              {listRows ? (
+                <>
+                  <ListSortHeader
+                    label="IP Address"
+                    columns={API_SORT_COLUMNS}
+                    sort={apiSort}
+                    onSort={sortApi}
+                  />
+                  {isLoading ? (
+                    listLoading(2)
+                  ) : sortedAPIAbuseIPs.length === 0 ? (
+                    listEmpty('No invalid API key attempts detected')
+                  ) : (
+                    <ul>
+                      {sortedAPIAbuseIPs.map((tracker) => (
+                        <li
                           key={tracker.ip_address}
-                          className={tracker.attempt_count >= 8 ? 'bg-destructive/10' : ''}
+                          className={cn(
+                            'flex flex-col gap-1 border-b border-grid px-3 py-2.5 text-xs leading-4',
+                            tracker.attempt_count >= 8 && 'bg-loss-soft'
+                          )}
                         >
-                          <TableCell className="font-mono">{tracker.ip_address}</TableCell>
-                          <TableCell>
+                          <div className="flex items-baseline justify-between gap-3">
+                            <span className="truncate font-mono text-sm leading-5 font-medium text-foreground">
+                              {tracker.ip_address}
+                            </span>
                             <Badge
                               variant={getBadgeVariant(
                                 tracker.attempt_count,
                                 settings.api_threshold
                               )}
+                              className="font-mono"
+                            >
+                              {tracker.attempt_count}/{settings.api_threshold}
+                            </Badge>
+                          </div>
+                          <Pair label="First Attempt">{tracker.first_attempt_at}</Pair>
+                          <Pair label="Last Attempt">{tracker.last_attempt_at}</Pair>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <RevealList
+                                open={expandedKeys.has(tracker.ip_address)}
+                                onToggle={() => toggleKeysExpanded(tracker.ip_address)}
+                                label="View Keys (Hashed)"
+                                text={tracker.api_keys_tried}
+                              />
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="danger-outline"
+                              className={touch}
+                              onClick={() => handleQuickBan(tracker.ip_address)}
+                            >
+                              Ban
+                            </Button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <Table className={TABLE}>
+                  <TableHeader>
+                    <TableRow>
+                      <SortableHead
+                        label="IP Address"
+                        column="ip_address"
+                        sort={apiSort}
+                        onSort={sortApi}
+                      />
+                      <SortableHead
+                        label="Attempts"
+                        column="attempt_count"
+                        sort={apiSort}
+                        onSort={sortApi}
+                        align="right"
+                      />
+                      <SortableHead
+                        label="First Attempt"
+                        column="first_attempt_at"
+                        sort={apiSort}
+                        onSort={sortApi}
+                      />
+                      <SortableHead
+                        label="Last Attempt"
+                        column="last_attempt_at"
+                        sort={apiSort}
+                        onSort={sortApi}
+                      />
+                      <TableHead>API Keys Tried</TableHead>
+                      <TableHead className="w-[88px]">Action</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {isLoading ? (
+                      <SkeletonRows rows={2} columns={6} />
+                    ) : sortedAPIAbuseIPs.length === 0 ? (
+                      <EmptyRow colSpan={6}>No invalid API key attempts detected</EmptyRow>
+                    ) : (
+                      sortedAPIAbuseIPs.map((tracker) => (
+                        <TableRow
+                          key={tracker.ip_address}
+                          className={tracker.attempt_count >= 8 ? TINT : ''}
+                        >
+                          <TableCell className="font-mono">{tracker.ip_address}</TableCell>
+                          <TableCell className="text-right">
+                            <Badge
+                              variant={getBadgeVariant(
+                                tracker.attempt_count,
+                                settings.api_threshold
+                              )}
+                              className="font-mono"
                             >
                               {tracker.attempt_count}/{settings.api_threshold}
                             </Badge>
                           </TableCell>
-                          <TableCell>{tracker.first_attempt_at}</TableCell>
-                          <TableCell>{tracker.last_attempt_at}</TableCell>
-                          <TableCell>
-                            <Collapsible
+                          <TableCell className="font-mono">{tracker.first_attempt_at}</TableCell>
+                          <TableCell className="font-mono">{tracker.last_attempt_at}</TableCell>
+                          <TableCell className="max-w-[420px] whitespace-normal">
+                            <RevealList
                               open={expandedKeys.has(tracker.ip_address)}
-                              onOpenChange={() => toggleKeysExpanded(tracker.ip_address)}
-                            >
-                              <CollapsibleTrigger className="text-sm cursor-pointer hover:underline flex items-center gap-1">
-                                {expandedKeys.has(tracker.ip_address) ? (
-                                  <EyeOff className="h-3 w-3" />
-                                ) : (
-                                  <Eye className="h-3 w-3" />
-                                )}
-                                View Keys (Hashed)
-                              </CollapsibleTrigger>
-                              <CollapsibleContent>
-                                <div className="text-xs font-mono mt-2 max-h-32 overflow-y-auto p-2 bg-muted rounded">
-                                  {tracker.api_keys_tried}
-                                </div>
-                              </CollapsibleContent>
-                            </Collapsible>
+                              onToggle={() => toggleKeysExpanded(tracker.ip_address)}
+                              label="View Keys (Hashed)"
+                              text={tracker.api_keys_tried}
+                            />
                           </TableCell>
                           <TableCell>
                             <Button
-                              size="sm"
-                              variant="destructive"
+                              size="xs"
+                              variant="danger-outline"
                               onClick={() => handleQuickBan(tracker.ip_address)}
                             >
                               Ban
@@ -1108,121 +1327,168 @@ export default function SecurityDashboard() {
                     )}
                   </TableBody>
                 </Table>
-              </div>
-            </CardContent>
-          </Card>
+              )}
+            </Panel>
 
-          {/* Suspicious IPs Table (404 Tracker) */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <AlertTriangle className="h-5 w-5" />
-                Suspicious IPs (404 Tracker)
-              </CardTitle>
-              <CardDescription>{suspiciousIPs.length} IPs with 404 errors tracked</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="border rounded-md">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(suspiciousSort, setSuspiciousSort, 'ip_address')}
-                      >
-                        IP Address
-                        <SortIcon column="ip_address" sort={suspiciousSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() => toggleSort(suspiciousSort, setSuspiciousSort, 'error_count')}
-                      >
-                        404 Count
-                        <SortIcon column="error_count" sort={suspiciousSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() =>
-                          toggleSort(suspiciousSort, setSuspiciousSort, 'first_error_at')
-                        }
-                      >
-                        First Error
-                        <SortIcon column="first_error_at" sort={suspiciousSort} />
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer select-none"
-                        onClick={() =>
-                          toggleSort(suspiciousSort, setSuspiciousSort, 'last_error_at')
-                        }
-                      >
-                        Last Error
-                        <SortIcon column="last_error_at" sort={suspiciousSort} />
-                      </TableHead>
-                      <TableHead>Sample Paths</TableHead>
-                      <TableHead className="w-[120px]">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {sortedSuspiciousIPs.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                          No suspicious IPs detected
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      sortedSuspiciousIPs.map((tracker) => (
-                        <TableRow
+            {/* Suspicious IPs (404 Tracker) */}
+            <Panel
+              title="Suspicious IPs (404 Tracker)"
+              meta={isLoading ? undefined : `${suspiciousIPs.length} IPs with 404 errors tracked`}
+            >
+              {listRows ? (
+                <>
+                  <ListSortHeader
+                    label="IP Address"
+                    columns={SUSPICIOUS_SORT_COLUMNS}
+                    sort={suspiciousSort}
+                    onSort={sortSuspicious}
+                  />
+                  {isLoading ? (
+                    listLoading(4)
+                  ) : sortedSuspiciousIPs.length === 0 ? (
+                    listEmpty('No suspicious IPs detected')
+                  ) : (
+                    <ul>
+                      {sortedSuspiciousIPs.map((tracker) => (
+                        <li
                           key={tracker.ip_address}
-                          className={tracker.error_count >= 15 ? 'bg-destructive/10' : ''}
+                          className={cn(
+                            'flex flex-col gap-1 border-b border-grid px-3 py-2.5 text-xs leading-4',
+                            tracker.error_count >= 15 && 'bg-loss-soft'
+                          )}
                         >
-                          <TableCell className="font-mono">{tracker.ip_address}</TableCell>
-                          <TableCell>
+                          <div className="flex items-baseline justify-between gap-3">
+                            <span className="truncate font-mono text-sm leading-5 font-medium text-foreground">
+                              {tracker.ip_address}
+                            </span>
                             <Badge
                               variant={getBadgeVariant(
                                 tracker.error_count,
                                 settings['404_threshold']
                               )}
+                              className="font-mono"
                             >
                               {tracker.error_count}/{settings['404_threshold']}
                             </Badge>
-                          </TableCell>
-                          <TableCell>{tracker.first_error_at}</TableCell>
-                          <TableCell>{tracker.last_error_at}</TableCell>
-                          <TableCell>
-                            <Collapsible
-                              open={expandedPaths.has(tracker.ip_address)}
-                              onOpenChange={() => togglePathsExpanded(tracker.ip_address)}
-                            >
-                              <CollapsibleTrigger className="text-sm cursor-pointer hover:underline flex items-center gap-1">
-                                {expandedPaths.has(tracker.ip_address) ? (
-                                  <EyeOff className="h-3 w-3" />
-                                ) : (
-                                  <Eye className="h-3 w-3" />
-                                )}
-                                View Paths
-                              </CollapsibleTrigger>
-                              <CollapsibleContent>
-                                <div className="text-xs font-mono mt-2 max-h-32 overflow-y-auto p-2 bg-muted rounded">
-                                  {tracker.paths_attempted}
-                                </div>
-                              </CollapsibleContent>
-                            </Collapsible>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-1">
+                          </div>
+                          <Pair label="First Error">{tracker.first_error_at}</Pair>
+                          <Pair label="Last Error">{tracker.last_error_at}</Pair>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <RevealList
+                                open={expandedPaths.has(tracker.ip_address)}
+                                onToggle={() => togglePathsExpanded(tracker.ip_address)}
+                                label="View Paths"
+                                text={tracker.paths_attempted}
+                              />
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
                               <Button
                                 size="sm"
-                                variant="destructive"
+                                variant="danger-outline"
+                                className={touch}
                                 onClick={() => handleQuickBan(tracker.ip_address)}
                               >
                                 Ban
                               </Button>
                               <Button
-                                size="sm"
+                                size="icon-sm"
                                 variant="ghost"
+                                aria-label="Clear 404 Tracker"
+                                className="max-md:size-11"
                                 onClick={() => setClearIP(tracker.ip_address)}
                               >
-                                <Trash2 className="h-4 w-4" />
+                                <Trash2 />
+                              </Button>
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <Table className={TABLE}>
+                  <TableHeader>
+                    <TableRow>
+                      <SortableHead
+                        label="IP Address"
+                        column="ip_address"
+                        sort={suspiciousSort}
+                        onSort={sortSuspicious}
+                      />
+                      <SortableHead
+                        label="404 Count"
+                        column="error_count"
+                        sort={suspiciousSort}
+                        onSort={sortSuspicious}
+                        align="right"
+                      />
+                      <SortableHead
+                        label="First Error"
+                        column="first_error_at"
+                        sort={suspiciousSort}
+                        onSort={sortSuspicious}
+                      />
+                      <SortableHead
+                        label="Last Error"
+                        column="last_error_at"
+                        sort={suspiciousSort}
+                        onSort={sortSuspicious}
+                      />
+                      <TableHead>Sample Paths</TableHead>
+                      <TableHead className="w-[112px]">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {isLoading ? (
+                      <SkeletonRows rows={4} columns={6} />
+                    ) : sortedSuspiciousIPs.length === 0 ? (
+                      <EmptyRow colSpan={6}>No suspicious IPs detected</EmptyRow>
+                    ) : (
+                      sortedSuspiciousIPs.map((tracker) => (
+                        <TableRow
+                          key={tracker.ip_address}
+                          className={tracker.error_count >= 15 ? TINT : ''}
+                        >
+                          <TableCell className="font-mono">{tracker.ip_address}</TableCell>
+                          <TableCell className="text-right">
+                            <Badge
+                              variant={getBadgeVariant(
+                                tracker.error_count,
+                                settings['404_threshold']
+                              )}
+                              className="font-mono"
+                            >
+                              {tracker.error_count}/{settings['404_threshold']}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="font-mono">{tracker.first_error_at}</TableCell>
+                          <TableCell className="font-mono">{tracker.last_error_at}</TableCell>
+                          <TableCell className="max-w-[400px] whitespace-normal">
+                            <RevealList
+                              open={expandedPaths.has(tracker.ip_address)}
+                              onToggle={() => togglePathsExpanded(tracker.ip_address)}
+                              label="View Paths"
+                              text={tracker.paths_attempted}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-1">
+                              <Button
+                                size="xs"
+                                variant="danger-outline"
+                                onClick={() => handleQuickBan(tracker.ip_address)}
+                              >
+                                Ban
+                              </Button>
+                              <Button
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label="Clear 404 Tracker"
+                                onClick={() => setClearIP(tracker.ip_address)}
+                              >
+                                <Trash2 />
                               </Button>
                             </div>
                           </TableCell>
@@ -1231,26 +1497,194 @@ export default function SecurityDashboard() {
                     )}
                   </TableBody>
                 </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
+              )}
+            </Panel>
 
-        {/* Login Activity Tab */}
-        <TabsContent value="login-activity" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <LogIn className="h-5 w-5" />
-                    Login Activity
-                  </CardTitle>
-                  <CardDescription>{loginAttempts.length} login attempts recorded</CardDescription>
+            {/* Security Threshold Settings */}
+            <Panel
+              title="Security Threshold Settings"
+              meta="Configure auto-ban thresholds and durations"
+            >
+              <div className="flex flex-col gap-4 p-3 xl:p-4">
+                <div className="flex items-center justify-between gap-4 rounded-md bg-raised p-3">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <Label className="text-sm leading-5 font-semibold text-foreground">
+                      Auto-Ban
+                    </Label>
+                    <p className="text-sm leading-5 text-text-2">
+                      {formSettings.auto_ban_enabled
+                        ? 'IPs exceeding thresholds will be automatically banned'
+                        : 'Automatic banning is disabled — use manual ban only'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span
+                      className={cn(
+                        'text-sm leading-5',
+                        formSettings.auto_ban_enabled ? 'text-text-3' : 'text-foreground'
+                      )}
+                    >
+                      Off
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="Auto-Ban"
+                      aria-checked={formSettings.auto_ban_enabled}
+                      onClick={() =>
+                        setFormSettings({
+                          ...formSettings,
+                          auto_ban_enabled: !formSettings.auto_ban_enabled,
+                        })
+                      }
+                      className={cn(
+                        // The Switch primitive's look, on the page's own button with the switch role.
+                        'relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border p-px transition-colors outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid disabled:cursor-not-allowed disabled:opacity-50 max-md:before:absolute max-md:before:-inset-3.5',
+                        formSettings.auto_ban_enabled
+                          ? 'border-brand bg-brand'
+                          : 'border-edge bg-raised'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'pointer-events-none block size-3 rounded-full transition-transform',
+                          formSettings.auto_ban_enabled
+                            ? 'translate-x-3 bg-on-brand'
+                            : 'translate-x-0 bg-text-3'
+                        )}
+                      />
+                    </button>
+                    <span
+                      className={cn(
+                        'text-sm leading-5',
+                        formSettings.auto_ban_enabled ? 'text-foreground' : 'text-text-3'
+                      )}
+                    >
+                      On
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div
+                  className={cn(
+                    'grid grid-cols-1 items-end gap-3 md:grid-cols-3 xl:grid-cols-5',
+                    !formSettings.auto_ban_enabled && 'pointer-events-none opacity-50'
+                  )}
+                >
+                  <SettingField label="404 Error Threshold" hint="(per day)">
+                    <Input
+                      type="number"
+                      value={formSettings['404_threshold']}
+                      onChange={(e) =>
+                        setFormSettings({
+                          ...formSettings,
+                          '404_threshold': parseInt(e.target.value, 10) || 20,
+                        })
+                      }
+                      min={1}
+                      max={1000}
+                      className={cn('text-right font-mono', touch)}
+                    />
+                  </SettingField>
+                  <SettingField label="404 Ban Duration" hint="(hours)">
+                    <Select
+                      value={String(formSettings['404_ban_duration'])}
+                      onValueChange={(val) =>
+                        setFormSettings({
+                          ...formSettings,
+                          '404_ban_duration': parseInt(val, 10),
+                        })
+                      }
+                    >
+                      <SelectTrigger className={selectTouch}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      {DURATION_OPTIONS}
+                    </Select>
+                  </SettingField>
+                  <SettingField label="Invalid API Threshold" hint="(per day)">
+                    <Input
+                      type="number"
+                      value={formSettings.api_threshold}
+                      onChange={(e) =>
+                        setFormSettings({
+                          ...formSettings,
+                          api_threshold: parseInt(e.target.value, 10) || 10,
+                        })
+                      }
+                      min={1}
+                      max={100}
+                      className={cn('text-right font-mono', touch)}
+                    />
+                  </SettingField>
+                  <SettingField label="API Ban Duration" hint="(hours)">
+                    <Select
+                      value={String(formSettings.api_ban_duration)}
+                      onValueChange={(val) =>
+                        setFormSettings({
+                          ...formSettings,
+                          api_ban_duration: parseInt(val, 10),
+                        })
+                      }
+                    >
+                      <SelectTrigger className={selectTouch}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      {DURATION_OPTIONS}
+                    </Select>
+                  </SettingField>
+                  <SettingField label="Repeat Offender Limit" hint="(before permanent)">
+                    <Input
+                      type="number"
+                      value={formSettings.repeat_offender_limit}
+                      onChange={(e) =>
+                        setFormSettings({
+                          ...formSettings,
+                          repeat_offender_limit: parseInt(e.target.value, 10) || 3,
+                        })
+                      }
+                      min={1}
+                      max={10}
+                      className={cn('text-right font-mono', touch)}
+                    />
+                  </SettingField>
+                </div>
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-5">
+                  <Button
+                    onClick={handleSaveSettings}
+                    disabled={isSavingSettings}
+                    className={cn('md:self-center', touch)}
+                  >
+                    <Save />
+                    {isSavingSettings ? 'Saving...' : 'Save Settings'}
+                  </Button>
+                  <div className="flex flex-col gap-0.5 text-xs leading-4 text-text-2">
+                    <p>
+                      <strong className="font-medium text-foreground">404 Threshold:</strong> Number
+                      of 404 errors per day before auto-ban
+                    </p>
+                    <p>
+                      <strong className="font-medium text-foreground">API Threshold:</strong> Number
+                      of invalid API attempts per day before auto-ban
+                    </p>
+                    <p>
+                      <strong className="font-medium text-foreground">Repeat Limit:</strong> Number
+                      of bans before permanent ban
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </Panel>
+          </TabsContent>
+
+          {/* Login Activity Tab */}
+          <TabsContent value="login-activity">
+            <Panel
+              title="Login Activity"
+              meta={`${loginAttempts.length} login attempts recorded`}
+              actions={
+                <div className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 md:flex md:w-auto">
                   <Select value={loginFilter} onValueChange={(v) => setLoginFilter(v)}>
-                    <SelectTrigger className="w-[140px]">
+                    <SelectTrigger size="sm" className={cn('md:w-[140px]', selectTouch)}>
                       <SelectValue placeholder="Filter" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1260,21 +1694,77 @@ export default function SecurityDashboard() {
                       <SelectItem value="resumed">Resumed</SelectItem>
                     </SelectContent>
                   </Select>
-                  <Button variant="outline" size="sm" onClick={fetchLoginActivity}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={touch}
+                    onClick={fetchLoginActivity}
+                  >
+                    <RefreshCw />
                     Refresh
                   </Button>
                   {loginAttempts.length > 0 && (
-                    <Button variant="destructive" size="sm" onClick={handleClearLoginHistory}>
-                      <Trash2 className="h-4 w-4 mr-1" />
+                    <Button
+                      variant="danger-outline"
+                      size="sm"
+                      className={touch}
+                      onClick={handleClearLoginHistory}
+                    >
+                      <Trash2 />
                       Clear
                     </Button>
                   )}
                 </div>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="rounded-md border overflow-x-auto">
-                <Table>
+              }
+            >
+              {listRows ? (
+                shownAttempts.length === 0 ? (
+                  listEmpty('No login attempts recorded')
+                ) : (
+                  <ul>
+                    {shownAttempts.map((attempt) => (
+                      <li
+                        key={attemptKeys.get(attempt)}
+                        className="flex flex-col gap-1 border-b border-grid px-3 py-2.5 text-xs leading-4"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="inline-flex min-w-0 items-center gap-2">
+                            <Badge variant={loginStatusVariant(attempt.status)}>
+                              {attempt.status}
+                            </Badge>
+                            {attempt.login_type ? (
+                              <Badge variant="outline" className="font-mono">
+                                {attempt.login_type}
+                              </Badge>
+                            ) : (
+                              <Missing />
+                            )}
+                          </span>
+                          <span className="shrink-0 font-mono text-text-2">
+                            {istTime(attempt.timestamp) ?? <Missing />}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1">
+                          <Pair label="Username">{attempt.username}</Pair>
+                          <Pair label="IP Address">{attempt.ip_address || <Missing />}</Pair>
+                          <Pair label="Broker" mono={false}>
+                            {attempt.broker || <Missing />}
+                          </Pair>
+                        </div>
+                        <span className="truncate text-text-2" title={attempt.device_info || ''}>
+                          {shortDevice(attempt.device_info, 60) ?? <Missing />}
+                        </span>
+                        {attempt.failure_reason && (
+                          <Pair label="Details" mono={false}>
+                            <span className="text-loss">{attempt.failure_reason}</span>
+                          </Pair>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ) : (
+                <Table className={TABLE}>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Time</TableHead>
@@ -1288,58 +1778,40 @@ export default function SecurityDashboard() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(loginFilter === 'all'
-                      ? loginAttempts
-                      : loginAttempts.filter((a) => a.status === loginFilter)
-                    ).length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
-                          No login attempts recorded
-                        </TableCell>
-                      </TableRow>
+                    {shownAttempts.length === 0 ? (
+                      <EmptyRow colSpan={8}>No login attempts recorded</EmptyRow>
                     ) : (
-                      (loginFilter === 'all'
-                        ? loginAttempts
-                        : loginAttempts.filter((a) => a.status === loginFilter)
-                      ).map((attempt, idx) => (
-                        <TableRow key={idx}>
-                          <TableCell className="text-xs whitespace-nowrap">
-                            {attempt.timestamp
-                              ? new Date(attempt.timestamp).toLocaleString('en-IN', {
-                                  timeZone: 'Asia/Kolkata',
-                                })
-                              : '-'}
+                      shownAttempts.map((attempt) => (
+                        <TableRow key={attemptKeys.get(attempt)}>
+                          <TableCell className="font-mono">
+                            {istTime(attempt.timestamp) ?? <Missing />}
                           </TableCell>
                           <TableCell>
-                            <Badge
-                              variant={
-                                attempt.status === 'success'
-                                  ? 'default'
-                                  : attempt.status === 'failed'
-                                    ? 'destructive'
-                                    : 'secondary'
-                              }
-                            >
+                            <Badge variant={loginStatusVariant(attempt.status)}>
                               {attempt.status}
                             </Badge>
                           </TableCell>
                           <TableCell>
-                            <Badge variant="outline">{attempt.login_type || '-'}</Badge>
+                            {attempt.login_type ? (
+                              <Badge variant="outline" className="font-mono">
+                                {attempt.login_type}
+                              </Badge>
+                            ) : (
+                              <Missing />
+                            )}
                           </TableCell>
-                          <TableCell className="font-mono text-sm">{attempt.username}</TableCell>
-                          <TableCell className="font-mono text-sm">
-                            {attempt.ip_address || '-'}
+                          <TableCell className="font-mono">{attempt.username}</TableCell>
+                          <TableCell className="font-mono">
+                            {attempt.ip_address || <Missing />}
                           </TableCell>
-                          <TableCell>{attempt.broker || '-'}</TableCell>
+                          <TableCell>{attempt.broker || <Missing />}</TableCell>
                           <TableCell
-                            className="text-xs max-w-[200px] truncate"
+                            className="max-w-[200px] truncate"
                             title={attempt.device_info || ''}
                           >
-                            {attempt.device_info
-                              ? attempt.device_info.replace(/^Mozilla\/5\.0\s*/, '').slice(0, 60)
-                              : '-'}
+                            {shortDevice(attempt.device_info, 60) ?? <Missing />}
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="text-text-2">
                             {attempt.failure_reason || ''}
                           </TableCell>
                         </TableRow>
@@ -1347,34 +1819,56 @@ export default function SecurityDashboard() {
                     )}
                   </TableBody>
                 </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
+              )}
+            </Panel>
+          </TabsContent>
 
-        {/* Active Sessions Tab */}
-        <TabsContent value="active-sessions" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <Monitor className="h-5 w-5" />
-                    Active Sessions
-                  </CardTitle>
-                  <CardDescription>
-                    {activeSessions.length} device{activeSessions.length !== 1 ? 's' : ''} currently
-                    logged in
-                  </CardDescription>
-                </div>
-                <Button variant="outline" size="sm" onClick={fetchActiveSessions}>
+          {/* Active Sessions Tab */}
+          <TabsContent value="active-sessions">
+            <Panel
+              title="Active Sessions"
+              meta={`${activeSessions.length} device${activeSessions.length !== 1 ? 's' : ''} currently logged in`}
+              actions={
+                <Button variant="outline" size="sm" className={touch} onClick={fetchActiveSessions}>
+                  <RefreshCw />
                   Refresh
                 </Button>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="rounded-md border overflow-x-auto">
-                <Table>
+              }
+            >
+              {listRows ? (
+                activeSessions.length === 0 ? (
+                  listEmpty('No active sessions')
+                ) : (
+                  <ul>
+                    {activeSessions.map((s) => (
+                      <li
+                        key={s.session_id}
+                        className="flex flex-col gap-1 border-b border-grid px-3 py-2.5 text-xs leading-4"
+                      >
+                        <div className="flex items-baseline justify-between gap-3">
+                          <span className="inline-flex min-w-0 items-baseline gap-2">
+                            <span className="truncate font-mono text-sm leading-5 font-medium text-foreground">
+                              {s.ip_address || <Missing />}
+                            </span>
+                            <span className="text-text-2">{s.broker || <Missing />}</span>
+                          </span>
+                          {s.session_id === currentSessionId ? (
+                            <Badge variant="accent">This device</Badge>
+                          ) : (
+                            <Badge variant="outline">Active</Badge>
+                          )}
+                        </div>
+                        <Pair label="Login Time">{istTime(s.login_time) ?? <Missing />}</Pair>
+                        <Pair label="Last Seen">{istTime(s.last_seen) ?? <Missing />}</Pair>
+                        <span className="truncate text-text-2" title={s.device_info || ''}>
+                          {shortDevice(s.device_info, 80) ?? <Missing />}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ) : (
+                <Table className={TABLE}>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Login Time</TableHead>
@@ -1387,41 +1881,24 @@ export default function SecurityDashboard() {
                   </TableHeader>
                   <TableBody>
                     {activeSessions.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                          No active sessions
-                        </TableCell>
-                      </TableRow>
+                      <EmptyRow colSpan={6}>No active sessions</EmptyRow>
                     ) : (
                       activeSessions.map((s) => (
                         <TableRow key={s.session_id}>
-                          <TableCell className="text-xs whitespace-nowrap">
-                            {s.login_time
-                              ? new Date(s.login_time).toLocaleString('en-IN', {
-                                  timeZone: 'Asia/Kolkata',
-                                })
-                              : '-'}
+                          <TableCell className="font-mono">
+                            {istTime(s.login_time) ?? <Missing />}
                           </TableCell>
-                          <TableCell className="font-mono text-sm">{s.ip_address || '-'}</TableCell>
-                          <TableCell>{s.broker || '-'}</TableCell>
-                          <TableCell
-                            className="text-xs max-w-[250px] truncate"
-                            title={s.device_info || ''}
-                          >
-                            {s.device_info
-                              ? s.device_info.replace(/^Mozilla\/5\.0\s*/, '').slice(0, 80)
-                              : '-'}
+                          <TableCell className="font-mono">{s.ip_address || <Missing />}</TableCell>
+                          <TableCell>{s.broker || <Missing />}</TableCell>
+                          <TableCell className="max-w-[250px] truncate" title={s.device_info || ''}>
+                            {shortDevice(s.device_info, 80) ?? <Missing />}
                           </TableCell>
-                          <TableCell className="text-xs whitespace-nowrap">
-                            {s.last_seen
-                              ? new Date(s.last_seen).toLocaleString('en-IN', {
-                                  timeZone: 'Asia/Kolkata',
-                                })
-                              : '-'}
+                          <TableCell className="font-mono">
+                            {istTime(s.last_seen) ?? <Missing />}
                           </TableCell>
                           <TableCell>
                             {s.session_id === currentSessionId ? (
-                              <Badge variant="default">This device</Badge>
+                              <Badge variant="accent">This device</Badge>
                             ) : (
                               <Badge variant="outline">Active</Badge>
                             )}
@@ -1431,11 +1908,11 @@ export default function SecurityDashboard() {
                     )}
                   </TableBody>
                 </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+              )}
+            </Panel>
+          </TabsContent>
+        </Tabs>
+      </fieldset>
 
       {/* Unban Confirmation Dialog */}
       <AlertDialog open={!!unbanIP} onOpenChange={() => setUnbanIP(null)}>
@@ -1444,16 +1921,12 @@ export default function SecurityDashboard() {
             <AlertDialogTitle>Confirm Unban</AlertDialogTitle>
             <AlertDialogDescription>
               Are you sure you want to unban IP address{' '}
-              <span className="font-mono font-bold">{unbanIP}</span>?
+              <span className="font-mono font-medium text-foreground">{unbanIP}</span>?
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleUnban}
-              disabled={isUnbanning}
-              className="bg-green-600 hover:bg-green-700"
-            >
+            <AlertDialogCancel className={touch}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleUnban} disabled={isUnbanning} className={touch}>
               {isUnbanning ? 'Unbanning...' : 'Unban'}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -1467,19 +1940,19 @@ export default function SecurityDashboard() {
             <AlertDialogTitle>Clear 404 Tracker</AlertDialogTitle>
             <AlertDialogDescription>
               Clear 404 tracking data for IP address{' '}
-              <span className="font-mono font-bold">{clearIP}</span>?
-              <br />
-              <span className="text-yellow-600">
+              <span className="font-mono font-medium text-foreground">{clearIP}</span>?
+              <span className="mt-2 flex items-center gap-1.5 text-xs leading-4 text-warning">
+                <TriangleAlert className="size-4 shrink-0" />
                 This will reset the 404 error count for this IP.
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel className={touch}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleClearTracker}
               disabled={isClearing}
-              className="bg-yellow-600 hover:bg-yellow-700"
+              className={cn(buttonVariants({ variant: 'destructive' }), touch)}
             >
               {isClearing ? 'Clearing...' : 'Clear'}
             </AlertDialogAction>

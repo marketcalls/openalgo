@@ -356,9 +356,9 @@ def validate_provider_config(
 def _is_subscription(model_name: str) -> bool:
     """Whether this model authenticates with a subscription instead of a key.
 
-    A `chatgpt/` model is reached through an OAuth device flow, so there is no
-    key for the operator to paste and `needs_key` on the `litellm` spec must not
-    refuse the row. Everything else about the kind is unchanged: the model id is
+    A `chatgpt/` model signs in with ChatGPT, so there is no key for the
+    operator to paste and `needs_key` on the `litellm` spec must not refuse the
+    row. Everything else about the kind is unchanged: the model id is
     still the name verbatim, and `litellm_kwargs` already omits `api_key` when
     there is none.
 
@@ -466,8 +466,9 @@ def _litellm_opinion(litellm_id: str, probe: str) -> bool | None:
         the build has no such predicate, or when the lookup raised.
     """
     try:
-        import litellm
+        from services.agent import litellm_loader
 
+        litellm = litellm_loader.load()
         table = litellm.model_cost
         bare = litellm_id.split("/", 1)[-1]
         entry = table.get(litellm_id)
@@ -538,6 +539,19 @@ def reasoning_capable(litellm_id: str, operator_flag: bool) -> bool:
         True when a reasoning effort may be sent.
     """
     return _resolved_capability(litellm_id, operator_flag, "supports_reasoning", "reasoning")
+
+
+def pdf_capable(litellm_id: str) -> bool:
+    """Whether this model reads a PDF sent as a file part.
+
+    LiteLLM alone decides: there is no operator checkbox for it, and a model
+    LiteLLM has never heard of is taken as unable, so a PDF on it is refused by
+    name rather than sent to a provider that may drop it unread.
+
+    Args:
+        litellm_id: The id that will be sent, provider prefix included.
+    """
+    return bool(_litellm_opinion(litellm_id, "supports_pdf_input"))
 
 
 def vision_capable(litellm_id: str, operator_flag: bool) -> bool:

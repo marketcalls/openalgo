@@ -91,10 +91,15 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderstatus \
 | Status | Description |
 |--------|-------------|
 | complete | Order fully executed |
-| open | Order pending execution |
-| pending | Trigger order waiting for activation |
+| open | Order working at the exchange, not yet filled. An SL or SL-M order waiting for its trigger price is reported as `open` in analyzer mode and by brokers such as Zerodha, Upstox and Kotak |
+| trigger pending | An SL or SL-M order waiting for its trigger price, as some brokers report it. Treat it as working, the same as `open`: it can be modified or cancelled |
 | rejected | Order rejected by exchange |
 | cancelled | Order cancelled by user |
+
+A strategy that waits for an order to finish should treat both `open` and
+`trigger pending` as still working. The order-update stream over WebSocket
+reports an untriggered SL or SL-M order as `trigger pending`, in analyzer mode
+as well.
 
 ## Notes
 

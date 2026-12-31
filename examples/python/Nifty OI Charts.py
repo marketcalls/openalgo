@@ -9,6 +9,7 @@ Description: Plots Option Chain OI histogram for NIFTY 30JUN26 expiry
 
 print("OpenAlgo Python Bot is running.")
 
+import os
 from datetime import datetime
 
 import numpy as np
@@ -17,7 +18,7 @@ import plotly.graph_objects as go
 from openalgo import api
 
 # ───────────────────────── CONFIG ─────────────────────────
-API_KEY = "3f75e26648a543a886c9b38332a6942e30e0710bbf0488cf432ef27745de8ae7"
+API_KEY = os.getenv("OPENALGO_API_KEY", "your-api-key-here")
 API_HOST = "http://127.0.0.1:5000"
 
 # Option Chain Parameters

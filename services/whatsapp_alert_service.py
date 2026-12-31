@@ -4,9 +4,10 @@ WhatsApp Alert Service — outbound notifier.
 Mirrors services/telegram_alert_service.py one-for-one: a small ThreadPoolExecutor
 dispatches send calls asynchronously so the publisher (eventbus worker, REST
 handler) is never blocked. send_order_alert() is the single entry point that
-the event-bus subscriber wraps; it formats the order/position/batch payload
-using the same templates as the Telegram service, prefixes LIVE/ANALYZE mode,
-and hands it to the bot service for transmission.
+the WhatsApp alert channel (services/alerts/channels/whatsapp.py) calls; it
+formats the order/position/batch payload with the shared alert formatter
+(services/alerts/formatting.py), prefixes LIVE/ANALYZE mode, and hands it to
+the bot service for transmission.
 
 The actual WhatsApp protocol work happens inside wars (Rust). This module
 never touches sockets, keys, or the Signal Protocol — it only formats text
@@ -15,8 +16,10 @@ and asks the bot service to send it.
 
 from __future__ import annotations
 
+import threading
+import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 from typing import Any
 
 from database.auth_db import get_username_by_apikey
@@ -26,6 +29,12 @@ from database.whatsapp_db import (
     get_bot_config,
     get_whatsapp_user_by_username,
 )
+from services.alerts.formatting import (
+    SEPARATOR,
+    STOP_EXIT_NOTICE,
+    AlertMessage,
+    build_message,
+)
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -34,220 +43,59 @@ logger = get_logger(__name__)
 # unbounded threads. Matches the size of the Telegram alert pool.
 alert_executor = ThreadPoolExecutor(max_workers=5, thread_name_prefix="whatsapp_alert")
 
+#: Longest a notice about a stop waits for WhatsApp to connect. After a restart
+#: OpenAlgo finds a stop that needs the trader before the device is back.
+CONNECT_WAIT_SECONDS = 120
+
+
+def _username_of(api_key: str) -> str | None:
+    username = get_username_by_apikey(api_key)
+    if username:
+        return username
+    try:
+        from flask import has_request_context, session
+
+        if has_request_context() and session.get("user"):
+            return session.get("user")
+    except Exception:
+        pass
+    return None
+
 
 class WhatsAppAlertService:
     """Format order events and dispatch them to linked WhatsApp users."""
 
     def __init__(self) -> None:
         self.enabled = True
-        # Plain-text templates (no Markdown). WhatsApp's *bold*, _italic_,
-        # ```mono``` markup is preserved as-is.
-        self.alert_templates = {
-            "placeorder": "*Order Placed*\n{details}",
-            "placesmartorder": "*Smart Order Placed*\n{details}",
-            "basketorder": "*Basket Order Executed*\n{details}",
-            "splitorder": "*Split Order Executed*\n{details}",
-            "optionsorder": "*Options Order Executed*\n{details}",
-            "optionsmultiorder": "*Options Multi-Order Executed*\n{details}",
-            "modifyorder": "*Order Modified*\n{details}",
-            "cancelorder": "*Order Cancelled*\n{details}",
-            "cancelallorder": "*All Orders Cancelled*\n{details}",
-            "closeposition": "*Position Closed*\n{details}",
-        }
+        #: Notices about stops that are not sent yet: (jid, message, wait until).
+        self._stop_notices: deque[tuple[str, str, float]] = deque()
+        self._lock = threading.Lock()
+        self._is_sending_notices = False
 
     # ------------------------------------------------------------------
-    # Formatting — kept symmetric with telegram_alert_service so users see
-    # the same fields and tone on both channels.
+    # Formatting. The fields come from services/alerts/formatting.py, which
+    # Slack and Discord alerts share; WhatsApp bolds with single asterisks.
     # ------------------------------------------------------------------
 
-    def format_order_details(
+    @staticmethod
+    def render(message: AlertMessage) -> str:
+        """An alert as WhatsApp text: bold title and banner, then the lines."""
+        parts = [f"*{message.title}*"]
+        if message.strategy:
+            parts.append(f"Strategy: {message.strategy}")
+        if message.banner:
+            parts.extend([f"*{message.banner}*", SEPARATOR])
+        parts.extend(message.lines)
+        return "\n".join(parts)
+
+    def format_order_alert(
         self,
         order_type: str,
         order_data: dict[str, Any],
         response: dict[str, Any],
     ) -> str:
-        try:
-            lines: list[str] = []
-            timestamp = datetime.now().strftime("%H:%M:%S")
-
-            mode = response.get("mode", "live")
-            if mode == "analyze":
-                lines.append("*ANALYZE MODE - No Real Order*")
-            else:
-                lines.append("*LIVE MODE - Real Order*")
-            lines.append("---------------------")
-
-            if order_type == "placeorder":
-                lines.extend(
-                    [
-                        f"Symbol: {order_data.get('symbol', 'N/A')}",
-                        f"Action: {order_data.get('action', 'N/A')}",
-                        f"Quantity: {order_data.get('quantity', 'N/A')}",
-                        f"Price Type: {order_data.get('pricetype', 'N/A')}",
-                        f"Exchange: {order_data.get('exchange', 'N/A')}",
-                        f"Product: {order_data.get('product', 'N/A')}",
-                    ]
-                )
-                if response.get("status") == "success":
-                    lines.append(f"Order ID: {response.get('orderid', 'N/A')}")
-                else:
-                    lines.append(f"Error: {response.get('message', 'Failed')}")
-
-            elif order_type == "placesmartorder":
-                lines.extend(
-                    [
-                        f"Symbol: {order_data.get('symbol', 'N/A')}",
-                        f"Action: {order_data.get('action', 'N/A')}",
-                        f"Quantity: {order_data.get('quantity', 'N/A')}",
-                        f"Position Size: {order_data.get('position_size', 'N/A')}",
-                        f"Exchange: {order_data.get('exchange', 'N/A')}",
-                    ]
-                )
-                if response.get("status") == "success":
-                    lines.append(f"Order ID: {response.get('orderid', 'N/A')}")
-
-            elif order_type == "basketorder":
-                if response.get("status") == "success":
-                    results = response.get("results", [])
-                    success_count = len([r for r in results if r.get("status") == "success"])
-                    failed_count = len(results) - success_count
-                    lines.extend(
-                        [
-                            f"Total Orders: {len(results)}",
-                            f"Successful: {success_count}",
-                            f"Failed: {failed_count}",
-                        ]
-                    )
-                    for r in results[:3]:
-                        mark = "OK" if r.get("status") == "success" else "X"
-                        lines.append(
-                            f"[{mark}] {r.get('symbol', 'N/A')}: "
-                            f"{r.get('orderid', r.get('message', 'N/A'))}"
-                        )
-                    if len(results) > 3:
-                        lines.append(f"... and {len(results) - 3} more")
-
-            elif order_type == "splitorder":
-                results = response.get("results", [])
-                success_count = len([r for r in results if r.get("status") == "success"])
-                failed_count = len(results) - success_count
-                lines.extend(
-                    [
-                        f"Symbol: {order_data.get('symbol', 'N/A')}",
-                        f"Total Quantity: {response.get('total_quantity', 'N/A')}",
-                        f"Split Size: {response.get('split_size', 'N/A')}",
-                        f"Total Orders: {len(results)}",
-                        f"Successful: {success_count}",
-                        f"Failed: {failed_count}",
-                    ]
-                )
-                if failed_count > 0 and success_count == 0:
-                    lines.append("All orders rejected")
-                elif failed_count > 0:
-                    lines.append("Partial fill")
-                    first_fail = next(
-                        (r for r in results if r.get("status") != "success"), None
-                    )
-                    if first_fail and first_fail.get("message"):
-                        lines.append(f"Reason: {first_fail['message']}")
-
-            elif order_type == "modifyorder":
-                lines.extend(
-                    [
-                        f"Order ID: {order_data.get('orderid', 'N/A')}",
-                        f"Symbol: {order_data.get('symbol', 'N/A')}",
-                        f"New Quantity: {order_data.get('quantity', 'N/A')}",
-                        f"New Price: {order_data.get('price', 'N/A')}",
-                    ]
-                )
-                lines.append(
-                    "Modification Successful"
-                    if response.get("status") == "success"
-                    else f"Error: {response.get('message', 'Failed')}"
-                )
-
-            elif order_type == "cancelorder":
-                lines.append(f"Order ID: {order_data.get('orderid', 'N/A')}")
-                lines.append(
-                    "Cancellation Successful"
-                    if response.get("status") == "success"
-                    else f"Error: {response.get('message', 'Failed')}"
-                )
-
-            elif order_type == "cancelallorder":
-                if response.get("status") == "success":
-                    canceled = response.get("canceled_orders", [])
-                    failed = response.get("failed_cancellations", [])
-                    lines.extend(
-                        [
-                            f"Cancelled: {len(canceled)} orders",
-                            f"Failed: {len(failed)} orders",
-                        ]
-                    )
-                    if canceled and len(canceled) <= 5:
-                        lines.append(f"Order IDs: {', '.join(canceled[:5])}")
-
-            elif order_type == "closeposition":
-                if response.get("status") == "success":
-                    if order_data.get("symbol"):
-                        lines.extend(
-                            [
-                                f"Symbol: {order_data.get('symbol', 'N/A')}",
-                                f"Exchange: {order_data.get('exchange', 'N/A')}",
-                                f"Product: {order_data.get('product', 'N/A')}",
-                                f"Order ID: {response.get('orderid', 'N/A')}",
-                            ]
-                        )
-                    else:
-                        closed = response.get("closed_positions", 0)
-                        failed = response.get("failed_closures", 0)
-                        if closed or failed:
-                            lines.extend(
-                                [
-                                    f"Closed: {closed} positions",
-                                    f"Failed: {failed} positions",
-                                ]
-                            )
-                        else:
-                            lines.append("All positions closed successfully")
-                else:
-                    lines.append(f"Error: {response.get('message', 'Failed')}")
-
-            elif order_type in ("optionsorder", "optionsmultiorder"):
-                lines.append(f"Underlying: {order_data.get('underlying', 'N/A')}")
-                results = response.get("results", [])
-                if response.get("status") == "success":
-                    success_count = len([r for r in results if r.get("status") == "success"])
-                    failed_count = len(results) - success_count
-                    if results:
-                        lines.extend(
-                            [
-                                f"Total Legs: {len(results)}",
-                                f"Successful: {success_count}",
-                                f"Failed: {failed_count}",
-                            ]
-                        )
-                        for r in results[:5]:
-                            mark = "OK" if r.get("status") == "success" else "X"
-                            symbol = r.get("symbol", "N/A")
-                            action = r.get("action", "")
-                            oid = r.get("orderid", r.get("message", "N/A"))
-                            lines.append(f"[{mark}] {symbol} {action} -> {oid}")
-                    if response.get("underlying_ltp"):
-                        lines.append(f"Underlying LTP: {response.get('underlying_ltp')}")
-                else:
-                    lines.append(f"Error: {response.get('message', 'Failed')}")
-
-            lines.append(f"Time: {timestamp}")
-
-            if order_data.get("strategy"):
-                lines.insert(0, f"Strategy: {order_data.get('strategy')}")
-
-            return "\n".join(lines)
-
-        except Exception:
-            logger.exception("Error formatting WhatsApp order details")
-            return f"Order Type: {order_type}\nStatus: {response.get('status', 'unknown')}"
+        """The full WhatsApp message for one order event."""
+        return self.render(build_message(order_type, order_data, response))
 
     # ------------------------------------------------------------------
     # Transmission — delegates to the bot service (which holds the wars
@@ -291,12 +139,56 @@ class WhatsAppAlertService:
             logger.exception("Error sending WhatsApp alert")
             return False
 
+    def _dispatch(self, order_type: str, whatsapp_jid: str, message: str) -> None:
+        """Send an alert without holding up the caller.
+
+        Those about a stop wait for a connection and go out in order, on one
+        daemon thread: Python waits for the pool's threads when OpenAlgo stops.
+        """
+        if order_type != STOP_EXIT_NOTICE:
+            alert_executor.submit(self.send_alert_sync, whatsapp_jid, message)
+            return
+        with self._lock:
+            wait_until = time.monotonic() + CONNECT_WAIT_SECONDS
+            self._stop_notices.append((whatsapp_jid, message, wait_until))
+            if not self._is_sending_notices:
+                threading.Thread(
+                    target=self._send_stop_notices, name="whatsapp-stop-notice", daemon=True
+                ).start()
+                self._is_sending_notices = True
+
+    def _send_stop_notices(self) -> None:
+        """Send what waits, one after the other. A notice that fails holds up no other."""
+        try:
+            while True:
+                with self._lock:
+                    if not self._stop_notices:
+                        self._is_sending_notices = False
+                        return
+                    notice = self._stop_notices.popleft()
+                try:
+                    self._send_once_connected(*notice)
+                except Exception:
+                    logger.exception("A WhatsApp notice about a stop was not sent")
+        except BaseException:
+            with self._lock:
+                self._is_sending_notices = False
+            raise
+
+    def _send_once_connected(self, whatsapp_jid: str, message: str, wait_until: float) -> None:
+        from services.whatsapp_bot_service import whatsapp_bot_service
+
+        while not whatsapp_bot_service.is_ready() and time.monotonic() < wait_until:
+            time.sleep(1.0)
+        self.send_alert_sync(whatsapp_jid, message)
+
     def send_order_alert(
         self,
         order_type: str,
         order_data: dict[str, Any],
         response: dict[str, Any],
         api_key: str | None = None,
+        username: str | None = None,
     ) -> None:
         """Format the order/position/batch event and dispatch a self-send
         WhatsApp alert to the paired device's owner.
@@ -317,28 +209,18 @@ class WhatsAppAlertService:
             if not self.enabled:
                 return
 
-            api_key_used = api_key or order_data.get("apikey")
-            if not api_key_used:
-                logger.debug("WhatsApp alert: no api_key in event, skipping")
-                return
-
-            username = get_username_by_apikey(api_key_used)
             if not username:
-                try:
-                    from flask import has_request_context, session
-
-                    if has_request_context() and session.get("user"):
-                        username = session.get("user")
-                except Exception:
-                    pass
+                api_key_used = api_key or order_data.get("apikey")
+                if not api_key_used:
+                    logger.debug("WhatsApp alert: no api_key in event, skipping")
+                    return
+                username = _username_of(api_key_used)
 
             if not username:
                 logger.debug("WhatsApp alert: api_key did not resolve to any user")
                 return
 
-            template = self.alert_templates.get(order_type, "*Order Update*\n{details}")
-            details = self.format_order_details(order_type, order_data, response)
-            message = template.format(details=details)
+            message = self.format_order_alert(order_type, order_data, response)
 
             # Primary path: send to the paired-device owner. This is the
             # only path that actually fires in the current single-user
@@ -348,7 +230,7 @@ class WhatsAppAlertService:
             if cfg.get("is_paired") and owner_username and username == owner_username:
                 # `to=None` triggers wars's single-arg send() → owner. We
                 # don't need own_jid (wars 0.1.3 doesn't expose it anyway).
-                alert_executor.submit(self.send_alert_sync, "", message)
+                self._dispatch(order_type, "", message)
                 logger.info(
                     f"WhatsApp alert queued for owner user={username} type={order_type}"
                 )
@@ -358,7 +240,7 @@ class WhatsAppAlertService:
             wa_user = get_whatsapp_user_by_username(username)
             if wa_user and wa_user.get("notifications_enabled"):
                 whatsapp_jid = wa_user["whatsapp_jid"]
-                alert_executor.submit(self.send_alert_sync, whatsapp_jid, message)
+                self._dispatch(order_type, whatsapp_jid, message)
                 logger.info(
                     f"WhatsApp alert queued for linked user={username} jid={whatsapp_jid} type={order_type}"
                 )

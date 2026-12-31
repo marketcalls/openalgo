@@ -28,6 +28,6 @@ describe('ChargeControls', () => {
     expect(screen.getByDisplayValue('0.00307')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'BSE' }))
 
-    expect(screen.getByDisplayValue('0.00375')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('0.003')).toBeInTheDocument()
   })
 })

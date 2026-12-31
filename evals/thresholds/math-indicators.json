@@ -1,0 +1,29 @@
+{
+  "suite": "math-indicators",
+  "gate": {
+    "hard": false,
+    "reason": "Indicator values drive Flow conditions and chart reads; a wrong one fires a strategy at the wrong bar, but it is not an order price."
+  },
+  "tolerance": [
+    {
+      "measurement": "ta-*.max_error",
+      "abs": 1e-9,
+      "reason": "The same recurrences in doubles; a billionth of a rupee or an RSI point is accumulated rounding, anything more is a different definition."
+    },
+    {
+      "measurement": "ta-*.warmup_mismatches",
+      "abs": 0,
+      "reason": "The first defined bar is part of the definition: TradingView leaves exactly the warm-up bars empty."
+    },
+    {
+      "measurement": "indicator-service-*.bar_*",
+      "abs": 5e-7,
+      "reason": "The service rounds every value to 6 decimals."
+    },
+    {
+      "measurement": "indicator-nested-warmup.bar_*",
+      "abs": 5e-7,
+      "reason": "The service rounds every value to 6 decimals."
+    }
+  ]
+}

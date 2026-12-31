@@ -98,22 +98,25 @@ class TestBothOptionsNodesShareOneResolver:
 
 
 class TestAtmReferenceForNoSpotExchanges:
-    def test_a_bare_commodity_is_quoted_as_its_near_month_future(self, monkeypatch):
+    def test_a_bare_commodity_is_quoted_as_the_future_of_its_options(self, monkeypatch):
         """Without this the LTP lookup asked MCX for "CRUDEOIL", a symbol that
         cannot exist, and the order failed with "Could not determine LTP".
         """
         import services.option_symbol_service as oss
 
         asked = []
+        resolved = []
 
         def fake_quotes(symbol, exchange, api_key=None):
             asked.append((symbol, exchange))
             return True, {"data": {"ltp": 7500.0}}, 200
 
+        def fake_resolve(base, exch, expiry=None):
+            resolved.append((base, exch, expiry))
+            return ("CRUDEOIL19OCT26FUT", "MCX")
+
         monkeypatch.setattr(oss, "get_quotes", fake_quotes)
-        monkeypatch.setattr(
-            oss, "resolve_underlying_quote", lambda base, exch: ("CRUDEOIL21SEP26FUT", "MCX")
-        )
+        monkeypatch.setattr(oss, "resolve_underlying_quote", fake_resolve)
         monkeypatch.setattr(oss, "get_available_strikes", lambda *a, **k: [7400.0, 7500.0, 7600.0])
         # Stubbed so the assertion is about routing, not about which contracts
         # this machine happens to have downloaded.
@@ -136,7 +139,8 @@ class TestAtmReferenceForNoSpotExchanges:
             "CRUDEOIL", "MCX", "15OCT26", None, "ATM", "CE", api_key="x"
         )
 
-        assert asked == [("CRUDEOIL21SEP26FUT", "MCX")]
+        assert resolved == [("CRUDEOIL", "MCX", "15OCT26")]
+        assert asked == [("CRUDEOIL19OCT26FUT", "MCX")]
         assert success
         assert response["exchange"] == "MCX"
 
@@ -163,7 +167,7 @@ class TestAtmReferenceForNoSpotExchanges:
         """
         import services.option_symbol_service as oss
 
-        monkeypatch.setattr(oss, "resolve_underlying_quote", lambda base, exch: None)
+        monkeypatch.setattr(oss, "resolve_underlying_quote", lambda base, exch, expiry=None: None)
         monkeypatch.setattr(
             oss,
             "get_quotes",

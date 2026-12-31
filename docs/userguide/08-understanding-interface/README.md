@@ -1,345 +1,68 @@
 # 08 - Understanding the Interface
 
-## Introduction
+## Navigation
 
-OpenAlgo's interface is designed to be intuitive while providing powerful functionality. This guide helps you navigate and understand each section.
+On desktop and tablet, a side rail lists every page in groups: Home, Books, Terminals, Tools, Automate, Data and System. It shows names from 1280 px wide and icons only below that. The icon at its top, beside the OpenAlgo name, folds it to icons; folded, click the logo to open it again (on a touch screen, tap the icon in its place). It stays as you left it on every page and after a reload. The bar above the page shows where you are, the broker, the Live or Analyze mode, the mode and theme switches and the profile menu. A thin strip at the bottom shows the broker, how many devices are signed in and the version.
 
-## Main Navigation
+Prefer tabs across the top? Choose **Top bar** under **Profile, Theme, Navigation**. **Tradebook**, **Charts** and **Agent** then move into **More** on smaller desktops, as do **Platforms**, **Strategies**, **Logs** and **Tools** when space is limited. The choice is kept in this browser and stays available in Analyze mode.
 
-### Top Bar
+Scroll bars stay out of the way: one shows while you scroll and hides again after a moment. Moving the mouse to its place at the edge shows it too, so you can drag it.
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ OpenAlgo          [Search...] Notifications Admin  ▾    │
-└─────────────────────────────────────────────────────────────────────────────┘
-     │                       │                    │                │
-     Logo                  Search            Alerts          Profile Menu
-```
+On phones, the bottom bar opens Dashboard, Orderbook, Positions and Charts. **Menu** opens every other page, with the Live and Analyze switch and the theme switch at the top.
 
-| Element | Function |
-|---------|----------|
-| Logo | Click to go to Dashboard |
-| Search | Quick symbol/page search |
-| Notifications | Order alerts, system messages |
-| Profile Menu | Settings, logout, theme |
+The charting terminal at `/charts` fills the viewport and has its own toolbar with **Dashboard**, mode control, theme toggle and profile menu. See [Charting Terminal](../32-charting-terminal/README.md). The agent and the Historify chart view start with the rail folded to icons, to give the page the width, until you fold or open it yourself.
 
-### Sidebar Navigation
+## Main Destinations
 
-```
-┌─────────────────────────┐
-│  TRADING                │
-│  ├── Dashboard          │
-│  ├── Positions          │
-│  ├── Order Book         │
-│  ├── Trade Book         │
-│  ├── Holdings           │
-│  └── Funds              │
-│                         │
-│  API & INTEGRATION      │
-│  ├── API Key            │
-│  ├── Playground         │
-│  └── Search             │
-│                         │
-│  PLATFORMS              │
-│  ├── TradingView        │
-│  ├── Amibroker          │
-│  ├── ChartInk           │
-│  └── GoCharting         │
-│                         │
-│  STRATEGIES             │
-│  ├── Flow Builder       │
-│  └── Python Strategy    │
-│                         │
-│  MONITORING             │
-│  ├── PnL Tracker        │
-│  ├── Latency Monitor    │
-│  └── Traffic Logs       │
-│                         │
-│  SETTINGS               │
-│  ├── Profile            │
-│  ├── Security           │
-│  ├── Telegram           │
-│  └── Admin              │
-└─────────────────────────┘
-```
+| Destination | Route | Purpose |
+|---|---|---|
+| Dashboard | `/dashboard` | Funds and master-contract status |
+| Orderbook | `/orderbook` | Orders and GTT triggers/history |
+| Tradebook | `/tradebook` | Executed trades |
+| Positions | `/positions` | Current positions and exits |
+| Charts | `/charts` | Charting terminal, chart orders, scripts, backtests and deployments |
+| Platforms | `/platforms` | TradingView, GoCharting and other integration entry points |
+| Strategies | `/strategy` | Batch and signal strategies with RMS; see the [strategy guide](../../prompt/strategy_rms_documentation.md) |
+| Logs | `/logs` | Live/sandbox logs, security, traffic and latency views |
+| Tools | `/tools` | [Options and portfolio analytics](../31-tools/README.md) |
 
-## Trading Section
+## Profile Menu and Quick Access
 
-### Positions Page
+With the side rail, and on a phone, the profile menu holds only what belongs to your account: **Profile**, **API Key**, **Connected devices** and **Logout**. The side rail and the phone menu list every other page.
 
-Shows your current open positions:
+With the **Top bar** style, and in the charting terminal, nothing else on the screen leads to those pages, so the profile menu lists them too, under the side rail's headings: **PnL Tracker**, **Holdings** and **Action Center** under Books, **Scalping** under Terminals, **Python Strategies**, **Flow Editor** and **Alerts** under Automate, **Historify**, **Search** and **Master Contract** under Data, and **Sandbox**, **Leverage**, **Admin** and **Docs** under System. Where this guide says to open a page from the side rail, look there.
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  Positions                                          [Refresh] [Square All] │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  Symbol    │ Exchange │ Qty  │ Avg Price │  LTP   │  P&L    │ Actions     │
-│────────────│──────────│──────│───────────│────────│─────────│─────────────│
-│  SBIN      │ NSE      │ 100  │ ₹625.00   │ ₹630.50│ +₹550   │ [Exit]      │
-│  RELIANCE  │ NSE      │ -50  │ ₹2450.00  │ ₹2440  │ +₹500   │ [Exit]      │
-│  NIFTY..CE │ NFO      │ 50   │ ₹150.00   │ ₹165.00│ +₹750   │ [Exit]      │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+The Flow editor, Historify and the Playground fill the screen and have a profile menu of their own, which lists all of these pages.
 
-**Key Elements**:
-- **Qty**: Positive = Long, Negative = Short
-- **P&L**: Color-coded (green/red)
-- **Exit**: One-click position exit
+The Telegram and WhatsApp pages open from **Alerts**.
 
-### Order Book Page
+Entries follow broker capabilities: Holdings is hidden for a crypto broker, and Leverage appears only when the broker supports leverage configuration.
 
-Shows all orders for today:
+| Workflow | Route | Guide |
+|---|---|---|
+| Save or edit broker keys | `/broker/config` | [Broker Connection](../06-broker-connection/README.md); also available from Profile's Broker tab |
+| API key and Auto/Semi-Auto order mode | `/apikey` | [API Key Management](../09-api-key-management/README.md) |
+| Approve queued orders | `/action-center` | [Action Center](../22-action-center/README.md) |
+| Host Python scripts | `/python` | [Python Strategies](../20-python-strategies/README.md) |
+| Build no-code workflows | `/flow` | [Flow Visual Builder](../21-flow-visual-builder/README.md) |
+| Security events and IP bans | `/logs/security` | [Security Settings](../27-security-settings/README.md) |
+| API request metadata | `/logs/traffic` | [Traffic Logs](../26-traffic-logs/README.md) |
+| Order latency | `/logs/latency` | [Latency Monitor](../25-latency-monitor/README.md) |
+| Agent settings and Remote MCP administration | `/admin` | Agent Configuration card and [Remote MCP](../remote-mcp.md) |
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  Order Book                    [All] [Pending] [Complete] [Rejected]       │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  Time     │ Symbol  │ Type   │ Qty │ Price  │ Status   │ Actions          │
-│───────────│─────────│────────│─────│────────│──────────│──────────────────│
-│  10:30:15 │ SBIN    │ BUY    │ 100 │ MARKET │ Complete │ -                │
-│  10:45:22 │ INFY    │ BUY LMT│ 50  │ ₹1500  │ Pending  │ [Modify][Cancel] │
-│  11:00:05 │ TCS     │ SELL   │ 25  │ MARKET │ Rejected │ [Details]        │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+Historify (`/historify`) downloads local market history and opens its chart view at `/historify/charts`. Scalping (`/scalping`) is a separate terminal for index options using NRML or MIS; see the [Scalping guide](../../scalping/PRD.md). WhatsApp setup is described in [WhatsApp alerts](../../whatsapp.md).
 
-**Order Status**:
-| Status | Meaning | Color |
-|--------|---------|-------|
-| Pending | Waiting to execute | Yellow |
-| Complete | Fully executed | Green |
-| Rejected | Broker rejected | Red |
-| Cancelled | You cancelled | Gray |
+## Mode and Theme Controls
 
-### Trade Book Page
+**Live** sends supported orders to your broker; **Analyze** uses the sandbox. This setting applies across the instance, including external API clients. The theme toggle switches light/dark appearance in Live and is disabled in Analyze, which uses the analyzer theme.
 
-Shows executed trades:
+Auto/Semi-Auto order mode is a separate control on **API Key**. Semi-Auto queues supported placements for approval; it does not turn live orders into sandbox orders. Read [Action Center](../22-action-center/README.md) before using it for automated entries or exits.
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  Trade Book                                                   [Download]    │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  Time     │ Symbol  │ Type │ Qty │ Price   │ Exchange │ Order ID          │
-│───────────│─────────│──────│─────│─────────│──────────│───────────────────│
-│  10:30:16 │ SBIN    │ BUY  │ 100 │ ₹625.50 │ NSE      │ 230125000012345   │
-│  11:15:42 │ RELIANCE│ SELL │ 50  │ ₹2448.25│ NSE      │ 230125000012346   │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+## Orders and Charts
 
-### Holdings Page
+Orderbook, Tradebook and Positions offer a chart action for an instrument. It opens `/charts` with that symbol and exchange. Placement success means acceptance, not a completed fill: check the order's status and trades before treating it as a position.
 
-Your delivery holdings (CNC):
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  Holdings                                              Total: ₹5,25,000    │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  Symbol  │ Qty  │ Avg Price │  LTP    │ Current │ P&L    │ P&L %          │
-│──────────│──────│───────────│─────────│─────────│────────│────────────────│
-│  HDFC    │ 100  │ ₹1500     │ ₹1650   │ ₹1,65,000│+₹15,000│ +10.0%        │
-│  ICICI   │ 200  │ ₹950      │ ₹1020   │ ₹2,04,000│+₹14,000│ +7.4%         │
-│  SBIN    │ 500  │ ₹400      │ ₹625    │ ₹3,12,500│+₹1,12,500│ +56.3%      │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-### Funds Page
-
-Account balance details:
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  Funds                                                                      │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  ┌─────────────────────┐  ┌─────────────────────┐                          │
-│  │  Available Margin   │  │  Used Margin        │                          │
-│  │  ₹4,50,000          │  │  ₹50,000            │                          │
-│  └─────────────────────┘  └─────────────────────┘                          │
-│                                                                              │
-│  ┌─────────────────────┐  ┌─────────────────────┐                          │
-│  │  Total Balance      │  │  Collateral         │                          │
-│  │  ₹5,00,000          │  │  ₹2,00,000          │                          │
-│  └─────────────────────┘  └─────────────────────┘                          │
-│                                                                              │
-│  Segment-wise Breakdown:                                                    │
-│  Equity     : ₹3,00,000 available                                          │
-│  F&O        : ₹1,50,000 available                                          │
-│  Commodity  : ₹0                                                            │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-## API & Integration Section
-
-### API Key Page
-
-Manage your API keys for external integrations:
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  API Key Management                                                         │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Your API Key:                                                              │
-│  ┌────────────────────────────────────────────────────────────────────┐    │
-│  │  abc123def456ghi789jkl012mno345pqr678                  [Copy] [ ]  │    │
-│  └────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
-│  Order Mode:  ◉ Auto    ○ Semi-Auto                                        │
-│                                                                              │
-│  [Regenerate Key]   [Revoke Key]                                           │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-### Playground Page
-
-Test API calls interactively:
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  API Playground                                                             │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Endpoint: [Place Order        ▾]                                          │
-│                                                                              │
-│  Parameters:                                                                │
-│  ┌────────────────────────────────────────────────────────────────────┐    │
-│  │  Symbol:    [SBIN          ]                                       │    │
-│  │  Exchange:  [NSE           ]                                       │    │
-│  │  Action:    [BUY           ]                                       │    │
-│  │  Quantity:  [100           ]                                       │    │
-│  │  Price:     [MARKET        ]                                       │    │
-│  │  Product:   [MIS           ]                                       │    │
-│  └────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
-│  [Execute]                                                                  │
-│                                                                              │
-│  Response:                                                                  │
-│  ┌────────────────────────────────────────────────────────────────────┐    │
-│  │  {                                                                  │    │
-│  │    "status": "success",                                            │    │
-│  │    "orderid": "230125000012345"                                    │    │
-│  │  }                                                                  │    │
-│  └────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-### Search Page
-
-Find symbols across exchanges:
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  Symbol Search                                                              │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  [Search symbol...                          ] [NSE ▾] [Search]             │
-│                                                                              │
-│  Results:                                                                   │
-│  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │  Symbol      │ Exchange │ Type    │ Lot Size │ [Select]             │   │
-│  │──────────────│──────────│─────────│──────────│──────────────────────│   │
-│  │  SBIN        │ NSE      │ Equity  │ 1        │ [Copy Symbol]        │   │
-│  │  SBIN        │ BSE      │ Equity  │ 1        │ [Copy Symbol]        │   │
-│  │  SBIN25JAN600CE│ NFO    │ Option  │ 1500     │ [Copy Symbol]        │   │
-│  └─────────────────────────────────────────────────────────────────────┘   │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-## Platform Integration Section
-
-### TradingView Page
-
-Configure TradingView webhook:
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  TradingView Integration                                                    │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Webhook URL:                                                               │
-│  ┌────────────────────────────────────────────────────────────────────┐    │
-│  │  http://your-server:5000/api/v1/placeorder            [Copy]        │    │
-│  └────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
-│  JSON Template:                                                             │
-│  ┌────────────────────────────────────────────────────────────────────┐    │
-│  │  {                                                                  │    │
-│  │    "apikey": "your-api-key",                                       │    │
-│  │    "strategy": "TradingView",                                      │    │
-│  │    "symbol": "{{ticker}}",                                         │    │
-│  │    "action": "{{strategy.order.action}}",                          │    │
-│  │    "quantity": "100"                                               │    │
-│  │  }                                                                  │    │
-│  └────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
-│  [Copy Template]                                                            │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-## Monitoring Section
-
-### PnL Tracker
-
-Visual profit/loss tracking:
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  PnL Tracker                                                   [Today ▾]   │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐              │
-│  │ Realized   │ │ Unrealized │ │   Total    │ │    ROI     │              │
-│  │  +₹2,500   │ │  +₹1,250   │ │  +₹3,750   │ │   +0.75%   │              │
-│  └────────────┘ └────────────┘ └────────────┘ └────────────┘              │
-│                                                                              │
-│  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │ P&L Chart                                                        │   │
-│  │       ₹                                                              │   │
-│  │    4000│        ╭──────╮                                            │   │
-│  │    3000│    ╭───╯      ╰──╮                                         │   │
-│  │    2000│╭───╯              ╰──────                                  │   │
-│  │    1000│                                                            │   │
-│  │       0├────────────────────────────► Time                          │   │
-│  └─────────────────────────────────────────────────────────────────────┘   │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-## Common UI Elements
-
-### Buttons
-
-| Button Style | Usage |
-|-------------|-------|
-| Primary (Blue) | Main actions (Submit, Save) |
-| Secondary (Gray) | Secondary actions (Cancel, Back) |
-| Danger (Red) | Destructive actions (Delete, Exit) |
-| Success (Green) | Positive actions (Approve, Enable) |
-
-### Status Badges
-
-| Badge | Meaning |
-|-------|---------|
-| | Active/Success/Connected |
-| | Pending/Warning |
-| | Error/Failed/Disconnected |
-| | Inactive/Neutral |
-
-### Tooltips
-
-Hover over any (?) icon to see helpful explanations.
-
-### Keyboard Shortcuts
-
-| Shortcut | Action |
-|----------|--------|
-| `/` | Focus search |
-| `Esc` | Close modals |
-| `Ctrl+K` | Command palette |
+Use the shortcuts documented for each surface. The charting terminal and Flow editor have their own shortcut sets; there is no application-wide command palette documented by the current interface.
 
 ---
 

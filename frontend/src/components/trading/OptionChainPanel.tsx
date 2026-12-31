@@ -21,10 +21,9 @@
  * strike it belongs to.
  */
 
-import { Check, ChevronsUpDown, RefreshCw } from 'lucide-react'
+// The engine has no up-and-down chevron, so that one glyph comes from the app's set.
+import { ChevronsUpDown } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-
-import { useOptionChainLive } from '@/hooks/useOptionChainLive'
 import { scalpingApi } from '@/api/scalping'
 import { Button } from '@/components/ui/button'
 import {
@@ -46,12 +45,18 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
+import { useOptionChainLive } from '@/hooks/useOptionChainLive'
+import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
+import { putCallRatio } from '@/lib/putCallRatio'
+import { formatRatio } from '@/lib/trading/format'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { needsPreviousClose } from '@/lib/trading/previousClose'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import type { OptionData } from '@/types/option-chain'
 import { PlaceOrderDialog } from './PlaceOrderDialog'
 import { PANEL_HEADER, PanelShell } from './panelShell'
+import { TB_HIT } from './toolbarStyles'
 
 /** Survives a reload so the panel reopens on the contract the user was watching. */
 const PREFS_KEY = 'oa-trading-optionchain'
@@ -99,6 +104,9 @@ const STRIKE_COUNT = 10
 /** The row and its column header share this, so the two cannot drift apart. */
 const ROW_GRID = 'grid grid-cols-[1fr_64px_1fr]'
 
+/** A caption under the chain: where its numbers came from. */
+const CAPTION = 'shrink-0 border-t px-3 py-1.5 text-xs leading-4'
+
 interface Props {
   apiKey: string
   /** Charts the leg that was clicked, in whichever pane was last touched. */
@@ -132,7 +140,7 @@ function readPrefs(): Prefs {
 
 /** Lakhs and crores: OI in raw units does not fit a 64px column. */
 function compact(value: number | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '-'
+  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '--'
   if (value >= 1e7) return `${(value / 1e7).toFixed(2)}Cr`
   if (value >= 1e5) return `${(value / 1e5).toFixed(2)}L`
   if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`
@@ -142,15 +150,15 @@ function compact(value: number | undefined): string {
 /**
  * One leg's value for the selected metric.
  *
- * Everything unavailable renders as a dash rather than a zero. A leg with no
- * quote, or one on an expired chain, cannot be inverted, and printing 0.00
- * would read as a real measurement of zero volatility or zero sensitivity.
- * That distinction is the whole reason to show Greeks at all.
+ * Everything unavailable renders as `--` rather than a zero. A leg with no
+ * quote cannot be inverted, nor can one past its expiry cut-off, and printing
+ * 0.00 would read as a real measurement of zero volatility or zero
+ * sensitivity. That distinction is the whole reason to show Greeks at all.
  */
 function metricOf(leg: OptionData | null, metric: Metric): string {
-  if (!leg) return '-'
+  if (!leg) return '--'
 
-  if (metric === 'ltp') return leg.ltp > 0 ? leg.ltp.toFixed(2) : '-'
+  if (metric === 'ltp') return leg.ltp > 0 ? leg.ltp.toFixed(2) : '--'
   if (metric === 'oi') return compact(leg.oi)
   if (metric === 'volume') return compact(leg.volume)
 
@@ -166,7 +174,7 @@ function metricOf(leg: OptionData | null, metric: Metric): string {
             ? leg.theta
             : leg.vega
 
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '--'
   return metric === 'iv' ? `${value.toFixed(dp)}%` : value.toFixed(dp)
 }
 
@@ -180,10 +188,11 @@ function metricOf(leg: OptionData | null, metric: Metric): string {
  * Laid out in flow rather than absolutely positioned, so they hold their space
  * while hidden: revealing them on hover cannot shift the number the pointer is
  * aimed at. Nothing is ever covered to make room either, which is the failure
- * mode a hover control usually has in a column this narrow.
+ * mode a hover control usually has in a column this narrow. A screen with no
+ * hover shows them all the time, since nothing there would reveal them.
  *
- * Colours match pages/OptionChain.tsx exactly, green to buy and amber to sell.
- * Amber rather than red because red already means "put" in this table.
+ * Sides, not outcomes: buy and sell take the side colours the order ticket
+ * uses, which are neither the call nor the put colour of this table.
  */
 function OrderPills({
   leg,
@@ -196,8 +205,8 @@ function OrderPills({
   return (
     <span
       className={cn(
-        'relative z-10 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity',
-        'group-hover/leg:opacity-100 focus-within:opacity-100'
+        'pointer-events-auto relative z-10 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-120 motion-reduce:transition-none',
+        'group-hover/leg:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100'
       )}
     >
       {(['BUY', 'SELL'] as const).map((action) => (
@@ -206,11 +215,9 @@ function OrderPills({
           type="button"
           onClick={() => onOrder(leg, action)}
           className={cn(
-            'rounded px-1 py-0.5 text-[9px] font-bold leading-none text-white transition-colors',
-            'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-            action === 'BUY'
-              ? 'bg-emerald-600 hover:bg-emerald-700'
-              : 'bg-amber-600 hover:bg-amber-700'
+            'flex size-5 items-center justify-center rounded-sm font-mono text-xs leading-4 font-medium text-on-fill transition-colors',
+            'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+            action === 'BUY' ? 'bg-buy hover:bg-buy/88' : 'bg-sell hover:bg-sell/88'
           )}
           aria-label={`${action === 'BUY' ? 'Buy' : 'Sell'} ${leg.symbol}`}
           title={`${action === 'BUY' ? 'Buy' : 'Sell'} ${leg.symbol}`}
@@ -349,7 +356,11 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
     prefs.exchange,
     prefs.expiry,
     STRIKE_COUNT,
-    { enabled: Boolean(prefs.underlying && prefs.expiry), oiRefreshInterval: 30000, pauseWhenHidden: true }
+    {
+      enabled: Boolean(prefs.underlying && prefs.expiry),
+      oiRefreshInterval: 30000,
+      pauseWhenHidden: true,
+    }
   )
 
   const marketOpen = isMarketOpen(prefs.exchange)
@@ -362,7 +373,9 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
   }
 
   /* ── derived ──────────────────────────────────────────────────────────── */
-  const rows = chain?.chain ?? []
+  // Memoised so an empty chain is one array, not a new one each render that
+  // would recompute every figure below.
+  const rows = useMemo(() => chain?.chain ?? [], [chain])
 
   /** The widest OI on screen, so the bars are scaled to what is visible. */
   const peakOi = useMemo(
@@ -373,7 +386,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
   const pcr = useMemo(() => {
     const ce = rows.reduce((sum, r) => sum + (r.ce?.oi ?? 0), 0)
     const pe = rows.reduce((sum, r) => sum + (r.pe?.oi ?? 0), 0)
-    return ce > 0 ? pe / ce : 0
+    return putCallRatio(pe, ce)
   }, [rows])
 
   const chartLeg = (leg: OptionData | null) => {
@@ -409,7 +422,9 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
       defaultWidth={340}
     >
       {/* Header: the contract. Its rule lands on the same line as every pane
-          toolbar's, so the workspace reads as one horizon. */}
+          toolbar's, so the workspace reads as one horizon. Its controls, and
+          the expiry band's, draw 28 and reach 36 on a tablet and 44 on a
+          phone (TB_HIT), as the toolbar's do. */}
       <div className={PANEL_HEADER}>
         <Select
           value={prefs.exchange}
@@ -417,12 +432,16 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
             setPrefs((p) => ({ ...p, exchange: value as Exchange, expiry: '' }))
           }
         >
-          <SelectTrigger className="h-8 w-[76px] text-[12px]" aria-label="Exchange segment">
+          <SelectTrigger
+            size="sm"
+            className={cn(TB_HIT, 'w-[76px] shrink-0 bg-surface font-mono')}
+            aria-label="Exchange segment"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {EXCHANGES.map((ex) => (
-              <SelectItem key={ex} value={ex} className="text-[12px]">
+              <SelectItem key={ex} value={ex} className="font-mono text-xs">
                 {ex}
               </SelectItem>
             ))}
@@ -435,20 +454,24 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
           <PopoverTrigger asChild>
             <Button
               variant="outline"
+              size="sm"
               role="combobox"
               aria-expanded={pickerOpen}
               aria-label="Underlying"
-              className="h-8 min-w-0 flex-1 justify-between px-2 text-[12px] font-medium"
+              className={cn(
+                TB_HIT,
+                'min-w-0 flex-1 justify-between bg-surface pr-[5px] pl-[7px] font-mono'
+              )}
             >
               <span className="truncate">{prefs.underlying || 'Select'}</span>
-              <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-50" />
+              <ChevronsUpDown className="size-4 shrink-0 text-text-3" />
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-[220px] p-0" align="start">
             <Command>
-              <CommandInput placeholder="Search underlying..." className="h-8 text-[12px]" />
+              <CommandInput placeholder="Search underlying..." className="h-8 text-xs" />
               <CommandList>
-                <CommandEmpty className="py-4 text-center text-[12px]">
+                <CommandEmpty className="py-4 text-center text-xs text-text-2">
                   {/* "No underlying found" reads as "this segment has none".
                       When the request failed, say that instead. */}
                   {underlyingError ?? 'No underlying found.'}
@@ -462,14 +485,19 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                         setPrefs((p) => ({ ...p, underlying: name, expiry: '' }))
                         setPickerOpen(false)
                       }}
-                      className="text-[12px]"
+                      className="font-mono text-xs"
                     >
-                      <Check
+                      {/* The colour goes on the glyph itself: the list row
+                          paints any svg without a text colour in text-2. */}
+                      <span
+                        aria-hidden="true"
                         className={cn(
-                          'mr-2 h-3.5 w-3.5',
-                          prefs.underlying === name ? 'opacity-100' : 'opacity-0'
+                          'mr-1 flex size-4 shrink-0 items-center justify-center',
+                          prefs.underlying !== name && 'invisible'
                         )}
-                      />
+                      >
+                        <ChromeIcon id="check" size={16} className="text-brand" />
+                      </span>
                       {name}
                     </CommandItem>
                   ))}
@@ -481,26 +509,30 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
 
         <Button
           variant="ghost"
-          size="icon"
-          className="h-8 w-8 shrink-0"
+          size="icon-sm"
+          className={cn(TB_HIT, 'shrink-0')}
           onClick={() => refetch()}
           title="Refresh"
           aria-label="Refresh option chain"
         >
-          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+          <span className={cn('flex', loading && 'animate-spin motion-reduce:animate-none')}>
+            <ChromeIcon id="refresh" size={16} />
+          </span>
         </Button>
       </div>
 
       {/* Second band: expiry and what the side columns are showing */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5">
+      <div className={cn('flex h-10 shrink-0 items-center gap-2 border-b px-2', RULE)}>
         <Select
           value={prefs.expiry}
           onValueChange={(value) => setPrefs((p) => ({ ...p, expiry: value }))}
         >
           <SelectTrigger
+            size="sm"
             className={cn(
-              'h-8 min-w-0 flex-1 text-[12px]',
-              expiryError && 'border-destructive text-destructive'
+              TB_HIT,
+              'min-w-0 flex-1 font-mono',
+              expiryError && 'border-loss text-loss'
             )}
             aria-label="Expiry"
             title={expiryError ?? undefined}
@@ -509,7 +541,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
           </SelectTrigger>
           <SelectContent>
             {expiries.map((date) => (
-              <SelectItem key={date} value={date} className="text-[12px]">
+              <SelectItem key={date} value={date} className="font-mono text-xs">
                 {date}
               </SelectItem>
             ))}
@@ -517,17 +549,19 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
         </Select>
 
         <Select value={metric} onValueChange={(value) => setMetric(value as Metric)}>
-          <SelectTrigger className="h-8 w-[104px] text-[12px]" aria-label="Metric shown">
+          <SelectTrigger
+            size="sm"
+            className={cn(TB_HIT, 'w-[104px] shrink-0 font-mono')}
+            aria-label="Metric shown"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {METRIC_GROUPS.map((group) => (
               <SelectGroup key={group}>
-                <SelectLabel className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
-                  {group}
-                </SelectLabel>
+                <SelectLabel>{group}</SelectLabel>
                 {METRICS.filter((m) => m.group === group).map((m) => (
-                  <SelectItem key={m.id} value={m.id} className="text-[12px]">
+                  <SelectItem key={m.id} value={m.id} className="text-xs">
                     {/* Notation and name together: the column header carries
                         only the notation, so this is where the two are tied. */}
                     <span className="inline-flex w-4 shrink-0 justify-center font-medium">
@@ -544,32 +578,44 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
 
       {/* Spot, ATM, PCR */}
       {chain && (
-        <div className="flex shrink-0 items-center justify-between border-b px-2 py-1 text-[11px]">
-          <span className="flex items-center gap-1">
-            <span className="text-muted-foreground">Spot</span>
+        <div
+          className={cn(
+            'flex h-7 shrink-0 items-center justify-between border-b px-3 text-xs leading-4',
+            RULE
+          )}
+        >
+          <span className="flex items-baseline gap-1">
+            <span className="text-text-3">Spot</span>
             <span
               className={cn(
-                'font-medium tabular-nums',
-                spotDirection === 'up' && 'text-emerald-600 dark:text-emerald-400',
-                spotDirection === 'down' && 'text-rose-600 dark:text-rose-400',
+                'font-mono font-medium tabular-nums',
+                spotDirection === 'up' && 'text-profit',
+                spotDirection === 'down' && 'text-loss',
                 spotDirection === 'flat' && 'text-foreground'
               )}
             >
-              {chain.underlying_ltp?.toFixed(2) ?? '-'}
+              {chain.underlying_ltp?.toFixed(2) ?? '--'}
             </span>
           </span>
-          <span className="flex items-center gap-1">
-            <span className="text-muted-foreground">ATM</span>
-            <span className="font-medium tabular-nums">{chain.atm_strike}</span>
+          <span className="flex items-baseline gap-1">
+            <span className="text-text-3">ATM</span>
+            <span className="font-mono font-medium text-foreground tabular-nums">
+              {chain.atm_strike}
+            </span>
           </span>
           {/* Labelled with the strike count, because this is the ratio across
               the strikes on screen, not the whole chain a trader may expect. */}
           <span
-            className="flex items-center gap-1"
+            className="flex items-baseline gap-1"
             title={`Across ${rows.length} strikes on screen`}
           >
-            <span className="text-muted-foreground">PCR({rows.length})</span>
-            <span className="font-medium tabular-nums">{pcr ? pcr.toFixed(2) : '-'}</span>
+            <span className="text-text-3">PCR({rows.length})</span>
+            {/* No call open interest leaves no ratio. The terminal writes a
+                missing figure as --, while the shared formatter keeps the
+                single dash the option tool pages show. */}
+            <span className="font-mono font-medium text-foreground tabular-nums">
+              {pcr === null ? '--' : formatRatio(pcr)}
+            </span>
           </span>
         </div>
       )}
@@ -577,23 +623,18 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
       {/* Column header. It names the metric, because the cells hold whichever
           of LTP, OI, IV or Delta is selected and "Calls | Puts" alone would
           leave two columns of unlabelled numbers. */}
-      <div
-        className={cn(
-          ROW_GRID,
-          'shrink-0 border-b px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70'
-        )}
-      >
+      <div className={cn(ROW_GRID, 'h-7 shrink-0 items-center border-b border-line', MICRO)}>
         {/* Each label sits on the side its numbers do. Calls are right
             aligned against the strike and puts left aligned, so a label at
             the outer edge sat ~130px from the column it names. */}
         {/* normal-case on the notation: CSS uppercase maps sigma to capital
             sigma, which in this domain reads as a sum rather than volatility,
             so selecting IV rendered "CALLS Σ". */}
-        <span className="text-right">
+        <span className="px-2 text-right">
           Calls <span className="normal-case">{metricLabel}</span>
         </span>
         <span className="text-center">Strike</span>
-        <span className="text-left">
+        <span className="px-2 text-left">
           Puts <span className="normal-case">{metricLabel}</span>
         </span>
       </div>
@@ -601,16 +642,16 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {chainError && rows.length === 0 ? (
           <div className="flex flex-col items-center gap-2 p-6 text-center">
-            <p className="text-[12px] text-muted-foreground">{chainError}</p>
-            <Button variant="outline" size="sm" className="h-7 gap-1.5" onClick={retry}>
-              <RefreshCw className="h-3.5 w-3.5" />
+            <p className="text-xs text-text-2">{chainError}</p>
+            <Button variant="outline" size="sm" onClick={retry}>
+              <ChromeIcon id="refresh" size={16} />
               Retry
             </Button>
           </div>
         ) : loading && rows.length === 0 ? (
-          <p className="p-3 text-[12px] text-muted-foreground">Loading chain...</p>
+          <p className="p-3 text-xs text-text-2">Loading chain...</p>
         ) : rows.length === 0 ? (
-          <p className="p-3 text-[12px] text-muted-foreground">
+          <p className="p-3 text-xs text-text-2">
             No chain for this contract. Check the expiry, or that master contracts are downloaded.
           </p>
         ) : (
@@ -622,7 +663,10 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
             return (
               <div
                 key={row.strike}
-                className={cn(ROW_GRID, 'items-stretch border-b border-border/40 text-[12px]')}
+                className={cn(
+                  ROW_GRID,
+                  'h-7 items-stretch border-b border-grid font-mono text-xs leading-4'
+                )}
               >
                 {/* Both values sit against the strike and both OI bars grow
                     away from it. Anchoring them to the panel's outer edges
@@ -638,31 +682,20 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                     button is invalid HTML and behaves like it. */}
                 <div
                   className={cn(
-                    'group/leg relative flex items-center gap-1 justify-end px-2 py-1 transition-colors',
-                    ceOtm ? 'bg-amber-500/5 hover:bg-amber-500/15' : 'hover:bg-accent',
+                    'group/leg relative flex items-center justify-end gap-1 px-2 text-foreground transition-colors duration-120 hover:bg-pressed motion-reduce:transition-none',
+                    ceOtm && 'bg-raised',
                     activeSymbol === `${prefs.exchange}:${row.ce?.symbol}` &&
-                      'font-medium ring-1 ring-inset ring-primary/60'
+                      'font-medium ring-1 ring-brand ring-inset'
                   )}
                 >
-                  {/* Only while the cells show OI. A bar encoding one quantity
-                      under a number showing another says two different things
-                      in the same cell with nothing to tell them apart. */}
-                  {metric === 'oi' && (
-                    <span
-                      className="pointer-events-none absolute inset-y-0 right-0 bg-gradient-to-l from-emerald-500/25 to-transparent"
-                      style={{ width: `${Math.min(100, ((row.ce?.oi ?? 0) / peakOi) * 100)}%` }}
-                      aria-hidden="true"
-                    />
-                  )}
                   {/* The click target, stretched underneath. The value and the
                       order pills are siblings above it rather than children: a
-                      button inside a button is invalid HTML, and keeping the
-                      value out here is what lets the pills sit against it. */}
+                      button inside a button is invalid HTML and behaves like it. */}
                   <button
                     type="button"
                     onClick={() => chartLeg(row.ce)}
                     disabled={!row.ce?.symbol}
-                    className="absolute inset-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none"
+                    className="absolute inset-0 outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-brand)] disabled:pointer-events-none"
                     title={row.ce?.symbol ? `Chart ${row.ce.symbol}` : undefined}
                     aria-current={
                       activeSymbol === `${prefs.exchange}:${row.ce?.symbol}` ? true : undefined
@@ -673,22 +706,45 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                         : undefined
                     }
                   />
-                  <OrderPills leg={row.ce} onOrder={(leg, action) => setOrder({ leg, action })} />
-                  <span className="pointer-events-none relative tabular-nums">
+                  {/* The leg's outer end: the order pills, over the OI bar's own
+                      track. The bar grows from beside the figure outward and
+                      never runs under it. Never narrower than the pills, so
+                      showing them cannot cover the figure. */}
+                  <span className="pointer-events-none relative flex h-5 flex-1 items-center justify-start">
+                    {/* Only while the cells show OI. A bar encoding one quantity
+                        under a number showing another says two different things
+                        in the same cell with nothing to tell them apart. Calls
+                        take the profit tone and puts the loss tone, as the
+                        app's option chain page paints them. */}
+                    {metric === 'oi' && (
+                      <span
+                        className="absolute inset-y-0.5 right-0 bg-profit-soft"
+                        style={{ width: `${Math.min(100, ((row.ce?.oi ?? 0) / peakOi) * 100)}%` }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <OrderPills leg={row.ce} onOrder={(leg, action) => setOrder({ leg, action })} />
+                  </span>
+                  {/* At least six characters wide, the widest OI figure below
+                      10Cr, so every row's track is the same width and every
+                      bar is drawn to one scale, its inner end on one line. A
+                      wider figure still shows whole. */}
+                  <span className="pointer-events-none relative min-w-[6ch] shrink-0 text-right tabular-nums">
                     {metricOf(row.ce, metric)}
                   </span>
                 </div>
 
-                {/* ATM as a tinted, ringed chip rather than a filled one.
-                    `--primary` in this app is near-black in light and near-white
-                    in dark, so bg-primary would put the loudest element on the
-                    page in the middle of a 21-row table. */}
+                {/* ATM as a tinted, ringed chip rather than a filled one: a
+                    solid accent or `--primary` (near-black in light, near-white
+                    in dark) would put the loudest element on the page in the
+                    middle of a 21-row table. The soft accent and its ring mark
+                    it in every look. */}
                 <span
                   className={cn(
-                    'flex items-center justify-center border-x border-border/40 py-1 tabular-nums',
+                    'flex items-center justify-center border-x border-grid tabular-nums',
                     atm
-                      ? 'bg-primary/10 font-semibold text-foreground ring-1 ring-inset ring-primary/50'
-                      : 'text-muted-foreground'
+                      ? 'bg-brand-soft font-medium text-foreground ring-1 ring-brand ring-inset'
+                      : 'text-text-2'
                   )}
                 >
                   {row.strike}
@@ -699,31 +755,20 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                     button is invalid HTML and behaves like it. */}
                 <div
                   className={cn(
-                    'group/leg relative flex items-center gap-1 justify-start px-2 py-1 transition-colors',
-                    peOtm ? 'bg-amber-500/5 hover:bg-amber-500/15' : 'hover:bg-accent',
+                    'group/leg relative flex items-center justify-start gap-1 px-2 text-foreground transition-colors duration-120 hover:bg-pressed motion-reduce:transition-none',
+                    peOtm && 'bg-raised',
                     activeSymbol === `${prefs.exchange}:${row.pe?.symbol}` &&
-                      'font-medium ring-1 ring-inset ring-primary/60'
+                      'font-medium ring-1 ring-brand ring-inset'
                   )}
                 >
-                  {/* Only while the cells show OI. A bar encoding one quantity
-                      under a number showing another says two different things
-                      in the same cell with nothing to tell them apart. */}
-                  {metric === 'oi' && (
-                    <span
-                      className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-rose-500/25 to-transparent"
-                      style={{ width: `${Math.min(100, ((row.pe?.oi ?? 0) / peakOi) * 100)}%` }}
-                      aria-hidden="true"
-                    />
-                  )}
                   {/* The click target, stretched underneath. The value and the
                       order pills are siblings above it rather than children: a
-                      button inside a button is invalid HTML, and keeping the
-                      value out here is what lets the pills sit against it. */}
+                      button inside a button is invalid HTML and behaves like it. */}
                   <button
                     type="button"
                     onClick={() => chartLeg(row.pe)}
                     disabled={!row.pe?.symbol}
-                    className="absolute inset-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none"
+                    className="absolute inset-0 outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-brand)] disabled:pointer-events-none"
                     title={row.pe?.symbol ? `Chart ${row.pe.symbol}` : undefined}
                     aria-current={
                       activeSymbol === `${prefs.exchange}:${row.pe?.symbol}` ? true : undefined
@@ -734,10 +779,24 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                         : undefined
                     }
                   />
-                  <span className="pointer-events-none relative tabular-nums">
+                  {/* Six characters at least, so the put bars share one scale
+                      as the call bars do. */}
+                  <span className="pointer-events-none relative min-w-[6ch] shrink-0 text-left tabular-nums">
                     {metricOf(row.pe, metric)}
                   </span>
-                  <OrderPills leg={row.pe} onOrder={(leg, action) => setOrder({ leg, action })} />
+                  {/* The leg's outer end, mirrored: the bar's own track with
+                      the order pills over its far end. */}
+                  <span className="pointer-events-none relative flex h-5 flex-1 items-center justify-end">
+                    {/* Only while the cells show OI, as on the call side. */}
+                    {metric === 'oi' && (
+                      <span
+                        className="absolute inset-y-0.5 left-0 bg-loss-soft"
+                        style={{ width: `${Math.min(100, ((row.pe?.oi ?? 0) / peakOi) * 100)}%` }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <OrderPills leg={row.pe} onOrder={(leg, action) => setOrder({ leg, action })} />
+                  </span>
                 </div>
               </div>
             )
@@ -750,21 +809,21 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
           the numbers above have stopped moving. */}
       {rows.length > 0 &&
         (chainError && lastUpdate ? (
-          <p className="shrink-0 border-t px-2 py-1 text-[10px] text-amber-600 dark:text-amber-400">
+          <p className={cn(CAPTION, RULE, 'text-warning')}>
             Not updating. Last loaded {lastUpdate.toLocaleTimeString()}
           </p>
         ) : marketOpen && !isStreaming && lastUpdate ? (
           // Streaming is the point of this panel. If the socket is not up the
           // numbers are still refreshed by the structural poll, just far more
           // slowly, and saying so beats letting them read as live.
-          <p className="shrink-0 border-t px-2 py-1 text-[10px] text-amber-600 dark:text-amber-400">
+          <p className={cn(CAPTION, RULE, 'text-warning')}>
             Not streaming. Last update {lastUpdate.toLocaleTimeString()}
           </p>
         ) : !marketOpen ? (
           // The panel already backs the poll off to a minute when the market is
           // shut; saying so is what stops a static chain reading as a stalled
           // one. The watchlist has carried this caption from the start.
-          <p className="shrink-0 border-t px-2 py-1 text-[10px] text-muted-foreground">
+          <p className={cn(CAPTION, RULE, 'text-text-3')}>
             Market closed. Showing last traded prices.
           </p>
         ) : null)}

@@ -14,118 +14,112 @@ interface PythonEditorProps {
   placeholder?: string
   className?: string
   height?: string
+  /** The editor's accessible name, for an editor with no visible label tied to it. */
+  label?: string
 }
 
-// Custom Python syntax theme
+// Every colour is a token, so one theme serves Live light, Live dark and Analyzer;
+// isDark only marks the theme dark for CodeMirror's own base rules. The ground stays
+// transparent because each host panel sets its own.
 const createPythonTheme = (isDark: boolean): Extension => {
   return createTheme({
     theme: isDark ? 'dark' : 'light',
     settings: {
       background: 'transparent',
-      foreground: isDark ? '#e5e5e5' : '#171717',
-      caret: isDark ? '#38bdf8' : '#0284c7',
-      selection: isDark ? 'rgba(56, 189, 248, 0.2)' : 'rgba(2, 132, 199, 0.2)',
-      selectionMatch: isDark ? 'rgba(56, 189, 248, 0.1)' : 'rgba(2, 132, 199, 0.1)',
-      lineHighlight: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
-      gutterBackground: 'transparent',
-      gutterForeground: isDark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.4)',
-      gutterBorder: 'transparent',
+      foreground: 'var(--foreground)',
+      caret: 'var(--brand)',
+      selection: 'var(--brand-soft)',
+      selectionMatch: 'var(--pressed)',
+      gutterBackground: 'var(--canvas)',
+      gutterForeground: 'var(--text-3)',
+      gutterActiveForeground: 'var(--foreground)',
     },
+    // Hue is kept for money and order sides, so code is drawn in greys: weight marks the
+    // keywords, and the rest steps down from text to text-3.
     styles: [
-      // Keywords (def, class, if, else, for, while, import, from, etc.) - purple
-      { tag: t.keyword, color: '#c084fc' },
-      // Function/method names - sky
-      { tag: t.function(t.definition(t.variableName)), color: '#38bdf8' },
-      { tag: t.function(t.variableName), color: '#38bdf8' },
-      // Class names - yellow
-      { tag: t.className, color: '#facc15' },
-      { tag: t.definition(t.className), color: '#facc15' },
-      // Strings - emerald
-      { tag: t.string, color: '#34d399' },
-      // Numbers - orange
-      { tag: t.number, color: '#fb923c' },
-      // Booleans (True, False) - purple
-      { tag: t.bool, color: '#c084fc' },
-      // None - red
-      { tag: t.null, color: '#f87171' },
-      // Comments - gray
-      { tag: t.comment, color: isDark ? '#6b7280' : '#9ca3af', fontStyle: 'italic' },
-      // Operators
-      { tag: t.operator, color: isDark ? '#a3a3a3' : '#525252' },
-      // Variables
-      { tag: t.variableName, color: isDark ? '#e5e5e5' : '#171717' },
-      // Property names (attributes) - sky
-      { tag: t.propertyName, color: '#38bdf8' },
-      // Decorators - pink
-      { tag: t.meta, color: '#f472b6' },
-      // Built-in functions - cyan
-      { tag: t.standard(t.variableName), color: '#22d3ee' },
-      // Brackets and punctuation
-      { tag: t.bracket, color: isDark ? '#a3a3a3' : '#525252' },
-      { tag: t.punctuation, color: isDark ? '#a3a3a3' : '#525252' },
+      { tag: t.keyword, color: 'var(--foreground)', fontWeight: '500' },
+      { tag: t.bool, color: 'var(--foreground)', fontWeight: '500' },
+      { tag: t.null, color: 'var(--foreground)', fontWeight: '500' },
+      { tag: t.function(t.definition(t.variableName)), color: 'var(--foreground)' },
+      { tag: t.function(t.variableName), color: 'var(--foreground)' },
+      { tag: t.function(t.propertyName), color: 'var(--foreground)' },
+      { tag: t.standard(t.variableName), color: 'var(--foreground)' },
+      { tag: t.className, color: 'var(--foreground)' },
+      { tag: t.definition(t.className), color: 'var(--foreground)' },
+      { tag: t.number, color: 'var(--foreground)' },
+      { tag: t.variableName, color: 'var(--text-2)' },
+      { tag: t.propertyName, color: 'var(--text-2)' },
+      { tag: t.meta, color: 'var(--text-2)' },
+      { tag: t.string, color: 'var(--text-3)' },
+      { tag: t.comment, color: 'var(--text-3)', fontStyle: 'italic' },
+      { tag: t.operator, color: 'var(--text-3)' },
+      { tag: t.bracket, color: 'var(--text-3)' },
+      { tag: t.punctuation, color: 'var(--text-3)' },
     ],
   })
 }
 
-// Editor base styling
-const createBaseTheme = (isDark: boolean): Extension => {
-  const borderColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)'
-  const gutterBg = isDark ? 'rgba(255, 255, 255, 0.025)' : 'rgba(0, 0, 0, 0.02)'
+const MONO = "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
 
-  return EditorView.theme({
-    '&': {
-      fontSize: '13px',
-      fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
-      height: '100%',
-      backgroundColor: 'transparent',
-    },
-    '&.cm-editor': {
-      height: '100%',
-      backgroundColor: 'transparent',
-    },
-    '.cm-scroller': {
-      overflow: 'auto',
-      height: '100%',
-      backgroundColor: 'transparent',
-    },
-    '.cm-content': {
-      padding: '12px 0',
-      lineHeight: '22px',
-      backgroundColor: 'transparent',
-    },
-    '.cm-line': {
-      padding: '0 12px',
-    },
-    '.cm-gutters': {
-      backgroundColor: gutterBg,
-      borderRight: `1px solid ${borderColor}`,
-      paddingRight: '2px',
-    },
-    '.cm-gutter': {
-      minWidth: '36px',
-    },
-    '.cm-gutterElement': {
-      padding: '0 6px 0 8px',
-      lineHeight: '22px',
-    },
-    '.cm-placeholder': {
-      color: 'rgba(128, 128, 128, 0.5)',
-    },
-    '&.cm-focused': {
-      outline: 'none',
-    },
-    '.cm-activeLine': {
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)',
-    },
-    '.cm-cursor': {
-      borderLeftColor: isDark ? '#38bdf8' : '#0284c7',
-      borderLeftWidth: '2px',
-    },
-  })
-}
+const baseTheme: Extension = EditorView.theme({
+  '&': {
+    fontSize: '14px',
+    height: '100%',
+  },
+  '&.cm-editor': {
+    height: '100%',
+  },
+  // CodeMirror sets its own monospace on the scroller, so the family goes there.
+  '.cm-scroller': {
+    overflow: 'auto',
+    height: '100%',
+    fontFamily: MONO,
+  },
+  '.cm-content': {
+    padding: '4px 0',
+    lineHeight: '20px',
+  },
+  '.cm-line': {
+    padding: '0 12px',
+  },
+  '.cm-gutters': {
+    fontSize: '12px',
+    borderRight: '1px var(--rule-style) var(--line)',
+  },
+  '.cm-lineNumbers': {
+    minWidth: '40px',
+  },
+  '.cm-lineNumbers .cm-gutterElement': {
+    padding: '0 8px 0 12px',
+    lineHeight: '20px',
+  },
+  '.cm-placeholder': {
+    color: 'var(--text-3)',
+  },
+  '&.cm-focused': {
+    outline: 'none',
+  },
+  // The selection is drawn beneath the lines, so the current line is a tint that lets it show.
+  '.cm-activeLine': {
+    backgroundColor: 'color-mix(in oklab, var(--foreground) 5%, transparent)',
+  },
+  '.cm-activeLineGutter': {
+    backgroundColor: 'transparent',
+  },
+  '.cm-cursor': {
+    borderLeftWidth: '2px',
+  },
+  '.cm-panels': {
+    backgroundColor: 'var(--canvas)',
+    color: 'var(--foreground)',
+  },
+  '.cm-panels.cm-panels-top': {
+    borderBottom: '1px var(--rule-style) var(--line)',
+  },
+  '.cm-panels.cm-panels-bottom': {
+    borderTop: '1px var(--rule-style) var(--line)',
+  },
+})
 
 export function PythonEditor({
   value,
@@ -134,14 +128,16 @@ export function PythonEditor({
   placeholder,
   className = '',
   height = '100%',
+  label,
 }: PythonEditorProps) {
   const { mode, appMode } = useThemeStore()
-  // Dark mode when: explicit dark theme OR analyzer mode (always dark purple theme)
+  // Dark mode when: explicit dark theme OR analyzer mode (always a dark look)
   const isDark = mode === 'dark' || appMode === 'analyzer'
 
   const extensions = useMemo(() => {
-    return [python(), createPythonTheme(isDark), createBaseTheme(isDark), EditorView.lineWrapping]
-  }, [isDark])
+    const named = label ? [EditorView.contentAttributes.of({ 'aria-label': label })] : []
+    return [python(), createPythonTheme(isDark), baseTheme, EditorView.lineWrapping, ...named]
+  }, [isDark, label])
 
   return (
     <div className={`h-full w-full ${className}`}>
@@ -152,7 +148,8 @@ export function PythonEditor({
         readOnly={readOnly}
         placeholder={placeholder}
         height={height}
-        theme={isDark ? 'dark' : 'light'}
+        // The library's one-dark and light themes would outrank the token theme above.
+        theme="none"
         basicSetup={{
           lineNumbers: true,
           highlightActiveLineGutter: true,

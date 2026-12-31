@@ -82,7 +82,8 @@ def parse_holdings(rows: list[dict]) -> list[Holding]:
         if quantity <= 0:
             continue
 
-        if last_price <= 0 and average > 0:
+        pnl_supplied = row.get("pnl") not in (None, "", "-")
+        if last_price <= 0 and average > 0 and pnl_supplied:
             # No live price, but average and P&L pin it down.
             last_price = average + pnl / quantity
         if last_price <= 0:

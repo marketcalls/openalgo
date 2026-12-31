@@ -25,18 +25,25 @@ It also prints an inventory of every sleep by folder, for information only:
 it is not a count the tree must match.
 
 Not scanned: ``websocket_proxy/`` and ``broker/*/streaming/`` (their own
-process or thread, per CLAUDE.md), ``test/`` and ``scripts/``.
+process or thread, per CLAUDE.md), ``test/`` and ``scripts/``. Paths given on
+the command line that sit inside the repository are held to the same scope and
+rules as the whole-tree run; a path outside the repository is scanned with
+every rule. With paths, a reviewed entry is checked when it names a scanned
+file or a file that no longer exists; ``--strict`` fails on stale entries, and
+``--stale`` checks only the reviewed list.
 
 Exit status 1 when a site fails and is not reviewed, 0 otherwise.
 
 Usage:
-    uv run python scripts/gthread_sleep_gate.py [--strict] [paths...]
+    uv run python scripts/gthread_sleep_gate.py [--strict] [--quiet] [paths...]
+    uv run python scripts/gthread_sleep_gate.py --stale
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import fnmatch
 import sys
 from collections import Counter
 from dataclasses import dataclass
@@ -66,6 +73,27 @@ LONG_SLEEP_ROOTS = ("blueprints", "restx_api", "services")
 EXEMPT_TOP = {"websocket_proxy", "test", "scripts"}
 EXEMPT_ANY = {"streaming", "__pycache__"}
 LONG_SECONDS = 5.0
+
+ADVICE = {
+    "under-lock": (
+        "every thread that wants the lock waits out the sleep too. Copy what you need "
+        "under the lock, release it, then wait outside the `with` block."
+    ),
+    "eventlet-outside-branch": (
+        "under gthread it is a plain blocking sleep at best and imports eventlet at worst. "
+        "Put it inside `if is_monkey_patched():` (utils.runtime), with an Event wait or "
+        "time.sleep in the other branch."
+    ),
+    "long": (
+        "a request thread held for seconds is one of a fixed pool. Wait on an Event with a "
+        "timeout (utils.real_threading.wait_for) so a stop or an answer wakes it, or move "
+        "the wait to a background thread (utils.runtime.spawn_background)."
+    ),
+    "loop": (
+        "a polling loop on a request thread holds it until the loop ends. Wait on an Event "
+        "or a queue with a deadline, or run the loop on a background thread."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -194,6 +222,26 @@ class _Scanner(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def in_scope(rel: str) -> bool:
+    """Whether the tree scan covers ``rel``, a repository-relative posix path."""
+    parts = rel.split("/")
+    if not rel.endswith(".py") or parts[0] in EXEMPT_TOP or EXEMPT_ANY & set(parts[:-1]):
+        return False
+    for root in REQUEST_ROOTS:
+        depth = root.count("/") + 1
+        head = "/".join(parts[:depth])
+        if fnmatch.fnmatchcase(head, root) and (len(parts) > depth or rel == root):
+            return True
+    return False
+
+
+def _relative(path: Path) -> str | None:
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return None
+
+
 def _files(roots) -> list[Path]:
     files: list[Path] = []
     for root in roots:
@@ -203,15 +251,45 @@ def _files(roots) -> list[Path]:
                 files.append(match)
             elif match.is_dir():
                 files.extend(sorted(match.rglob("*.py")))
-    seen, unique = set(), []
+    unique: dict[str, Path] = {}
     for path in files:
         rel = path.relative_to(ROOT).as_posix()
-        parts = rel.split("/")
-        if rel in seen or parts[0] in EXEMPT_TOP or EXEMPT_ANY & set(parts[:-1]):
-            continue
-        seen.add(rel)
-        unique.append(path)
-    return unique
+        if in_scope(rel):
+            unique.setdefault(rel, path)
+    return list(unique.values())
+
+
+def files_for(paths: list[str]) -> list[Path]:
+    """The files to scan for ``paths``: in-scope ones inside the repo, all outside it."""
+    files: list[Path] = []
+    for raw in paths:
+        path = Path(raw).resolve()
+        if path.is_dir():
+            candidates = sorted(path.rglob("*.py"))
+        elif path.is_file() and path.suffix == ".py":
+            candidates = [path]
+        else:
+            candidates = []
+        for candidate in candidates:
+            rel = _relative(candidate)
+            if rel is None or in_scope(rel):
+                files.append(candidate)
+    return list(dict.fromkeys(files))
+
+
+def listed_files(allowlist: dict[str, str]) -> list[Path]:
+    """The existing files the reviewed list names that the tree scan would read.
+
+    An entry for a file outside the scope matches nothing in the tree scan, so
+    it is stale here too.
+    """
+    named = dict.fromkeys(ROOT / key.split("::", 1)[0] for key in allowlist)
+    files = []
+    for path in named:
+        rel = _relative(path)
+        if path.is_file() and (rel is None or in_scope(rel)):
+            files.append(path)
+    return files
 
 
 def scan_file(path: Path, display: str, long_rules: bool) -> tuple[list[Site], Counter]:
@@ -235,65 +313,117 @@ def load_allowlist(path: Path) -> dict[str, str]:
     return entries
 
 
+def stale_entries(
+    allowlist: dict[str, str], sites: list[Site], scanned: set[str], whole_tree: bool
+) -> list[str]:
+    """Entries that match no site, among those this run can judge.
+
+    A run over the whole tree judges every entry. A run over some files judges
+    the entries that name one of them, and any entry whose file is gone.
+    """
+    matched = {site.key for site in sites}
+    stale = []
+    for key in allowlist:
+        path = key.split("::", 1)[0]
+        judged = whole_tree or path in scanned or not (ROOT / path).is_file()
+        if judged and key not in matched:
+            stale.append(key)
+    return sorted(stale)
+
+
+def _report_failing(failing: list[Site], allowlist_name: str) -> None:
+    print(f"\nFAIL: {len(failing)} sleep(s) on the request path.")
+    for site in sorted(failing, key=lambda s: (s.path, s.line)):
+        print(f"\n  {site.path}:{site.line}  {site.qualname}  {site.rule}  {site.call}")
+        print(f"    Why: {ADVICE[site.rule]}")
+        if site.rule in ("long", "loop"):
+            print(
+                f"    Only on a background thread, or a bounded wait you intend? Add this line "
+                f"to scripts/{allowlist_name}, with the thread and the bound:\n"
+                f"      {site.key}  # benign: <the thread it runs on, and how long at most>"
+            )
+    print("\nThe gthread skill (.claude/skills/gthread/SKILL.md) shows each fix and how to review.")
+
+
+def _report_stale(stale: list[str], allowlist_name: str) -> None:
+    print(f"\n{len(stale)} allowlist entr{'y' if len(stale) == 1 else 'ies'} no longer match:")
+    for key in stale:
+        print(f"  STALE {key}")
+    print(f"Remove each from scripts/{allowlist_name}, or re-key it to the function it moved to.")
+
+
+def _targets(args: argparse.Namespace, allowlist: dict[str, str]) -> list[Path]:
+    if args.stale:
+        return listed_files(allowlist)
+    if args.paths:
+        return files_for(args.paths)
+    return _files(REQUEST_ROOTS)
+
+
+def _print_sites(
+    sites: list[Site], inventory: Counter, files: int, allowlist: dict[str, str]
+) -> None:
+    hard = [s for s in sites if s.rule in ("under-lock", "eventlet-outside-branch")]
+    soft = [s for s in sites if s.rule in ("long", "loop")]
+    reviewed = sum(1 for s in sites if s.key in allowlist)
+    print("Sleep inventory (information only):")
+    for (folder, module), count in sorted(inventory.items()):
+        print(f"  {folder:<20} {module:<10} {count:>4}")
+    print(
+        f"\nsleep gate: {files} files, {len(hard)} under a lock or outside an eventlet "
+        f"branch, {len(soft)} long or looping, {reviewed} reviewed"
+    )
+    for site in sorted(sites, key=lambda s: (s.path, s.line)):
+        state = "REVIEWED" if site.key in allowlist else "FAIL    "
+        print(f"  {state} {site.path}:{site.line}  {site.qualname}  {site.rule}  {site.call}")
+        if site.key in allowlist and allowlist[site.key]:
+            print(f"           {allowlist[site.key]}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--allowlist", default=str(ALLOWLIST))
     parser.add_argument("--strict", action="store_true", help="fail on stale allowlist entries")
+    parser.add_argument("--quiet", action="store_true", help="print only what fails")
+    parser.add_argument(
+        "--stale", action="store_true", help="only check the reviewed list for stale entries"
+    )
     args = parser.parse_args(argv)
+    allowlist_name = Path(args.allowlist).name
 
-    if args.paths:
-        files = []
-        for raw in args.paths:
-            path = Path(raw).resolve()
-            files.extend([path] if path.is_file() else sorted(path.rglob("*.py")))
-    else:
-        files = _files(REQUEST_ROOTS)
-
+    allowlist = load_allowlist(Path(args.allowlist))
+    files = _targets(args, allowlist)
     sites: list[Site] = []
+    scanned: set[str] = set()
     inventory: Counter = Counter()
     for path in files:
-        try:
-            display = path.relative_to(ROOT).as_posix()
-        except ValueError:
-            display = path.as_posix()
-        long_rules = bool(args.paths) or display.split("/")[0] in LONG_SLEEP_ROOTS
+        rel = _relative(path)
+        display = rel or path.as_posix()
+        scanned.add(display)
+        long_rules = rel is None or rel.split("/")[0] in LONG_SLEEP_ROOTS
         found, counts = scan_file(path, display, long_rules)
         sites.extend(found)
         folder = display.split("/")[0] if "/" in display else display
         for module, count in counts.items():
             inventory[(folder, module)] += count
+    stale = stale_entries(allowlist, sites, scanned, whole_tree=args.stale or not args.paths)
 
-    allowlist = load_allowlist(Path(args.allowlist))
-    hard = [s for s in sites if s.rule in ("under-lock", "eventlet-outside-branch")]
-    soft = [s for s in sites if s.rule in ("long", "loop")]
+    if args.stale:
+        print(f"sleep reviewed list: {len(allowlist)} entries, {len(stale)} stale")
+        if stale:
+            _report_stale(stale, allowlist_name)
+        return 1 if stale else 0
+
     failing = [s for s in sites if s.key not in allowlist]
-    matched = {s.key for s in sites}
-    stale = sorted(key for key in allowlist if key not in matched)
-
-    print("Sleep inventory (information only):")
-    for (folder, module), count in sorted(inventory.items()):
-        print(f"  {folder:<20} {module:<10} {count:>4}")
-    print(
-        f"\nsleep gate: {len(files)} files, {len(hard)} under a lock or outside an eventlet "
-        f"branch, {len(soft)} long or looping, {len(sites) - len(failing)} reviewed"
-    )
-    for site in sorted(sites, key=lambda s: (s.path, s.line)):
-        reviewed = site.key in allowlist
-        state = "REVIEWED" if reviewed else "FAIL    "
-        print(f"  {state} {site.path}:{site.line}  {site.qualname}  {site.rule}  {site.call}")
-        if reviewed and allowlist[site.key]:
-            print(f"           {allowlist[site.key]}")
+    if args.quiet:
+        print(f"sleep gate: {len(files)} files, {len(sites)} sites, {len(failing)} failing")
+    else:
+        _print_sites(sites, inventory, len(files), allowlist)
     if stale:
-        print(f"\n{len(stale)} allowlist entr{'y' if len(stale) == 1 else 'ies'} no longer match:")
-        for key in stale:
-            print(f"  STALE {key}")
+        _report_stale(stale, allowlist_name)
     if failing:
-        print(
-            f"\nFAIL: {len(failing)} sleep(s). Never sleep while holding a lock; keep "
-            "eventlet.sleep inside an eventlet-only branch; record a reviewed background "
-            f"loop in {Path(args.allowlist).name}."
-        )
+        _report_failing(failing, allowlist_name)
         return 1
     if stale and args.strict:
         print("\nFAIL: stale allowlist entries (--strict).")

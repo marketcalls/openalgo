@@ -20,6 +20,7 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
+from utils.thread_safe_cache import LockedTTLCache
 
 logger = get_logger(__name__)
 
@@ -140,6 +141,100 @@ def _backfill_ltp(response, auth_token):
         logger.warning(f"Could not backfill LTP for positions: {e}")
 
 
+# Holdings averagePrice by exchangeIdentifier, per session, for valuing an
+# overnight cash-segment position at its cost (_backfill_carry_cost). Holdings
+# are re-read at most every five minutes: the positions book is polled by the
+# page and by every smart order, and a carried leg's cost does not move intraday.
+_HOLDING_COST_TTL_SECONDS = 300
+_holding_cost_cache = LockedTTLCache(maxsize=8, ttl=_HOLDING_COST_TTL_SECONDS)
+
+# Cash segments, the only ones Holdings covers. A carried F&O leg has no cost
+# basis anywhere in Kotak's API (its SDK says so: "F&O: no Holdings
+# averagePrice exists -- previous close (cfBuyAmt/cfSellAmt) is the only cost
+# basis the API exposes"), so it keeps the carry-forward valuation (#2271).
+_HOLDING_SEGMENTS = ("nse_cm", "bse_cm")
+
+
+def _holding_costs(auth_token):
+    """Holdings averagePrice keyed by exchangeIdentifier, cached per session.
+
+    Returns:
+        dict[str, float]: Average price per exchange token. Empty when the
+        holdings call fails or returns nothing usable; a failure is not cached,
+        so the next positions read tries again.
+    """
+    session_key = auth_token.split(":::")[1] if ":::" in auth_token else auth_token
+    cached = _holding_cost_cache.get(session_key)
+    if cached is not None:
+        return cached
+
+    holdings = get_holdings(auth_token)
+    rows = holdings.get("data") if isinstance(holdings, dict) else None
+    if not isinstance(rows, list):
+        return {}
+
+    costs = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        token = str(row.get("exchangeIdentifier") or "").strip()
+        try:
+            price = float(row.get("averagePrice") or 0)
+        except (TypeError, ValueError):
+            continue
+        if token and price > 0:
+            costs[token] = price
+    _holding_cost_cache[session_key] = costs
+    return costs
+
+
+def _backfill_carry_cost(response, auth_token):
+    """Stamp a carried cash-segment position with what it actually cost.
+
+    Kotak values every overnight leg at the previous day's settlement price
+    (cfBuyAmt/cfSellAmt), so without its cost the average and P&L of a
+    delivery position carried overnight measure from yesterday's close. The
+    cost is in Holdings: Kotak's Positions docs say the Neo app "sources that
+    from Holdings' averagePrice instead, matched on positions.tok ==
+    holdings.exchangeIdentifier", and its SDK's P&L code does the same.
+
+    Stamps a "_holding_avg" scratch field for transform_positions_data, which
+    prefers upldPrc when Kotak sends one. Holdings is read only when a carried
+    cash row needs it, and best-effort: any failure leaves the rows on the
+    carry-forward valuation, flagged as such, exactly as before.
+    """
+    try:
+        positions = response.get("data")
+        if not positions:
+            return
+
+        def needs_cost(position):
+            if position.get("exSeg") not in _HOLDING_SEGMENTS:
+                return False
+            if not str(position.get("tok") or "").strip():
+                return False
+            try:
+                carried = float(position.get("cfBuyQty") or 0) or float(
+                    position.get("cfSellQty") or 0
+                )
+                uploaded = float(position.get("upldPrc") or 0)
+            except (TypeError, ValueError):
+                return False
+            return bool(carried) and uploaded <= 0
+
+        carried = [p for p in positions if isinstance(p, dict) and needs_cost(p)]
+        if not carried:
+            return
+
+        costs = _holding_costs(auth_token)
+        for position in carried:
+            cost = costs.get(str(position.get("tok")).strip())
+            if cost:
+                position["_holding_avg"] = cost
+    except Exception as e:
+        logger.warning(f"Could not read holdings cost for carried positions: {e}")
+
+
 def get_positions(auth_token):
     response = get_api_response("/quick/user/positions", auth_token)
     if not isinstance(response, dict):
@@ -159,6 +254,7 @@ def get_positions(auth_token):
             f"Kotak returned a positions payload that is not an object: {type(response).__name__}"
         )
     _backfill_ltp(response, auth_token)
+    _backfill_carry_cost(response, auth_token)
     return response
 
 
@@ -243,6 +339,48 @@ def get_open_position(tradingsymbol, exchange, producttype, auth_token):
     return net_qty
 
 
+class _OrderResponse:
+    """Stands in for an httpx response place_order_api could not return.
+
+    The order services read ``.status`` from the first value place_order_api
+    returns, so it is never None (#2530). A refusal shaped this way reaches the
+    trader as the real reason, not as "An unexpected error occurred".
+    """
+
+    def __init__(self, status):
+        self.status = status
+        self.status_code = status
+
+
+def _recover_order_by_tag(auth_token, tag, timeout_seconds=2.0):
+    """Find an order whose POST reply was lost, by the tag it was sent with.
+
+    Every Kotak order carries a fresh `ig` tag that Kotak echoes back as
+    GuiOrdId in the order book (kotak-api-docs/11-order-reports.md). The order
+    is never sent again: only the order book is read.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        try:
+            order_book = get_order_book(auth_token)
+            if isinstance(order_book, dict) and order_book.get("stat") == "Ok":
+                for order in order_book.get("data") or []:
+                    if order.get("GuiOrdId") == tag and order.get("nOrdNo"):
+                        logger.warning(
+                            "Recovered Kotak order %s from the order book after its "
+                            "place reply was lost",
+                            order["nOrdNo"],
+                        )
+                        return order["nOrdNo"]
+        except Exception:
+            logger.warning("Could not read Kotak's order book while recovering tag %s", tag)
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(0.25, remaining))
+
+
 def place_order_api(data, auth_token):
     session_token, session_sid, base_url, access_token = auth_token.split(":::")[:4]
 
@@ -254,14 +392,14 @@ def place_order_api(data, auth_token):
 
     # Payload construction can reject the order before any network call — an
     # SL-M with no trigger, or one whose tick size is unresolvable (see
-    # mapping/transform_data.py::_slm_protected_price). Return the same error
-    # shape as the request failures below instead of raising past the caller.
+    # mapping/transform_data.py::_slm_protected_price). Nothing was sent, so
+    # answer with the reason as a 400.
     try:
         token_id = get_token(data["symbol"], data["exchange"])
         newdata = transform_data(data, token_id)
     except Exception as e:
         logger.error(f"Error building Kotak order payload: {e}")
-        return None, {"stat": "Not_Ok", "emsg": str(e)}, None
+        return _OrderResponse(400), {"stat": "Not_Ok", "emsg": str(e), "message": str(e)}, None
 
     json_string = json.dumps(newdata)
     payload = f"jData={urllib.parse.quote(json_string)}"
@@ -277,6 +415,7 @@ def place_order_api(data, auth_token):
     # Construct full URL
     url = f"{base_url}/quick/order/rule/ms/place"
 
+    response = None
     try:
         response = client.post(url, headers=headers, content=payload)
         logger.info(f"PLACE ORDER API Response: {response.status_code} {response.text}")
@@ -288,12 +427,35 @@ def place_order_api(data, auth_token):
 
         orderid = response_data["nOrdNo"] if response_data["stat"] == "Ok" else None
         return response, response_data, orderid
+    except httpx.TransportError as e:
+        # The connection failed. If the POST had already left, Kotak may have
+        # accepted the order (#2530: filled while OpenAlgo answered 500). Look
+        # for it by its tag; never send it again. If it is not found, let the
+        # error reach the order service, which records the unanswered write and
+        # tells the caller the order may have been placed.
+        logger.error(f"HTTP error in place_order_api: {e}")
+        recovered_order_id = _recover_order_by_tag(auth_token, newdata["ig"])
+        if recovered_order_id:
+            return (
+                _OrderResponse(200),
+                {"stat": "Ok", "nOrdNo": recovered_order_id},
+                recovered_order_id,
+            )
+        raise
     except httpx.HTTPError as e:
         logger.error(f"HTTP error in place_order_api: {e}")
-        return None, {"stat": "NotOk", "error": str(e)}, None
+        message = "Kotak did not accept the order request. Check the order book before placing it again."
+        return _OrderResponse(502), {"stat": "Not_Ok", "emsg": str(e), "message": message}, None
     except Exception as e:
-        logger.error(f"Error in place_order_api: {e}")
-        return None, {"stat": "NotOk", "error": str(e)}, None
+        # Kotak answered, but not with the JSON its place API documents.
+        logger.exception(f"Error in place_order_api: {e}")
+        status = getattr(response, "status_code", None)
+        message = "Kotak returned an unexpected reply. Check the order book before placing the order again."
+        return (
+            _OrderResponse(status if isinstance(status, int) and status >= 400 else 502),
+            {"stat": "Not_Ok", "emsg": str(e), "message": message},
+            None,
+        )
 
 
 @refuse_smart_order_on_read_failure
@@ -436,8 +598,13 @@ def close_all_positions(current_api_key, auth_token):
 
             logger.debug(f"{place_order_payload}")
 
-            # Place the order to close the position
-            res, response, orderid = place_order_api(place_order_payload, auth_token)
+            # Place the order to close the position. A lost reply raises (see
+            # place_order_api); keep squaring off the other positions.
+            try:
+                res, response, orderid = place_order_api(place_order_payload, auth_token)
+            except httpx.TransportError as e:
+                logger.error(f"Square-off reply for {symbol} was lost, it may have been placed: {e}")
+                continue
 
             # logger.debug(f"{res}")
             logger.debug(f"{response}")

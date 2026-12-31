@@ -1,0 +1,21 @@
+{
+  "scan_folders": [
+    "restx_api",
+    "mcp"
+  ],
+  "reads": {
+    "restx_api/telegram_bot.py SendNotification.post username": "The recipient of a notification among the users linked to this server's Telegram bot; the API key is the caller, and nothing of the named account changes.",
+    "restx_api/whatsapp_bot.py WhatsAppNotify.post username": "The recipient of a notification among the users linked to this server's WhatsApp bot, or its paired owner; the API key is the caller, and nothing of the named account changes."
+  },
+  "sweep_last": [
+    "auth.logout",
+    "auth.change_password",
+    "auth.change_password_api",
+    "devices.sign_out_all"
+  ],
+  "sweep_skip_tables": [],
+  "sweep_skip": {
+    "admin_bp.api_system_diagnostics": "Its job is a TCP connect to the active broker's host, which a hermetic run refuses; it takes no input and acts on no account.",
+    "agent_bp.test_mcp_servers": "Its job is to connect to an MCP connector's address, which a hermetic run refuses; it records the result on the connector, never on an account."
+  }
+}

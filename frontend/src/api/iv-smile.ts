@@ -1,3 +1,4 @@
+import type { ForwardSource } from '@/types/option-chain'
 import { webClient } from './client'
 
 export interface IVSmileChainItem {
@@ -11,6 +12,10 @@ export interface IVSmileDataResponse {
   message?: string
   underlying?: string
   spot_price?: number
+  /** Forward every IV was solved off */
+  forward_price?: number
+  /** Where `forward_price` came from; `underlying` when no pair near the money was priced */
+  forward_source?: ForwardSource
   atm_strike?: number
   atm_iv?: number | null
   skew?: number | null

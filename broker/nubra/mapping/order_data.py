@@ -629,8 +629,8 @@ def map_portfolio_data(portfolio_data):
             "portfolio": {
                 "clientCode": "...",
                 "holdingStats": { investedAmount, currentValue, totalPnl, ... },
-                "holdings": [ { refId, symbol, exchange, quantity, avgPrice,
-                                lastTradedPrice, netPnl, ... } ]
+                "holdings": [ { refId, symbol, exchange, qty, avgPrice, ltp,
+                                ltpChange, netPnl, dayPnlChg, ... } ]
             }
         }
 
@@ -665,7 +665,7 @@ def map_portfolio_data(portfolio_data):
 
         # Convert paise -> rupees for price fields
         avg_price = (h.get("avgPrice", 0) or 0) / 100
-        ltp = (h.get("lastTradedPrice", 0) or 0) / 100
+        ltp = (h.get("ltp", 0) or 0) / 100
         prev_close = (h.get("prevClose", 0) or 0) / 100
         invested_value = (h.get("investedValue", 0) or 0) / 100
         current_value = (h.get("currentValue", 0) or 0) / 100
@@ -675,7 +675,7 @@ def map_portfolio_data(portfolio_data):
         mapped_holdings.append({
             "tradingsymbol": tradingsymbol,
             "exchange": exchange,
-            "quantity": h.get("quantity", 0) or 0,
+            "quantity": h.get("qty", 0) or 0,
             "product": "CNC",  # Holdings are always delivery
             "average_price": round(avg_price, 2),
             "ltp": round(ltp, 2),
@@ -685,8 +685,8 @@ def map_portfolio_data(portfolio_data):
             "pnl": round(net_pnl, 2),
             "pnlpercent": round(h.get("netPnlChg", 0) or 0, 2),
             "day_pnl": round(day_pnl, 2),
-            "day_pnl_chg": round(day_pnl, 2),
-            "ltp_chg": round(h.get("netPnlChg", 0) or 0, 2),
+            "day_pnl_chg": round(h.get("dayPnlChg", 0) or 0, 2),
+            "ltp_chg": round(h.get("ltpChange", 0) or 0, 2),
             "ref_id": ref_id,
         })
 

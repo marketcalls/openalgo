@@ -12,18 +12,25 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { historifyApi, historifyError } from '@/api/historify'
 import { ChartGrid, ChartLayoutPicker } from '@/components/chart/ChartGrid'
 import { HistorifyChartPane, type PaneState } from '@/components/historify/HistorifyChartPane'
-import { Navbar } from '@/components/layout/Navbar'
+import { AppChrome } from '@/components/layout/AppChrome'
 import { Button } from '@/components/ui/button'
 import { createHistorifyFeed } from '@/lib/chart/feeds/historifyFeed'
 import { layoutById } from '@/lib/chart/layouts'
 import { findCatalogSymbol, toCatalogSymbols } from '@/lib/historify/catalog'
-import { availableIntervals } from '@/lib/historify/intervals'
+import { availableIntervals, isIntervalAvailable } from '@/lib/historify/intervals'
+import { createHistorifyTimeframes } from '@/lib/historify/timeframes'
+import { readJsonReply } from '@/lib/jsonReply'
+import {
+  prepareSessionHours,
+  sessionCalendar,
+  sessionCalendarRevision,
+} from '@/lib/trading/sessionHours'
 import { showToast } from '@/utils/toast'
 
 const LAYOUT_KEY = 'historify-charts-layout'
@@ -101,7 +108,7 @@ export default function HistorifyCharts() {
    * source changed; a new object each render would rebuild all of them and
    * throw away the viewport, drawings and studies on every keystroke.
    */
-  const feed = useMemo(() => createHistorifyFeed(), [])
+  const rawFeed = useMemo(() => createHistorifyFeed(), [])
 
   const catalog = useQuery({
     queryKey: ['historify', 'catalog-metadata'],
@@ -113,6 +120,42 @@ export default function HistorifyCharts() {
   })
 
   const symbols = useMemo(() => toCatalogSymbols(catalog.data ?? []), [catalog.data])
+  const calendarKey = useQuery({
+    queryKey: ['historify', 'calendar-key'],
+    queryFn: async ({ signal }) => {
+      const response = await fetch('/api/websocket/apikey', { signal })
+      const result = await readJsonReply<{ status?: string; api_key?: string }>(response)
+      if (result.status !== 'success' || !result.api_key) return null
+      await prepareSessionHours(result.api_key, {
+        symbol: '',
+        exchange: 'NSE',
+        interval: 'D',
+        signal,
+      })
+      return result.api_key
+    },
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  })
+  const [timeframes, setTimeframes] = useState<ReturnType<typeof createHistorifyTimeframes> | null>(
+    null
+  )
+  useEffect(() => {
+    if (!calendarKey.data) {
+      setTimeframes(null)
+      return
+    }
+    const key = calendarKey.data
+    const service = createHistorifyTimeframes(rawFeed, {
+      symbols,
+      calendar: sessionCalendar,
+      calendarRevision: sessionCalendarRevision,
+      prepare: (request) => prepareSessionHours(key, request),
+    })
+    setTimeframes(service)
+    return () => service.destroy()
+  }, [rawFeed, symbols, calendarKey.data])
+  const feed = timeframes?.feed ?? rawFeed
 
   // The current page reported a catalog failure by doing nothing at all, which
   // left an empty picker and no way to tell "nothing downloaded" from "the
@@ -181,7 +224,7 @@ export default function HistorifyCharts() {
     updatePane(0, {
       symbol: row.symbol,
       exchange: row.exchange,
-      interval: options.includes(wanted) ? wanted : (options[0] ?? wanted),
+      interval: isIntervalAvailable(wanted, row.sources) ? wanted : (options[0] ?? wanted),
     })
   }, [linkApplied, urlSymbol, searchParams, symbols, updatePane])
 
@@ -203,12 +246,13 @@ export default function HistorifyCharts() {
    * The page's own controls, folded into the first pane's toolbar.
    *
    * They used to sit on a full-width strip, which put a third row of chrome
-   * above the chart where /trading manages with two, and spent that height on
+   * above the chart where /charts manages with two, and spent that height on
    * four controls. They are page-level, so only pane zero is given them.
    */
   const pageControls = (
     <>
-      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" asChild>
+      {/* Below 768 the way back leads the toolbar instead (phoneBack). */}
+      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 max-md:hidden" asChild>
         <Link to="/historify" title="Back to Historify">
           <ArrowLeft className="h-4 w-4" />
         </Link>
@@ -231,16 +275,37 @@ export default function HistorifyCharts() {
     </>
   )
 
+  /**
+   * The phone's way back to Historify, first in the toolbar under the title.
+   * The shared frame's phone top bar has no place for it, so it sits in the
+   * toolbar; the bottom bar's Menu opens the navigation.
+   */
+  const phoneBack = (
+    <Button variant="ghost" size="icon" className="size-11 text-foreground" asChild>
+      <Link to="/historify" title="Back to Historify">
+        <ChevronLeft className="size-5" />
+      </Link>
+    </Button>
+  )
+
   return (
-    <>
-      <Navbar fluid />
+    // The charts keep their width with the rail folded.
+    <AppChrome fill railCollapsed>
       <div className="flex flex-1 flex-col overflow-hidden">
+        {/* The panes tile on hairlines: the grid's ground shows through a 1px gap. */}
         <ChartGrid
           preset={preset}
+          className="gap-px bg-line p-0"
           renderPane={(paneId, index) => (
             <HistorifyChartPane
               paneId={paneId}
               feed={feed}
+              provider={timeframes?.provider}
+              canSelectInterval={
+                timeframes
+                  ? (code, symbol, exchange) => timeframes.supports(code, { symbol, exchange })
+                  : undefined
+              }
               symbols={symbols}
               state={paneAt(index)}
               onChange={(next) => updatePane(index, next)}
@@ -249,10 +314,11 @@ export default function HistorifyCharts() {
               onFocus={() => setFocused(index)}
               persistKey={`historify-charts-pane-${index}`}
               pageControls={index === 0 ? pageControls : undefined}
+              phoneLeading={index === 0 ? phoneBack : undefined}
             />
           )}
         />
       </div>
-    </>
+    </AppChrome>
   )
 }

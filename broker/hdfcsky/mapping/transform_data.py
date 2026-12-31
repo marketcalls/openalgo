@@ -19,6 +19,7 @@ import time
 
 from broker.hdfcsky.api.baseurl import get_client_id
 from database.token_db import get_symbol_info, get_token
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price
 
@@ -237,7 +238,8 @@ def _protect_market_order(data, auth_token, pricetype, action, fallback_price):
         if pricetype == "SL-M":
             base_price = float(data.get("trigger_price", 0) or 0)
         else:
-            quote = BrokerData(auth_token).get_quotes(symbol, exchange)
+            with price_read():
+                quote = BrokerData(auth_token).get_quotes(symbol, exchange)
             base_price = float(quote.get("ltp") or 0)
 
         if base_price <= 0:
@@ -311,10 +313,17 @@ def transform_modify_order_data(data, auth_token):
 
     HDFC Sky modifies via PUT /oapi/v1/orders with the SAME body shape as
     placement plus `oms_order_id`. The product cannot be changed, but the
-    field is still required by the validator.
+    field is still required by the validator. MARKET and SL-M are sent as
+    protected LIMIT and SL orders, as at placement.
     """
     exchange = data["exchange"]
-    order_type = map_order_type(data.get("pricetype", "MARKET"))
+    pricetype = str(data.get("pricetype", "MARKET")).upper()
+    order_type = map_order_type(pricetype)
+    price = float(data.get("price", 0) or 0)
+
+    if pricetype in _MARKET_PRICETYPES:
+        action = map_transaction_type(data["action"])
+        order_type, price = _protect_market_order(data, auth_token, pricetype, action, price)
 
     return {
         "exchange": to_rest_exchange(exchange),
@@ -324,7 +333,7 @@ def transform_modify_order_data(data, auth_token):
         "order_type": order_type,
         "product": map_product_type(data.get("product", "MIS")),
         "quantity": int(data.get("quantity", 0)),
-        "price": float(data.get("price", 0) or 0),
+        "price": price,
         "trigger_price": float(data.get("trigger_price", 0) or 0),
         "disclosed_quantity": int(data.get("disclosed_quantity", 0) or 0),
         "validity": "DAY",

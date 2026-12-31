@@ -39,13 +39,16 @@ class Resp:
 
 
 @pytest.fixture(autouse=True)
-def no_pacing(monkeypatch):
-    monkeypatch.setattr(rl.time, "sleep", lambda *_: None)
+def no_pacing(monkeypatch, module_sleep):
+    module_sleep(rl, lambda *_: None)
 
 
 # --- login -----------------------------------------------------------------
 
-REFUSED = {"status": "FAILURE", "error": {"code": "GA003", "message": "Unable to serve request currently"}}
+REFUSED = {
+    "status": "FAILURE",
+    "error": {"code": "GA003", "message": "Unable to serve request currently"},
+}
 
 
 @pytest.mark.parametrize(
@@ -75,6 +78,7 @@ def test_login_rate_limit_refusal_is_not_reported_as_unreachable(monkeypatch):
 
 # --- BrokerBusyError passes through --------------------------------------
 
+
 def _busy(*a, **k):
     raise BrokerBusyError()
 
@@ -91,13 +95,20 @@ def test_place_order_passes_broker_busy_through(monkeypatch):
     monkeypatch.setattr(order_api, "groww_request", _busy)
     with pytest.raises(BrokerBusyError):
         order_api.place_order_api(
-            {"symbol": "RELIANCE", "exchange": "NSE", "action": "BUY", "quantity": "1",
-             "pricetype": "MARKET", "product": "MIS"},
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "action": "BUY",
+                "quantity": "1",
+                "pricetype": "MARKET",
+                "product": "MIS",
+            },
             "token",
         )
 
 
 # --- multiquotes: priced symbol with a bare-number OHLC entry --------------
+
 
 def test_multiquote_keeps_a_priced_symbol_whose_ohlc_is_a_bare_number(monkeypatch):
     def api(endpoint, auth_token, method="GET", params=None, **k):
@@ -107,20 +118,26 @@ def test_multiquote_keeps_a_priced_symbol_whose_ohlc_is_a_bare_number(monkeypatc
 
     monkeypatch.setattr(data_api, "get_api_response", api)
     bd = data_api.BrokerData("token")
-    results = bd._fetch_ohlc_batch(["NSE_ABC"], "CASH", {"NSE_ABC": {"symbol": "ABC", "exchange": "NSE"}})
+    results = bd._fetch_ohlc_batch(
+        ["NSE_ABC"], "CASH", {"NSE_ABC": {"symbol": "ABC", "exchange": "NSE"}}
+    )
     assert results[0]["data"]["ltp"] == 101.5
     assert "error" not in results[0]
 
 
 def test_multiquote_without_any_price_is_an_error(monkeypatch):
-    monkeypatch.setattr(data_api, "get_api_response",
-                        lambda *a, **k: {"status": "SUCCESS", "payload": {}})
+    monkeypatch.setattr(
+        data_api, "get_api_response", lambda *a, **k: {"status": "SUCCESS", "payload": {}}
+    )
     bd = data_api.BrokerData("token")
-    results = bd._fetch_ohlc_batch(["NSE_ABC"], "CASH", {"NSE_ABC": {"symbol": "ABC", "exchange": "NSE"}})
+    results = bd._fetch_ohlc_batch(
+        ["NSE_ABC"], "CASH", {"NSE_ABC": {"symbol": "ABC", "exchange": "NSE"}}
+    )
     assert "error" in results[0]
 
 
 # --- orders for a trading symbol shared by several series ------------------
+
 
 def _fake_symtoken(monkeypatch, record, sharing):
     import broker.groww.database.master_contract_db as mc
@@ -154,8 +171,14 @@ def test_order_for_a_shared_series_trading_symbol_is_refused(monkeypatch):
     sent = []
     monkeypatch.setattr(order_api, "groww_request", lambda *a, **k: sent.append(a) or Resp(200, {}))
     res, body, orderid = order_api.place_order_api(
-        {"symbol": "IMC1-N2", "exchange": "NSE", "action": "BUY", "quantity": "1",
-         "pricetype": "MARKET", "product": "CNC"},
+        {
+            "symbol": "IMC1-N2",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": "1",
+            "pricetype": "MARKET",
+            "product": "CNC",
+        },
         "token",
     )
     assert res.status == 400 and orderid is None

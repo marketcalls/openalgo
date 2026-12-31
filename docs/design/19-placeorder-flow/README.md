@@ -4,6 +4,10 @@
 
 The PlaceOrder API is the core order execution endpoint in OpenAlgo. It handles order validation, authentication, broker routing, and response processing through multiple layers.
 
+## Broker Transport Outcomes
+
+The shared HTTP transport retries a broken read once for eligible network/protocol failures. It does not retry writes. A connect/pool refusal means the write did not leave OpenAlgo; a lost reply after a potentially sent write means the order may exist at the broker. `watch_for_unanswered_writes()` preserves that distinction even when a plugin catches the transport exception. PlaceOrder returns the check-the-order-book message with HTTP 502 for an unanswered write; clients must reconcile broker state before placing it again. A gthread-only broker-pacer refusal is returned before send with HTTP 429. Sources: `utils/httpx_client.py`, `utils/broker_backpressure.py`, `services/place_order_service.py`.
+
 ## Complete Flow Diagram
 
 ```
@@ -36,16 +40,16 @@ The PlaceOrder API is the core order execution endpoint in OpenAlgo. It handles 
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  Step 1: Order Routing Check                                         │    │
 │  │                                                                      │    │
-│  │  should_route_to_pending(api_key, 'placeorder')                     │    │
+│  │  hold_for_approval(api_key, order_data, 'placeorder')                │    │
 │  │         │                                                            │    │
-│  │    ┌────┴────┐                                                       │    │
-│  │    │         │                                                       │    │
-│  │  semi_auto  auto                                                     │    │
-│  │    │         │                                                       │    │
-│  │    ▼         ▼                                                       │    │
-│  │  Queue to  Continue                                                  │    │
-│  │  Action    with flow                                                 │    │
-│  │  Center                                                              │    │
+│  │    ┌────┴─────────────┬──────────────┐                               │    │
+│  │    │                  │              │                               │    │
+│  │  semi_auto          auto          unknown                            │    │
+│  │    │                  │              │                               │    │
+│  │    ▼                  ▼              ▼                               │    │
+│  │  Queue to           Continue      Refuse (503),                      │    │
+│  │  Action             with flow     nothing sent                       │    │
+│  │  Center                           or queued                          │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
 │                                                                              │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
@@ -145,7 +149,7 @@ The PlaceOrder API is the core order execution endpoint in OpenAlgo. It handles 
 │  │  OrderPlacedEvent│          │ bus.publish(     │                         │
 │  │ )                │          │  OrderFailedEvent│                         │
 │  │ → log+socketio+  │          │ )                │                         │
-│  │   telegram via   │          │ Return error     │                         │
+│  │   alerts via     │          │ Return error     │                         │
 │  │   subscribers    │          │                  │                         │
 │  └──────────────────┘          └──────────────────┘                         │
 │                                                                              │
@@ -213,7 +217,7 @@ The PlaceOrder API is the core order execution endpoint in OpenAlgo. It handles 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| apikey | string | OpenAlgo API key |
+| apikey | string | OpenAlgo API key (a signed-in device sends `Authorization: Bearer` instead, and the device gate puts the account's key here before the schema runs) |
 | strategy | string | Strategy identifier |
 | symbol | string | Trading symbol |
 | exchange | string | Exchange code |
@@ -256,6 +260,23 @@ Request → Validate → Queue to Action Center → Await Approval
 ```
 
 Orders require manual approval before execution.
+
+### Order Mode Unknown
+
+```
+Request → Read order mode fails → Refuse (503) → nothing sent, nothing queued
+```
+
+The mode is unknown when the database read fails, when the account has no API
+key row, or when the row holds neither `auto` nor `semi_auto`. The trader may
+have asked to approve every order, so the request is refused with "OpenAlgo
+could not read whether this account needs your approval for orders, so nothing
+was sent. Try again in a moment." An unknown mode is never cached: the next
+request reads it again. `hold_for_approval` also serves smart, basket, split,
+options, multi-leg options and GTT placement; modify, cancel, cancel all, close
+position, modify GTT, cancel GTT and the analyzer toggle use
+`refuse_unless_auto`, which refuses them in Semi-Auto mode (403) and when the
+mode is unknown (503). See the [Action Center design](../42-action-center/README.md).
 
 ## Analyzer Mode (Sandbox)
 
@@ -313,13 +334,16 @@ def place_order_api(data, auth):
 | Missing field | 400 | `{"status": "error", "message": "Missing mandatory field(s): symbol"}` |
 | Invalid exchange | 400 | `{"status": "error", "message": "Invalid exchange"}` |
 | Invalid API key | 403 | `{"status": "error", "message": "Invalid openalgo apikey"}` |
+| Signed-in device without Trading, or Allow devices to trade off | 403 `insufficient_scope` | The device gate, before the resource runs |
+| Device token missing, invalid, expired or signed out | 401 | The device gate, before the resource runs |
+| Order mode unknown | 503 | `{"status": "error", "message": "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment."}` |
 | Broker not found | 404 | `{"status": "error", "message": "Broker module not found"}` |
 | Broker API error | 500 | `{"status": "error", "message": "Failed to place order"}` |
 | Rate limit | 429 | Rate limiter response |
 
 ## Event Bus Side-Effects
 
-All post-order side-effects (logging, SocketIO, Telegram) are dispatched through the Event Bus. The service publishes a single typed event; subscribers handle each concern independently.
+All post-order side-effects (logging, SocketIO, alerts) are dispatched through the Event Bus. The service publishes a single typed event; subscribers handle each concern independently.
 
 ### Publishing
 
@@ -346,7 +370,7 @@ bus.publish(OrderPlacedEvent(
 |------------|--------|
 | `log_subscriber` | Writes to `order_logs` (live) or `analyzer_logs` (analyze) |
 | `socketio_subscriber` | Emits `order_event` (live) or `analyzer_update` (analyze) |
-| `telegram_subscriber` | Sends Telegram alert via `send_order_alert()` |
+| `alert_subscriber` | Raises an `alert.raised` event when a channel wants it, then hands it to each channel (Telegram, WhatsApp, Slack, Discord) the event group is routed to on `/alerts` |
 
 See [53-event-bus](../53-event-bus/README.md) for full architecture details.
 
@@ -394,11 +418,11 @@ See [53-event-bus](../53-event-bus/README.md) for full architecture details.
 |------|---------|
 | `restx_api/place_order.py` | REST endpoint |
 | `services/place_order_service.py` | Core logic |
-| `services/order_router_service.py` | Semi-auto routing |
+| `services/order_router_service.py` | Order mode: queue in Semi-Auto, refuse when unknown, send in Auto |
 | `services/sandbox_service.py` | Analyzer mode |
 | `database/auth_db.py` | Authentication |
 | `broker/{name}/api/order_api.py` | Broker implementation |
 | `broker/{name}/mapping/transform_data.py` | Data transformation |
 | `utils/event_bus.py` | Event bus (side-effect dispatch) |
 | `events/order_events.py` | Order event types |
-| `subscribers/` | Log, SocketIO, Telegram subscribers |
+| `subscribers/` | Log, SocketIO and alert subscribers |

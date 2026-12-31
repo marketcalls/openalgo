@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Download, Search, Trash2 } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,8 +13,10 @@ interface SyntaxToken {
 }
 
 function tokenizeJson(json: string): SyntaxToken[] {
+  // A very large message stays untokenised, in text colour: the 'plain' tone
+  // is the punctuation's, quietest of all.
   if (json.length > 100 * 1024) {
-    return [{ text: json, type: 'plain' }]
+    return [{ text: json, type: 'string' }]
   }
 
   const tokens: SyntaxToken[] = []
@@ -51,20 +53,20 @@ function tokenizeJson(json: string): SyntaxToken[] {
   return tokens
 }
 
+// Monochrome JSON, as the request editor draws it: values in text colour,
+// keys and literals one step quieter, punctuation quietest.
 function getTokenClassName(type: SyntaxToken['type']): string {
   switch (type) {
     case 'key':
-      return 'text-sky-400'
+      return 'text-text-2'
     case 'string':
-      return 'text-emerald-400'
+      return 'text-foreground'
     case 'number':
-      return 'text-orange-400'
     case 'boolean':
-      return 'text-purple-400'
     case 'null':
-      return 'text-red-400'
+      return 'text-text-2'
     default:
-      return ''
+      return 'text-text-3'
   }
 }
 
@@ -86,11 +88,6 @@ interface MessageLogProps {
 export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set())
-  const scrollRef = useRef<HTMLDivElement>(null)
-
-  // Auto-scroll to top when new messages arrive
-  const prevMessagesLengthRef = useRef(messages.length)
-
   // Filter messages by search query
   const filteredMessages = useMemo(() => {
     if (!searchQuery.trim()) return messages
@@ -101,15 +98,6 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
       return jsonStr.includes(query)
     })
   }, [messages, searchQuery])
-
-  // Auto-scroll to top when new messages are added
-  if (messages.length !== prevMessagesLengthRef.current && scrollRef.current) {
-    prevMessagesLengthRef.current = messages.length
-    // Scroll to top to show newest messages
-    if (scrollRef.current.scrollTop === 0) {
-      scrollRef.current.scrollTop = 0
-    }
-  }
 
   const toggleExpanded = useCallback((id: string) => {
     setExpandedMessages((prev) => {
@@ -127,37 +115,25 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
     switch (direction) {
       case 'sent':
         return (
-          <Badge
-            variant="outline"
-            className="bg-sky-500/20 text-sky-400 border-sky-500/30 text-[10px] px-1.5 h-5"
-          >
+          <Badge variant="outline" className="shrink-0 font-mono">
             SENT
           </Badge>
         )
       case 'received':
         return (
-          <Badge
-            variant="outline"
-            className="bg-emerald-500/20 text-emerald-400 border-emerald-500/30 text-[10px] px-1.5 h-5"
-          >
+          <Badge variant="secondary" className="shrink-0 font-mono">
             RECEIVED
           </Badge>
         )
       case 'error':
         return (
-          <Badge
-            variant="outline"
-            className="bg-red-500/20 text-red-400 border-red-500/30 text-[10px] px-1.5 h-5"
-          >
+          <Badge variant="loss" className="shrink-0 font-mono">
             ERROR
           </Badge>
         )
       case 'system':
         return (
-          <Badge
-            variant="outline"
-            className="bg-purple-500/20 text-purple-400 border-purple-500/30 text-[10px] px-1.5 h-5"
-          >
+          <Badge variant="info" className="shrink-0 font-mono">
             SYSTEM
           </Badge>
         )
@@ -172,16 +148,16 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
     const preview = jsonStr.length > 100 ? `${jsonStr.slice(0, 100)}...` : jsonStr
 
     return (
-      <div className="relative group">
+      <div className="relative min-w-0 pr-8">
         <div
-          className={cn('cursor-pointer transition-all', !isExpanded && 'truncate')}
+          className={cn('cursor-pointer', !isExpanded && 'truncate')}
           onClick={() => toggleExpanded(msg.id)}
         >
-          <span className="text-[10px] text-muted-foreground mr-2">
+          <span className="mr-2 font-mono text-xs text-text-3 tabular-nums">
             {formatTimestamp(msg.timestamp)}
           </span>
           {isExpanded ? (
-            <pre className="text-xs font-mono whitespace-pre-wrap break-words leading-5 mt-1">
+            <pre className="mt-1 font-mono text-xs leading-5 break-words whitespace-pre-wrap">
               {tokenizeJson(jsonStr).map((token, i) => (
                 <span key={i} className={getTokenClassName(token.type)}>
                   {token.text}
@@ -189,24 +165,17 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
               ))}
             </pre>
           ) : (
-            <span className="text-xs font-mono">{preview}</span>
+            <span className="font-mono text-xs text-foreground">{preview}</span>
           )}
         </div>
-        {/* Expand/collapse button */}
+        {/* Expand/collapse button: always shown, since a touch screen has no hover to reveal it */}
         {jsonStr.length > 100 && (
           <button
             type="button"
-            className={cn(
-              'absolute right-2 top-0 p-0.5 rounded bg-secondary/50 opacity-0 group-hover:opacity-100 transition-opacity',
-              'hover:bg-accent'
-            )}
+            className="absolute -top-0.5 right-0 flex size-6 items-center justify-center rounded-sm text-text-2 outline-ring transition-colors hover:bg-pressed hover:text-foreground focus-visible:outline-2 max-md:-top-3 max-md:-right-2.5 max-md:size-11"
             onClick={() => toggleExpanded(msg.id)}
           >
-            {isExpanded ? (
-              <ChevronDown className="h-3 w-3 text-muted-foreground" />
-            ) : (
-              <ChevronRight className="h-3 w-3 text-muted-foreground" />
-            )}
+            {isExpanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
           </button>
         )}
       </div>
@@ -214,87 +183,83 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
   }
 
   return (
-    <div className="flex flex-col h-full w-full bg-card/50 rounded-lg border border-border overflow-hidden">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-surface">
       {/* Header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-card/30">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line px-4 [--tw-border-style:var(--rule-style)] max-xl:px-3 max-md:h-11">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-medium">Message Log</span>
-          <Badge variant="outline" className="text-[10px] px-1.5 h-5 bg-muted/50">
-            {filteredMessages.length}
-          </Badge>
+          <span className="text-sm leading-5 font-semibold text-foreground">Message Log</span>
+          <Badge variant="count">{filteredMessages.length}</Badge>
         </div>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground hover:text-foreground"
+            size="icon-xs"
+            className="max-md:size-11"
             onClick={onClear}
             disabled={messages.length === 0}
             title="Clear messages"
             aria-label="Clear messages"
           >
-            <Trash2 className="h-3 w-3" />
+            <Trash2 />
           </Button>
           <Button
             variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground hover:text-foreground"
+            size="icon-xs"
+            className="max-md:size-11"
             onClick={onExport}
             disabled={messages.length === 0}
             title="Export messages"
             aria-label="Export messages"
           >
-            <Download className="h-3 w-3" />
+            <Download />
           </Button>
         </div>
       </div>
 
       {/* Search */}
-      <div className="p-2 border-b border-border bg-card/30">
+      <div className="shrink-0 px-4 py-2 max-xl:px-3">
         <div className="relative">
-          <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
           <Input
             placeholder="Filter messages..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-7 pl-8 text-xs bg-secondary/50 border-border"
+            className="pl-8 max-md:h-11"
           />
         </div>
       </div>
 
-      {/* Messages list */}
-      <ScrollArea className="flex-1">
-        <div ref={scrollRef} className="p-2 space-y-1.5">
-          {filteredMessages.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <div className="text-muted-foreground/30 text-4xl mb-3">⋄</div>
-              <p className="text-sm text-muted-foreground">
-                {searchQuery ? 'No messages match your search' : 'No messages yet'}
-              </p>
-              {!searchQuery && (
-                <p className="text-xs text-muted-foreground/70 mt-1">
-                  Send a message to see it here
-                </p>
-              )}
-            </div>
-          ) : (
-            filteredMessages.map((msg) => (
-              <div
-                key={msg.id}
-                className={cn(
-                  'p-2 rounded bg-secondary/30 border border-border/50',
-                  'hover:bg-secondary/50 transition-colors'
-                )}
-              >
-                <div className="flex items-start gap-2">
-                  {getDirectionBadge(msg.direction)}
-                  <div className="flex-1 min-w-0">{renderMessageContent(msg)}</div>
-                </div>
-              </div>
-            ))
+      {/* Messages list. The empty state sits outside the scroll area, so it
+          centres in the log rather than at its top. */}
+      {filteredMessages.length === 0 ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-12 text-center">
+          <div className="mb-3 text-4xl text-text-3">⋄</div>
+          <p className="text-sm text-text-2">
+            {searchQuery ? 'No messages match your search' : 'No messages yet'}
+          </p>
+          {!searchQuery && (
+            <p className="mt-1 text-xs text-text-3">Send a message to see it here</p>
           )}
         </div>
-      </ScrollArea>
+      ) : (
+        /* The viewport's inner box is a table by default, which lets a long line widen it; a block keeps each row to the panel so its preview truncates. */
+        <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
+          <div className="pb-2">
+            {filteredMessages.map((msg) => (
+              // A 20 line and 4 above and below: rows of 28 from 768, 44 on touch.
+              <div
+                key={msg.id}
+                className="border-b border-grid px-4 py-1 transition-colors last:border-0 hover:bg-raised max-xl:px-3 max-md:py-3"
+              >
+                <div className="flex items-start gap-2 leading-5">
+                  {getDirectionBadge(msg.direction)}
+                  <div className="min-w-0 flex-1">{renderMessageContent(msg)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </ScrollArea>
+      )}
     </div>
   )
 }

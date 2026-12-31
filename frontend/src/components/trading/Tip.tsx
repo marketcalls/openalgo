@@ -81,6 +81,16 @@ export function Tip({ tip, side = 'bottom', disabled = false, children }: Props)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pressed = useRef(false)
+  /**
+   * The anchor as last asked for, ahead of the render that shows it. Every
+   * change of `anchor` goes through `place`, so `hide` knows whether a label
+   * was up without reading state inside an updater, which React may run twice.
+   */
+  const shown = useRef<HTMLElement | null>(null)
+  const place = (next: HTMLElement | null) => {
+    shown.current = next
+    setAnchor(next)
+  }
 
   const clear = () => {
     if (timer.current) clearTimeout(timer.current)
@@ -88,17 +98,15 @@ export function Tip({ tip, side = 'bottom', disabled = false, children }: Props)
   }
   const hide = () => {
     clear()
-    setAnchor((current) => {
-      if (current) lastShown = Date.now()
-      return null
-    })
+    if (shown.current) lastShown = Date.now()
+    place(null)
   }
   const show = (target: HTMLElement) => {
     if (!tip || disabled) return
     clear()
     const warm = Date.now() - lastShown < WARM_MS
-    if (warm) setAnchor(target)
-    else timer.current = setTimeout(() => setAnchor(target), DWELL_MS)
+    if (warm) place(target)
+    else timer.current = setTimeout(() => place(target), DWELL_MS)
   }
 
   useEffect(
@@ -108,20 +116,29 @@ export function Tip({ tip, side = 'bottom', disabled = false, children }: Props)
     []
   )
   const withheld = disabled || tip === null
+  // A withheld label is put away while rendering, and only when one is up, so
+  // it settles in one pass. The effect cancels a dwell still counting down,
+  // which would otherwise bring the label back.
+  if (withheld && anchor) setAnchor(null)
   useEffect(() => {
     if (!withheld) return
     if (timer.current) clearTimeout(timer.current)
     timer.current = null
-    setAnchor(null)
+    shown.current = null
   }, [withheld])
   // Escape puts a label away, as it does any other surface; a scroll moves the
   // control out from under it.
   useEffect(() => {
     if (!anchor) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAnchor(null)
+      if (event.key !== 'Escape') return
+      shown.current = null
+      setAnchor(null)
     }
-    const onScroll = () => setAnchor(null)
+    const onScroll = () => {
+      shown.current = null
+      setAnchor(null)
+    }
     window.addEventListener('keydown', onKey)
     window.addEventListener('scroll', onScroll, true)
     return () => {
@@ -166,14 +183,8 @@ export function Tip({ tip, side = 'bottom', disabled = false, children }: Props)
       {anchor && tip && !disabled && (
         <TipLabel id={id} anchor={anchor} side={side}>
           <span className="font-medium">{tip.title}</span>
-          {tip.chord && (
-            <span className="ml-2 font-mono text-[11px] text-muted-foreground">{tip.chord}</span>
-          )}
-          {tip.sub && (
-            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
-              {tip.sub}
-            </span>
-          )}
+          {tip.chord && <span className="ml-2 font-mono opacity-80">{tip.chord}</span>}
+          {tip.sub && <span className="mt-0.5 block opacity-80">{tip.sub}</span>}
         </TipLabel>
       )}
     </>
@@ -211,7 +222,7 @@ function TipLabel({
       ref={label}
       id={id}
       role="tooltip"
-      className="pointer-events-none fixed z-[100] max-w-[260px] rounded-md border bg-popover px-2 py-1 text-[12px] leading-snug text-popover-foreground shadow-md"
+      className="pointer-events-none fixed z-[100] max-w-[260px] rounded-md bg-ink px-2 py-1.5 text-xs leading-4 text-on-ink"
       style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? 'visible' : 'hidden' }}
     >
       {children}

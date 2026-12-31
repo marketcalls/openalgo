@@ -1,6 +1,6 @@
 # Rate Limiting
 
-To protect OpenAlgo from abuse and ensure fair usage, rate limits are enforced at both login and API levels. These limits are configurable via the `.env` file and apply globally per IP address.
+To protect OpenAlgo from abuse and ensure fair usage, rate limits are enforced at both login and API levels. These limits are configurable via `.env`. The default key is the caller IP address; ordinary `limit()` decorators have route-specific budgets. Explicit shared limits, such as the Flow webhook limits below, can combine routes or use a workflow token as their key.
 
 ## UI Login Rate Limits
 
@@ -45,13 +45,28 @@ OpenAlgo implements differentiated rate limiting for various types of operations
 
 | Scope | Limit | Description |
 |-------|-------|-------------|
-| Per Second | 50 per second | All other API endpoints including market data |
+| Per Second | 50 per second | General data/account APIs using `API_RATE_LIMIT` |
 
 **Applies to all other API endpoints including:**
 - Market data APIs (quotes, depth, history)
 - Account APIs (funds, positions, holdings)
 - Information APIs (orderbook, tradebook)
 - Search and symbol APIs
+
+### Analysis and messaging exceptions
+
+Heavier analysis routes have their own limits:
+
+| Setting | Default | Routes |
+|---|---|---|
+| `PORTFOLIO_API_RATE_LIMIT` | 10 per minute | Portfolio backtest and holdings analysis |
+| `PORTFOLIO_TEARSHEET_RATE_LIMIT` | 5 per minute | Portfolio HTML report |
+| `SIP_API_RATE_LIMIT` | 10 per minute | SIP backtest and frequency list |
+| `SECTOR_ROTATION_API_RATE_LIMIT` | 30 per minute | Sector map and options list |
+| (hard-coded) | 30 per minute | `/api/v1/slack/notify` |
+| (hard-coded) | 30 per minute | `/api/v1/discord/notify` |
+
+Telegram and WhatsApp routes also have route-specific limits; see their [Telegram](telegram-services/README.md) and [WhatsApp](whatsapp-services/notify.md) references. Basket, split, cancel-all and close-position use `API_RATE_LIMIT` rather than `ORDER_RATE_LIMIT`.
 
 ### Webhook APIs
 
@@ -89,6 +104,23 @@ record a redirect as a delivered alert.
 - `/chartink/<id>/delete` - Delete ChartInk strategies
 - `/chartink/<id>/configure` - Configure ChartInk strategy symbols
 
+
+### Device Sign-in and Chart Sync
+
+The sign-in endpoints for the OpenAlgo mobile and TV apps and the chart sync reads have fixed limits, counted with their own keys rather than the caller's IP as seen by Flask:
+
+| Endpoint | Limit | Counted per |
+|---|---|---|
+| `GET /.well-known/openalgo-device` | 30 per minute | Client address |
+| `POST /oauth/device/code` | 10 per minute and 30 per hour; 120 per hour for the install | Client address; whole install |
+| `POST /oauth/device/token`, polling | 20 per minute, plus 120 per minute per address | Device code; client address |
+| `POST /oauth/device/token`, refresh | 10 per minute | Refresh token |
+| `POST /oauth/device/revoke` | 20 per minute | Client address |
+| `GET /chart-sync/api/state` | 60 per minute | Device |
+| `GET /chart-sync/api/modules/<sha256>` | 300 per minute | Device |
+| `GET /chart-sync/api/instrument` | 120 per minute | Device |
+
+The client address comes from device sign-in's own **Trusted proxies** and **Client IP header** settings on **Admin**, **Device sign-in**. A signed-in device's `/api/v1` calls use each endpoint's usual limit. See the [Device Sign-in API](README.md#signed-in-devices-bearer-token).
 ## Configuration via .env
 
 You can adjust the rate limits by editing the following variables in your `.env` file:
@@ -133,11 +165,11 @@ There is **no application-level cap** on how many separate client applications o
 
 ### Per-client settings
 
-Each client connection has its own send queue and keepalive timers:
+The WebSocket library uses the following receive-queue and keepalive settings:
 
 | Variable | Default | Description |
 |---|---|---|
-| `WS_MAX_QUEUE` | 1024 | Per-client send queue; absorbs tick bursts without disconnecting slow clients |
+| `WS_MAX_QUEUE` | 1024 | Incoming receive queue passed to `websockets.serve`; not an outgoing tick buffer |
 | `WS_PING_INTERVAL` | 20 | Seconds between keepalive pings |
 | `WS_PING_TIMEOUT` | 20 | Seconds to wait for a pong before closing the connection |
 
@@ -154,14 +186,19 @@ If a client exceeds any configured rate limit:
 
 Clients should not require a `Retry-After` header because header emission is not explicitly enabled in `limiter.py`.
 
+A `429` can also come from the broker or, under gthread, from a bounded broker queue or smart-order guard. A queue refusal occurs before sending and carries its own message. Do not assume all `429` bodies or retry conditions are identical; see [order outcomes](README.md#order-outcomes-and-retries).
+
 ## Error Response
 
 ```json
 {
   "status": "error",
-  "message": "Rate limit exceeded. Please try again later."
+  "message": "Rate limit exceeded. Please slow down your requests.",
+  "retry_after": 60
 }
 ```
+
+The application handler supplies `retry_after: 60` for API limiter errors; this is a fixed hint, not a calculation of each limiter's remaining window. Broker/service refusals can have a different body.
 
 ## Security Impact
 
@@ -198,7 +235,7 @@ Rate limit counters are stored in memory (`memory://`), which means:
 
 ### Key Function
 
-Rate limits are applied per IP address using `get_remote_address` as the key function. Each unique IP address has its own rate limit counter.
+Rate limits are applied per IP address using `get_remote_address` as the key function. Each unique IP address has its own rate limit counter. The device sign-in and chart sync endpoints above are the exception: they use their own keys.
 
 ## Recommendations
 

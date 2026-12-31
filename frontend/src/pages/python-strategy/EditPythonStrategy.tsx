@@ -1,23 +1,21 @@
 import {
   AlertTriangle,
-  ArrowLeft,
   Download,
   FileCode,
   Maximize2,
   Minimize2,
   Play,
-  RotateCcw,
   Save,
   ScrollText,
   Square,
+  Undo2,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,8 +24,28 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { PythonEditor } from '@/components/ui/python-editor'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
+import { cn } from '@/lib/utils'
 import type { PythonStrategy, PythonStrategyContent } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
+import { PyBand } from './parts/PyBand'
+import { StrategyStatusPill } from './parts/StrategyStatusPill'
+import { BAND_BUTTON, INSET, MICRO, RULE } from './parts/styles'
+
+/**
+ * From 768 the page fills to the status strip: the height the frame leaves
+ * (--frame-h) under either navigation.
+ */
+const FILL_HEIGHT = 'md:h-[calc(100dvh-var(--frame-h))]'
+
+/**
+ * From 1024 to 1279 the band holds the script and every action on one row, so
+ * the back link keeps only its arrow there. The loading band does the same, so
+ * the link stays put when the script arrives.
+ */
+const BACK_LABEL = 'lg:max-xl:sr-only'
 
 export default function EditPythonStrategy() {
   const { strategyId } = useParams<{ strategyId: string }>()
@@ -40,6 +58,8 @@ export default function EditPythonStrategy() {
   const [saving, setSaving] = useState(false)
   const [actionLoading, setActionLoading] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  // From 768 the actions follow the desktop order; a phone puts Save beside the run control.
+  const tabletUp = useMediaQuery(TABLET_UP_QUERY)
 
   const hasChanges = code !== originalCode
   const isRunning = strategy?.status === 'running'
@@ -51,30 +71,39 @@ export default function EditPythonStrategy() {
     codeRef.current = code
   }, [code])
 
-  const fetchData = async () => {
-    if (!strategyId) return
-    try {
-      setLoading(true)
-      const [strategyData, contentData] = await Promise.all([
-        pythonStrategyApi.getStrategy(strategyId),
-        pythonStrategyApi.getStrategyContent(strategyId),
-      ])
-      setStrategy(strategyData)
-      setContent(contentData)
-      setCode(contentData.content || '')
-      setOriginalCode(contentData.content || '')
-    } catch (_error) {
-      showToast.error('Failed to load strategy', 'pythonStrategy')
-      navigate('/python')
-    } finally {
-      setLoading(false)
-    }
-  }
+  const loadFailed = useEffectEvent(() => {
+    showToast.error('Failed to load strategy', 'pythonStrategy')
+    navigate('/python')
+  })
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time fetch on mount; fetchData should not re-run on every render
+  // Load the strategy this page is for, again if the address moves to another
+  // one. A reply for a strategy no longer shown is dropped: it would otherwise
+  // put one strategy's code in the editor whose Save writes to another.
   useEffect(() => {
-    fetchData()
-  }, [])
+    if (!strategyId) return
+    let cancelled = false
+    setLoading(true)
+    Promise.all([
+      pythonStrategyApi.getStrategy(strategyId),
+      pythonStrategyApi.getStrategyContent(strategyId),
+    ])
+      .then(([strategyData, contentData]) => {
+        if (cancelled) return
+        setStrategy(strategyData)
+        setContent(contentData)
+        setCode(contentData.content || '')
+        setOriginalCode(contentData.content || '')
+      })
+      .catch(() => {
+        if (!cancelled) loadFailed()
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [strategyId])
 
   const handleSave = useCallback(async () => {
     // Use ref to get the latest code value (important for keyboard shortcuts)
@@ -100,26 +129,27 @@ export default function EditPythonStrategy() {
     }
   }, [strategyId, originalCode, isRunning])
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-        e.preventDefault()
-        // handleSave uses codeRef internally to get the latest code
-        handleSave()
-      }
-      if (e.key === 'F11') {
-        e.preventDefault()
-        setIsFullscreen((prev) => !prev)
-      }
-      if (e.key === 'Escape' && isFullscreen) {
-        setIsFullscreen(false)
-      }
+  // Keyboard shortcuts. Read the latest save and fullscreen state when a key
+  // is pressed, so the listener is attached once rather than on every change.
+  const handleKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      e.preventDefault()
+      // handleSave uses codeRef internally to get the latest code
+      handleSave()
     }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [handleSave, isFullscreen])
+    if (e.key === 'F11') {
+      e.preventDefault()
+      setIsFullscreen((prev) => !prev)
+    }
+    if (e.key === 'Escape' && isFullscreen) {
+      setIsFullscreen(false)
+    }
+  })
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => handleKeyDown(e)
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const handleReset = () => {
     setCode(originalCode)
@@ -207,10 +237,17 @@ export default function EditPythonStrategy() {
 
   if (loading) {
     return (
-      <div className="container mx-auto py-6 space-y-6">
-        <Skeleton className="h-8 w-32" />
-        <Skeleton className="h-12" />
-        <Skeleton className="h-[600px]" />
+      <div data-page-flush className={cn('flex min-w-0 flex-col', FILL_HEIGHT)}>
+        <PyBand
+          title="Edit Strategy"
+          back
+          backLabelClassName={BACK_LABEL}
+          context={<Skeleton className="h-4 w-56" />}
+        />
+        <div aria-hidden="true" className="flex min-h-0 flex-1 flex-col gap-3 p-3 xl:p-4">
+          <Skeleton className="h-4 w-80 max-w-full" />
+          <Skeleton className="h-[440px] md:h-auto md:flex-1" />
+        </div>
       </div>
     )
   }
@@ -220,18 +257,13 @@ export default function EditPythonStrategy() {
   }
 
   // Start, Stop or Cancel, the same control as on the strategy list. Shown in
-  // the header and in fullscreen, so it is built once.
+  // the header and in fullscreen, so it is built once. The actions are placed
+  // in the order they are drawn at each width, so Tab and a screen reader
+  // follow the screen: on a phone Save sits beside the run control.
   const runControl = (
     <Button
-      variant={isRunning ? 'destructive' : isScheduled ? 'outline' : 'default'}
-      size="sm"
-      className={
-        isScheduled
-          ? 'border-orange-500 text-orange-600 hover:bg-orange-50 dark:text-orange-400 dark:hover:bg-orange-950'
-          : !isRunning
-            ? 'bg-green-600 hover:bg-green-700'
-            : ''
-      }
+      variant={isRunning ? 'danger-outline' : isScheduled ? 'outline' : 'secondary'}
+      className={cn(BAND_BUTTON, 'max-md:grow max-md:basis-[calc(50%-0.25rem)]')}
       onClick={isRunning || isScheduled ? handleStopStrategy : handleStartStrategy}
       disabled={actionLoading}
       title={
@@ -242,18 +274,14 @@ export default function EditPythonStrategy() {
             : 'Start strategy'
       }
     >
-      {isRunning || isScheduled ? (
-        <Square className="h-4 w-4 mr-2" />
-      ) : (
-        <Play className="h-4 w-4 mr-2" />
-      )}
+      {isRunning || isScheduled ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
       {isRunning ? 'Stop' : isScheduled ? 'Cancel' : 'Start'}
     </Button>
   )
 
   // Leaving for the logs would throw away unsaved edits without a word.
   const logsLink = (
-    <Button variant="outline" size="sm" asChild>
+    <Button variant="outline" asChild className={cn(BAND_BUTTON, 'max-md:grow')}>
       <Link
         to={`/python/${strategy.id}/logs`}
         onClick={(e) => {
@@ -262,195 +290,289 @@ export default function EditPythonStrategy() {
           showToast.error('Save or discard changes before opening the logs', 'pythonStrategy')
         }}
       >
-        <ScrollText className="h-4 w-4 mr-2" />
+        <ScrollText className="h-4 w-4" />
         View Logs
       </Link>
     </Button>
   )
 
+  const saveButton = (
+    <Button
+      onClick={handleSave}
+      disabled={!hasChanges || saving || isRunning}
+      className={cn(BAND_BUTTON, 'max-md:grow max-md:basis-[calc(50%-0.25rem)]')}
+    >
+      <Save className="h-4 w-4" />
+      {saving ? 'Saving...' : 'Save'}
+    </Button>
+  )
+
   const editorContent = (
-    <div className={`relative ${isFullscreen ? 'fixed inset-0 z-50 bg-background p-4' : ''}`}>
+    <div
+      className={cn(
+        'bg-surface flex flex-col',
+        // Fullscreen keeps its footer clear of the phone's bottom bar.
+        isFullscreen
+          ? 'fixed inset-0 z-50 max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]'
+          : 'min-h-0 md:flex-1'
+      )}
+    >
       {isFullscreen && (
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold">{strategy.name}</h2>
-          <div className="flex gap-2">
+        <div
+          className={cn(
+            'flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-line py-2',
+            INSET,
+            RULE
+          )}
+        >
+          <h2 className="text-foreground min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]">
+            {strategy.name}
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
             {runControl}
+            {tabletUp ? null : saveButton}
             {logsLink}
-            <Button variant="outline" size="sm" onClick={() => setIsFullscreen(false)}>
-              <Minimize2 className="h-4 w-4" />
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleSave}
-              disabled={!hasChanges || saving || isRunning}
-              className={hasChanges && !isRunning ? 'animate-pulse' : ''}
-            >
-              <Save className="h-4 w-4 mr-2" />
-              {saving ? 'Saving...' : 'Save'}
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-11 md:size-9 xl:size-8"
+                  aria-label="Exit fullscreen"
+                  onClick={() => setIsFullscreen(false)}
+                >
+                  <Minimize2 className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Exit fullscreen</TooltipContent>
+            </Tooltip>
+            {tabletUp ? saveButton : null}
           </div>
         </div>
       )}
 
-      <div className={`rounded-lg border overflow-hidden ${isRunning ? 'opacity-75' : ''}`}>
+      {/* The editor fills what the band and the footer leave. It is placed
+          absolutely, and the library's own wrapper is stretched, so the 100%
+          height has a definite box to fill inside a flex column. */}
+      <div
+        className={cn(
+          'relative min-h-0',
+          isFullscreen ? 'flex-1' : 'h-[440px] md:h-auto md:flex-1'
+        )}
+      >
         <PythonEditor
+          className="absolute inset-0 [&>div]:h-full"
           value={code}
           onChange={isRunning ? undefined : setCode}
           readOnly={isRunning}
-          height={isFullscreen ? 'calc(100vh - 140px)' : '600px'}
+          height="100%"
           placeholder="# Your Python strategy code here..."
         />
       </div>
 
       {/* Line count footer */}
-      <div className="flex items-center justify-between mt-2 text-xs text-muted-foreground">
-        <span>
+      <div
+        className={cn(
+          'flex min-h-7 items-center justify-between gap-3 border-t border-line py-1',
+          INSET,
+          RULE
+        )}
+      >
+        <span className="text-text-2 font-mono text-xs leading-4">
           Lines: {code.split('\n').length} • Size: {(new Blob([code]).size / 1024).toFixed(2)} KB
         </span>
-        <span>
-          {hasChanges ? (
-            <Badge variant="outline" className="text-yellow-500 border-yellow-500">
-              Unsaved Changes
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="text-green-500 border-green-500">
-              Saved
-            </Badge>
-          )}
-        </span>
+        {hasChanges ? (
+          <Badge variant="status-warning">Unsaved Changes</Badge>
+        ) : (
+          <Badge variant="status-off">Saved</Badge>
+        )}
       </div>
     </div>
   )
 
-  return (
-    <div className="container mx-auto py-6 space-y-6">
-      {/* Back Button */}
-      <Button variant="ghost" asChild>
-        <Link to="/python">
-          <ArrowLeft className="h-4 w-4 mr-2" />
-          Back to Python Strategies
-        </Link>
-      </Button>
+  const fullscreenButton = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-11 md:size-9 xl:size-8"
+          aria-label="Fullscreen"
+          onClick={() => setIsFullscreen(true)}
+        >
+          <Maximize2 className="h-4 w-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>Fullscreen</TooltipContent>
+    </Tooltip>
+  )
 
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-3">
-            {isRunning ? 'View' : 'Edit'} Strategy
-            {isRunning && <Badge className="bg-green-500">Running</Badge>}
-          </h1>
-          <p className="text-muted-foreground flex items-center gap-2">
-            <FileCode className="h-4 w-4" />
-            {strategy.name} • {content.file_name}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          {runControl}
-          {logsLink}
-          <Button variant="outline" size="sm" onClick={() => setIsFullscreen(true)}>
-            <Maximize2 className="h-4 w-4" />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm">
-                <Download className="h-4 w-4 mr-2" />
-                Export
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem onClick={() => handleExport('saved')}>
-                Saved Version
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => handleExport('current')}>
-                Current Content
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button variant="outline" size="sm" onClick={handleReset} disabled={!hasChanges}>
-            <RotateCcw className="h-4 w-4 mr-2" />
-            Reset
-          </Button>
-          <Button
-            size="sm"
-            onClick={handleSave}
-            disabled={!hasChanges || saving || isRunning}
-            className={hasChanges && !isRunning ? 'animate-pulse' : ''}
-          >
-            <Save className="h-4 w-4 mr-2" />
-            {saving ? 'Saving...' : 'Save'}
-          </Button>
-        </div>
-      </div>
+  return (
+    <div data-page-flush className={cn('flex min-w-0 flex-col md:min-h-[32rem]', FILL_HEIGHT)}>
+      {/* Band: the way back, the script, and its actions */}
+      <PyBand
+        title={`${isRunning ? 'View' : 'Edit'} Strategy`}
+        back
+        backLabelClassName={BACK_LABEL}
+        contextClassName="items-start"
+        context={
+          <>
+            <FileCode aria-hidden="true" className="text-text-2 mt-0.5 h-4 w-4 shrink-0" />
+            {/* Name, then the file name under it, at every width: neither is cut
+                off, and the file name cannot squeeze the name into broken words.
+                The name keeps whole words; the file name, one long word, wraps
+                where it must (the File row below prints it in full). */}
+            <div className="min-w-0 flex-1">
+              <p className="flex items-start justify-between gap-2 md:justify-start">
+                <span className="text-foreground min-w-0 text-base leading-6 font-medium wrap-break-word md:text-sm md:leading-5">
+                  {strategy.name}
+                </span>
+                {isRunning && <StrategyStatusPill status="running" className="shrink-0" />}
+              </p>
+              <p className="text-text-2 font-mono text-xs leading-5 wrap-anywhere md:leading-4">
+                {content.file_name}
+              </p>
+            </div>
+          </>
+        }
+        actionsClassName="flex-wrap md:max-lg:basis-full md:max-lg:justify-end"
+        actions={
+          <>
+            {runControl}
+            {tabletUp ? null : saveButton}
+            {logsLink}
+            {tabletUp ? fullscreenButton : null}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className={cn(BAND_BUTTON, 'max-md:grow')}>
+                  <Download className="h-4 w-4" />
+                  Export
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem className="max-md:min-h-11" onClick={() => handleExport('saved')}>
+                  Saved Version
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="max-md:min-h-11"
+                  onClick={() => handleExport('current')}
+                >
+                  Current Content
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              variant="outline"
+              className={cn(BAND_BUTTON, 'max-md:grow')}
+              onClick={handleReset}
+              disabled={!hasChanges}
+            >
+              <Undo2 className="h-4 w-4" />
+              Reset
+            </Button>
+            {tabletUp ? null : fullscreenButton}
+            {tabletUp ? saveButton : null}
+          </>
+        }
+      />
 
       {/* Running Warning */}
       {isRunning && (
-        <Alert>
-          <AlertTriangle className="h-4 w-4" />
-          <AlertDescription>
-            This strategy is currently running. The editor is in read-only mode. Stop the strategy
-            to make changes.
-          </AlertDescription>
-        </Alert>
+        <div className={cn('border-b border-line p-3 xl:px-4', RULE)}>
+          <Alert variant="warning">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>
+              This strategy is currently running. The editor is in read-only mode. Stop the strategy
+              to make changes.
+            </AlertDescription>
+          </Alert>
+        </div>
       )}
 
       {/* File Info */}
-      <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
-        <span>File: {content.file_name}</span>
+      <div
+        className={cn(
+          'text-text-2 flex min-h-8 flex-wrap items-center gap-x-1.5 border-b border-line py-1.5 text-xs leading-4',
+          INSET,
+          RULE
+        )}
+      >
+        <span className="min-w-0">
+          File: <span className="text-foreground font-mono wrap-anywhere">{content.file_name}</span>
+        </span>
         {content.line_count && (
           <>
-            <span>•</span>
+            <span aria-hidden="true">•</span>
             <span>{content.line_count} lines</span>
           </>
         )}
         {content.size_kb != null && (
           <>
-            <span>•</span>
-            <span>{content.size_kb.toFixed(2)} KB</span>
+            <span aria-hidden="true">•</span>
+            <span className="font-mono">{content.size_kb.toFixed(2)} KB</span>
           </>
         )}
         {content.last_modified && (
           <>
-            <span>•</span>
-            <span>Last modified: {new Date(content.last_modified).toLocaleString()}</span>
+            <span aria-hidden="true">•</span>
+            <span>
+              Last modified:{' '}
+              <span className="font-mono">{new Date(content.last_modified).toLocaleString()}</span>
+            </span>
           </>
         )}
       </div>
 
       {/* Editor */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center justify-between">
-            <span>Code Editor</span>
-            <span className="font-normal text-xs text-muted-foreground">
-              Ctrl+S to save • F11 for fullscreen • Tab to indent
-            </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>{editorContent}</CardContent>
-      </Card>
+      <section className="flex min-h-0 flex-col md:flex-1">
+        <div
+          className={cn(
+            'flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line md:h-9',
+            INSET,
+            RULE
+          )}
+        >
+          <h2 className="text-foreground text-sm leading-5 font-semibold">Code Editor</h2>
+          <span className="text-text-3 text-xs leading-4 max-md:hidden">
+            Ctrl+S to save • F11 for fullscreen • Tab to indent
+          </span>
+        </div>
+        {editorContent}
+      </section>
 
       {/* Keyboard Shortcuts */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">Keyboard Shortcuts</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-            <div>
-              <kbd className="px-2 py-1 bg-muted rounded">Ctrl+S</kbd> Save
-            </div>
-            <div>
-              <kbd className="px-2 py-1 bg-muted rounded">Tab</kbd> Indent
-            </div>
-            <div>
-              <kbd className="px-2 py-1 bg-muted rounded">Shift+Tab</kbd> Unindent
-            </div>
-            <div>
-              <kbd className="px-2 py-1 bg-muted rounded">F11</kbd> Fullscreen
-            </div>
+      <div
+        className={cn(
+          'flex shrink-0 flex-col gap-3 border-t border-line py-3 md:min-h-9 md:flex-row md:items-center md:gap-6 md:py-1.5',
+          INSET,
+          RULE
+        )}
+      >
+        <h2 className={MICRO}>Keyboard Shortcuts</h2>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm leading-5 md:flex md:gap-6">
+          <div className="flex items-center gap-2">
+            <Kbd>Ctrl+S</Kbd> Save
           </div>
-        </CardContent>
-      </Card>
+          <div className="flex items-center gap-2">
+            <Kbd>Tab</Kbd> Indent
+          </div>
+          <div className="flex items-center gap-2">
+            <Kbd>Shift+Tab</Kbd> Unindent
+          </div>
+          <div className="flex items-center gap-2">
+            <Kbd>F11</Kbd> Fullscreen
+          </div>
+        </div>
+      </div>
     </div>
+  )
+}
+
+/** A key as the keyboard prints it: mono on the raised ground. */
+function Kbd({ children }: { children: string }) {
+  return (
+    <kbd className="bg-raised border-line text-text-2 rounded-sm border px-1.5 font-mono text-xs leading-5">
+      {children}
+    </kbd>
   )
 }

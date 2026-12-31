@@ -27,8 +27,8 @@ export function BarSettingsDropdown({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className="h-9 w-9">
-          <BarChart3 className="h-4 w-4" />
+        <Button variant="ghost" size="icon" className="text-text-2 hover:text-foreground size-8">
+          <BarChart3 className="size-4" />
           <span className="sr-only">Bar settings</span>
         </Button>
       </DropdownMenuTrigger>
