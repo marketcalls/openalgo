@@ -70,6 +70,10 @@ class WebSocketProxy:
             raise RuntimeError(error_msg)
 
         self.clients = {}  # Maps client_id to websocket connection
+        # Per-client bounded send queue and sender task so a slow reader never
+        # stalls zmq_listener() for other clients.
+        self._client_send_queues: dict[int, aio.Queue[str]] = {}
+        self._client_send_tasks: dict[int, aio.Task[None]] = {}
         self.subscriptions = {}  # Maps client_id to set of subscriptions
         self.broker_adapters = {}  # Maps user_id to broker adapter
         self.user_mapping = {}  # Maps client_id to user_id
@@ -598,6 +602,7 @@ class WebSocketProxy:
         client_id = id(websocket)
         self.clients[client_id] = websocket
         self.subscriptions[client_id] = set()
+        self._register_client_sender(client_id, websocket)
 
         # Get path info from websocket if available
         path = getattr(websocket, "path", "/unknown")
@@ -656,6 +661,10 @@ class WebSocketProxy:
             client_id: Client ID to clean up
         """
         self.clients.pop(client_id, None)
+        self._client_send_queues.pop(client_id, None)
+        sender_task = self._client_send_tasks.pop(client_id, None)
+        if sender_task is not None:
+            sender_task.cancel()
         invalidated_clients = getattr(self, "_invalidated_clients", None)
         invalidated = invalidated_clients is not None and client_id in invalidated_clients
         if invalidated_clients is not None:
@@ -2155,6 +2164,53 @@ class WebSocketProxy:
             response["request_id"] = request_id
         await self.send_message(client_id, response)
 
+    # Cap per-client buffered fan-out frames so one stalled reader cannot grow memory.
+    CLIENT_SEND_QUEUE_SIZE = 256
+
+    def _register_client_sender(self, client_id: int, websocket) -> None:
+        """Start a dedicated sender task with a bounded queue for one client."""
+        queue: aio.Queue[str] = aio.Queue(maxsize=self.CLIENT_SEND_QUEUE_SIZE)
+        self._client_send_queues[client_id] = queue
+        self._client_send_tasks[client_id] = aio.create_task(
+            self._client_sender_loop(client_id, websocket, queue)
+        )
+
+    async def _client_sender_loop(
+        self, client_id: int, websocket, queue: aio.Queue[str]
+    ) -> None:
+        """Drain queued JSON frames for one client without blocking other clients."""
+        try:
+            while True:
+                payload = await queue.get()
+                await websocket.send(payload)
+        except aio.CancelledError:
+            pass
+        except websockets.exceptions.ConnectionClosed:
+            logger.info(f"Connection closed while sending message to client {client_id}")
+        except Exception as e:
+            logger.exception(f"Unexpected error sending message to client {client_id}: {e}")
+
+    def _enqueue_client_message(self, client_id: int, message: dict) -> bool:
+        """Queue a fan-out frame without waiting on the client's socket.
+
+        When the client's queue is full, drop the oldest queued frame so the
+        client receives the freshest market data instead of stalling the bus.
+        """
+        queue = self._client_send_queues.get(client_id)
+        if queue is None:
+            return False
+        payload = json.dumps(message)
+        if queue.full():
+            try:
+                queue.get_nowait()
+            except aio.QueueEmpty:
+                pass
+        try:
+            queue.put_nowait(payload)
+            return True
+        except aio.QueueFull:
+            return False
+
     async def send_message(self, client_id, message):
         """
         Send a message to a client
@@ -2324,13 +2380,9 @@ class WebSocketProxy:
         if not client_ids:
             return  # no WS clients currently subscribed for this user
 
-        send_tasks = [
-            self.send_message(client_id, message)
-            for client_id in list(client_ids)
-            if client_id in self.clients
-        ]
-        if send_tasks:
-            await aio.gather(*send_tasks, return_exceptions=True)
+        for client_id in list(client_ids):
+            if client_id in self.clients:
+                self._enqueue_client_message(client_id, message)
 
     def _is_auth_error_exception(self, error_message: str) -> bool:
         """
@@ -2557,9 +2609,7 @@ class WebSocketProxy:
                 if not all_client_modes:
                     continue  # No WebSocket clients subscribed, skip delivery
 
-                # OPTIMIZATION 3: Batch message sends for parallel delivery
-                send_tasks = []
-
+                # OPTIMIZATION 3: Enqueue per client so a stalled reader never blocks zmq_listener.
                 # OPTIMIZATION 4: Pre-create base message (reused for all clients)
                 # This avoids creating the same dict 1000 times
                 base_message = {
@@ -2595,12 +2645,7 @@ class WebSocketProxy:
                     message["mode"] = client_mode
                     message["broker"] = broker_name if broker_name != "unknown" else client_broker
 
-                    # Add to batch
-                    send_tasks.append(self.send_message(client_id, message))
-
-                # Send all messages in parallel (non-blocking)
-                if send_tasks:
-                    await aio.gather(*send_tasks, return_exceptions=True)
+                    self._enqueue_client_message(client_id, message)
 
                 # METRICS: Track message count for health monitoring
                 self._messages_processed += 1
