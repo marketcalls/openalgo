@@ -39,6 +39,7 @@ import time
 import pytest
 
 from utils import shutdown as shutdown_mod
+from utils import stream_registry
 
 #: Every teardown step, in the order shutdown_runtime runs them.
 #
@@ -66,12 +67,26 @@ _STEP_NAMES = (
 _REAL = {name: getattr(shutdown_mod, name) for name in _STEP_NAMES}
 
 
+def _clear_stream_stop():
+    """Put the stream registry's stop signal back to "running"."""
+    stream_registry._drain_requested = False
+    stream_registry.STOP.clear()
+
+
 @pytest.fixture(autouse=True)
 def _reset_state():
-    """Each test starts with the guard cleared."""
+    """Each test starts with the guard cleared, and leaves nothing set behind it.
+
+    ``shutdown_runtime`` asks every long-lived stream to end by setting the
+    stream registry's drain flag and ``STOP`` event. Both are process-wide, so
+    a test that runs the real handler would otherwise leave
+    ``stream_registry.should_stop()`` true for every later test in the run.
+    """
     shutdown_mod._shutdown_done = False
+    _clear_stream_stop()
     yield
     shutdown_mod._shutdown_done = False
+    _clear_stream_stop()
 
 
 @pytest.fixture(autouse=True)
