@@ -1,6 +1,7 @@
 import json
 import os
 
+from broker.firstock.api.seconds_history import error_detail
 from broker.firstock.mapping.transform_data import (
     SLMOrderRefused,
     map_product_type,
@@ -280,6 +281,14 @@ def place_order_api(data, auth):
             orderid = response_data.get("data", {}).get("orderNumber")
         else:
             orderid = None
+            # Firstock names the reason inside "error"; the order service reads "message".
+            reason = error_detail(response_data)[1]
+            if reason:
+                response_data["message"] = reason
+            logger.warning(f"Firstock refused the order (HTTP {response.status}): {reason}")
+            if response.status == 200:
+                # The order service takes a 200 for an accepted order.
+                response.status = 400
 
         return response, response_data, orderid
 

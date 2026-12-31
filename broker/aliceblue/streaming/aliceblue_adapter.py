@@ -2,7 +2,6 @@ import base64
 import hashlib
 import json
 import os
-import ssl
 import sys
 import threading
 import time
@@ -15,6 +14,7 @@ from database.auth_db import get_auth_token, get_feed_token, get_user_id
 from database.token_db import get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
+from utils.tls import verified_sslopt
 
 from .aliceblue_client import Aliceblue, Instrument
 
@@ -308,7 +308,7 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
             # Start WebSocket in background thread
             self.ws_thread = threading.Thread(
-                target=self.ws_client.run_forever, kwargs={"sslopt": {"cert_reqs": ssl.CERT_NONE}}
+                target=self.ws_client.run_forever, kwargs={"sslopt": verified_sslopt()}
             )
             self.ws_thread.daemon = True
             self.ws_thread.start()

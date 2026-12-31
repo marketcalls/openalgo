@@ -109,7 +109,7 @@ concluding a broker "can't" do something, and before designing around a gap:
 - **Bracket / cover style orders** — Dhan documents "super orders" and several
   brokers have an equivalent. OpenAlgo has no common contract for them.
 - **GTT / OCO** — documented by Dhan (forever orders), Flattrade and others,
-  and angel, dhan, fyers, indmoney, pocketful, rupeezy, upstox and zerodha
+  and angel, dhan, firstock, fyers, indmoney, pocketful, rupeezy, upstox and zerodha
   ship an `api/gtt_api.py`. The capability gate returns **501** for every
   other broker.
 - **20-level full market depth** — Dhan documents it; OpenAlgo's common

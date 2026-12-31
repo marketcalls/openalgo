@@ -8,7 +8,6 @@ not JSON. This is different from their Trade WebSocket which uses JSON.
 
 import json
 import logging
-import ssl
 import struct
 import threading
 import time
@@ -19,6 +18,7 @@ from typing import Dict, Optional
 import websocket
 
 from utils.logging import get_logger
+from utils.tls import verified_sslopt
 
 from .baseurl import get_ws_feed_url
 
@@ -218,9 +218,7 @@ class MotilalWebSocket:
                 # Reset reconnect count on successful connection attempt
                 self.reconnect_count = 0
 
-                # Run the WebSocket connection with SSL certificate verification disabled
-                # Note: Disabled due to Motilal Oswal's expired SSL certificate
-                self.ws.run_forever(sslopt={"cert_reqs": ssl.CERT_NONE})
+                self.ws.run_forever(sslopt=verified_sslopt())
 
                 # If we're here, the connection was closed
                 if self.is_connected:
