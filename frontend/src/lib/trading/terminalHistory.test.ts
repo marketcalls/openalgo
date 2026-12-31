@@ -1602,3 +1602,45 @@ describe('symbol load lifecycle', () => {
     expect(state.chart).toBe(chart)
   })
 })
+
+describe('continuous NFO charts', () => {
+  const pick = { symbol: 'NIFTY2!', exchange: 'NFO' }
+  const listing = {
+    continuous_symbol: pick.symbol,
+    exchange: 'NFO',
+    symbol: 'NIFTY26JAN27FUT',
+    valid_through: '2026-12-29',
+    lotsize: 65,
+  }
+  it('loads only dated bars and rolls the second month after the front expires in India', async () => {
+    vi.setSystemTime(new Date('2026-12-29T18:29:59Z'))
+    const { terminal, state } = mount()
+    const getBars = vi.fn(async () => bars)
+    state.rest = { getBars }
+    vi.spyOn(terminal, 'api').mockResolvedValueOnce({ data: listing })
+    expect(await terminal.loadSymbol(pick)).toBe(true)
+    expect(state.sym.symbol).toBe(listing.symbol)
+    expect(state.sym.continuous?.alias).toBe(pick.symbol)
+    expect(getBars).toHaveBeenCalledWith(expect.objectContaining({ symbol: listing.symbol }))
+    const refresh = vi.spyOn(terminal, 'loadSymbol').mockResolvedValue(true)
+    const pane = terminal as unknown as { rollContinuous(): void }
+    pane.rollContinuous()
+    expect(refresh).not.toHaveBeenCalled()
+    vi.setSystemTime(new Date('2026-12-29T18:30:00Z'))
+    pane.rollContinuous()
+    expect(refresh).toHaveBeenCalledWith(expect.objectContaining(pick))
+  })
+  it.each([
+    {},
+    { ...listing, symbol: 'BANKNIFTY26JAN27FUT' },
+    { ...listing, valid_through: '2026-11-24' },
+  ])('never falls back to alias history on unavailable metadata %o', async (data) => {
+    vi.setSystemTime(new Date('2026-12-29T18:29:59Z'))
+    const { terminal, state } = mount()
+    const getBars = vi.fn(async () => bars)
+    state.rest = { getBars }
+    vi.spyOn(terminal, 'api').mockResolvedValue({ data })
+    expect(await terminal.loadSymbol({ ...pick, resolved_symbol: listing.symbol })).toBe(false)
+    expect(getBars).not.toHaveBeenCalled()
+  })
+})

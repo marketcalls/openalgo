@@ -7,6 +7,7 @@ import pandas as pd
 from database.auth_db import get_auth_token_broker
 from database.token_db import get_token
 from services.broker_busy import BrokerBusyError, broker_busy_result
+from services.continuous_futures import market_symbol
 from utils import real_threading
 from utils.broker_backpressure import check_queue_wait
 from utils.constants import VALID_EXCHANGES
@@ -128,6 +129,9 @@ def get_history_with_auth(
         - Response data (dict)
         - HTTP status code (int)
     """
+    symbol = market_symbol(symbol, exchange)
+    if symbol is None:
+        return False, {"status": "error", "message": "Continuous future unavailable"}, 404
     # Validate symbol and exchange before making broker API call
     is_valid, error_msg = validate_symbol_exchange(symbol, exchange)
     if not is_valid:

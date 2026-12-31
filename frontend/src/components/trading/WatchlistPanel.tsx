@@ -12,7 +12,7 @@
  * no second socket and no polling loop of its own.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { type Watchlist, type WatchlistItem, watchlistApi, watchlistError } from '@/api/watchlist'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,7 @@ import { Input } from '@/components/ui/input'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
 import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
+import { isContinuous, validListing } from '@/lib/trading/continuousFutures'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { needsPreviousClose, previousClose } from '@/lib/trading/previousClose'
 import { quotedInDollars } from '@/lib/trading/quoteCurrency'
@@ -493,15 +494,54 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
   /* ── live prices ──────────────────────────────────────────────────────── */
   const items = useMemo(() => active?.items ?? [], [active])
 
-  // A stable identity for the hook's dependency chain: `items` is a fresh array
-  // on every render, and useLivePrice keys its subscription off this.
-  const symbolKey = items.map((i) => `${i.exchange}:${i.symbol}`).join(',')
-  // biome-ignore lint/correctness/useExhaustiveDependencies: symbolKey IS the identity of items; depending on the array itself resubscribes every render
-  const priceable = useMemo<PriceableItem[]>(
-    () => items.map((i) => ({ symbol: i.symbol, exchange: i.exchange })),
-    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- keyed on symbolKey, the content of items, so a new items array with the same symbols does not resubscribe the live prices
-    [symbolKey]
-  )
+  // Keep logical names in the saved list. Only dated contracts reach the feed.
+  const aliases = [
+    ...new Set(items.filter((i) => isContinuous(i.symbol, i.exchange)).map((i) => i.symbol)),
+  ].join(',')
+  const [contracts, setContracts] = useState<Record<string, string>>({})
+  const resolveAlias = useEffectEvent(async (alias: string) => {
+    const row = (await search(alias, 'NFO')).find((r) => r.symbol === alias)
+    return row && validListing(alias, { ...row, symbol: row.resolved_symbol })
+      ? { symbol: String(row.resolved_symbol), through: String(row.valid_through) }
+      : null
+  })
+  useEffect(() => {
+    if (!aliases) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      const next: Record<string, string> = {}
+      let delay = 86400000
+      await Promise.all(
+        aliases.split(',').map(async (alias) => {
+          const contract = await resolveAlias(alias).catch(() => null)
+          if (contract) {
+            next[alias] = contract.symbol
+            const rollover = Date.parse(`${contract.through}T00:00:00+05:30`) + 86400000
+            delay = Math.min(delay, Math.max(1000, rollover - Date.now()))
+          } else delay = Math.min(delay, 60000)
+        })
+      )
+      if (stopped) return
+      setContracts(next)
+      timer = setTimeout(refresh, delay)
+    }
+    void refresh()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [aliases])
+  const priceable = useMemo<PriceableItem[]>(() => {
+    const seen = new Set<string>()
+    return items.flatMap(({ symbol, exchange }) => {
+      const dated = isContinuous(symbol, exchange) ? contracts[symbol] : symbol
+      const key = `${exchange}:${dated}`
+      if (!dated || seen.has(key)) return []
+      seen.add(key)
+      return [{ symbol: dated, exchange }]
+    })
+  }, [items, contracts])
 
   const {
     data: priced,
@@ -599,7 +639,6 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
    * Watching the map's identity is what turns that into an observation.
    */
   const [lastSnapshotAt, setLastSnapshotAt] = useState<number | null>(null)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: multiQuotes is the signal; its identity changes only when a fetch actually resolved
   useEffect(() => {
     if (multiQuotes.size > 0) setLastSnapshotAt(Date.now())
   }, [multiQuotes])
@@ -1023,7 +1062,9 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
         ) : (
           items.map((item, index) => {
             const key = `${item.exchange}:${item.symbol}`
-            const quote = quotes[key]
+            const quote = isContinuous(item.symbol, item.exchange)
+              ? quotes[`${item.exchange}:${contracts[item.symbol]}`]
+              : quotes[key]
             // Three states, not two: no previous close means no direction, and
             // neither does a close the price is sitting exactly on. Read from
             // the percent, which is not rounded to the price's decimals.

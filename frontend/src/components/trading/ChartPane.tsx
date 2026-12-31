@@ -603,7 +603,7 @@ export function ChartPane({
         if (!current) return
         setSym(view)
         setQty(1)
-        symbolCbRef.current?.(paneId, `${view.exchange}:${view.symbol}`)
+        symbolCbRef.current?.(paneId, `${view.exchange}:${view.continuous?.alias ?? view.symbol}`)
         if (preparedRef.current) workspaceCbRef.current?.()
       },
       onBrandingChange: (link) => current && setBranding(link),
@@ -1184,6 +1184,7 @@ export function ChartPane({
           >
             <button
               type="button"
+              title={sym?.continuous ? `${sym.continuous.alias} · ${sym.symbol}` : undefined}
               className={cn(TB_BTN, 'pl-0.5 pr-1.5 text-foreground')}
               onClick={() => {
                 setSearchSeed(null)
@@ -1196,11 +1197,14 @@ export function ChartPane({
               {/* A symbol is data, in the mono; the prompt before one is words. */}
               <span
                 className={cn(
-                  'max-w-[10rem] truncate text-sm font-medium',
+                  'truncate text-sm font-medium',
+                  sym?.continuous ? 'max-w-[16rem]' : 'max-w-[10rem]',
                   sym ? 'font-mono' : 'text-text-2'
                 )}
               >
-                {sym?.symbol ?? 'Search symbol'}
+                {sym?.continuous
+                  ? `${sym.continuous.alias} · ${sym.symbol}`
+                  : (sym?.symbol ?? 'Search symbol')}
               </span>
               {/* The exchange code as a neutral tag on the band's ground: the
                 surface with a hairline, as controls on the band are. */}

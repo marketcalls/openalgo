@@ -1,9 +1,10 @@
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from sqlalchemy.orm.exc import NoResultFound
 
 from database.auth_db import get_auth_token_broker
 from database.symbol import SymToken, db_session
+from services.continuous_futures import is_continuous, resolve_continuous
 from utils.logging import get_logger
 
 # Initialize logger
@@ -29,12 +30,19 @@ def get_symbol_info_with_auth(
         - HTTP status code (int)
     """
     try:
-        # Query the database for the symbol
-        result = (
-            db_session.query(SymToken)
-            .filter(SymToken.symbol == symbol, SymToken.exchange == exchange)
-            .first()
-        )
+        extra = {}
+        if is_continuous(symbol, exchange):
+            resolved = resolve_continuous(symbol)
+            if not resolved:
+                return False, {"status": "error", "message": "Continuous future unavailable"}, 404
+            result, valid_through = resolved
+            extra = {"continuous_symbol": symbol.upper(), "valid_through": valid_through}
+        else:
+            result = (
+                db_session.query(SymToken)
+                .filter(SymToken.symbol == symbol, SymToken.exchange == exchange)
+                .first()
+            )
 
         if result is None:
             error_response = {
@@ -50,6 +58,7 @@ def get_symbol_info_with_auth(
 
         # Transform the SymToken object to a dictionary
         symbol_info = {
+            **extra,
             "id": result.id,
             "symbol": result.symbol,
             "brsymbol": result.brsymbol,

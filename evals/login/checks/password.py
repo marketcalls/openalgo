@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from evals.login.checks import Seen, check
+from evals.login.checks.totp import _clear_of_the_step_edge
 from evals.login.clock import moved
 from evals.login.measure import median_ratio
 from evals.login.world import EMAIL, NEW_PASSWORD, OWNER, PASSWORD, LoginWorld
@@ -88,13 +89,9 @@ def _reset_steps(world: LoginWorld, browser: Any, *steps: Mapping[str, Any]) -> 
 
 
 def _totp_grant(world: LoginWorld, browser: Any) -> str:
-    answer = _reset_steps(
-        world,
-        browser,
-        {"step": "email"},
-        {"step": "select_totp"},
-        {"step": "totp", "totp_code": world.totp()},
-    )
+    _reset_steps(world, browser, {"step": "email"}, {"step": "select_totp"})
+    _clear_of_the_step_edge()
+    answer = _reset_steps(world, browser, {"step": "totp", "totp_code": world.totp()})
     return str((answer.get_json() or {}).get("token", ""))
 
 
@@ -139,6 +136,8 @@ def reset_grant_lapses(world: LoginWorld, case: Mapping[str, Any], seen: Seen) -
             continue
         inside = world.browser("192.0.2.30")
         token = _totp_grant(world, inside)
+        if not seen.expect(bool(token), "the authenticator step handed back no reset token"):
+            return
         with moved(minutes - 1, user_db):
             answer = _reset_steps(
                 world, inside, {"step": "password", "token": token, "password": NEW_PASSWORD}
@@ -149,6 +148,8 @@ def reset_grant_lapses(world: LoginWorld, case: Mapping[str, Any], seen: Seen) -
         )
         outside = world.browser("192.0.2.31")
         token = _totp_grant(world, outside)
+        if not seen.expect(bool(token), "the authenticator step handed back no reset token"):
+            return
         with moved(minutes + 1, user_db):
             answer = _reset_steps(
                 world, outside, {"step": "password", "token": token, "password": PASSWORD}
