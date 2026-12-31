@@ -172,7 +172,12 @@ class MotilalWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     self._resubscribe_all()
                     break
                 else:
-                    raise Exception("Connection established but not receiving data")
+                    if getattr(self.ws_client, "is_connected", False) is True:
+                        raise RuntimeError("Connection established but not receiving data")
+                    last_error = getattr(self.ws_client, "last_error", None)
+                    if last_error:
+                        raise RuntimeError(f"WebSocket did not connect: {last_error}")
+                    raise RuntimeError("WebSocket did not connect")
 
             except Exception as e:
                 self.reconnect_attempts += 1

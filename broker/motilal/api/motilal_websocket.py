@@ -92,6 +92,7 @@ class MotilalWebSocket:
         # Connection state
         self.ws = None
         self.is_connected = False
+        self.last_error: str | None = None
         self.reconnect_count = 0
         self.lock = threading.Lock()
         self.last_message_time = datetime.now()
@@ -153,8 +154,10 @@ class MotilalWebSocket:
             logger.info("Motilal WebSocket connection thread is already running")
             return
 
-        # Reset the stop event
+        # Reset the stop event and stale error from a prior attempt
         self._stop_event.clear()
+        with self.lock:
+            self.last_error = None
 
         # Start the connection in a separate thread
         self._connect_thread = threading.Thread(target=self._connect_with_retry)
@@ -227,6 +230,8 @@ class MotilalWebSocket:
 
             except Exception as e:
                 logger.error(f"Error connecting to Motilal WebSocket: {str(e)}")
+                with self.lock:
+                    self.last_error = str(e)
 
             # If we should stop or connection was successful, break the retry loop
             if self._stop_event.is_set() or self.is_connected:
@@ -351,6 +356,8 @@ class MotilalWebSocket:
             ws: WebSocket instance
         """
         logger.info("Motilal WebSocket connection opened")
+        with self.lock:
+            self.last_error = None
 
         try:
             # Create binary login packet using struct.pack
@@ -396,6 +403,8 @@ class MotilalWebSocket:
 
         except Exception as e:
             logger.error(f"Error sending login packet: {str(e)}")
+            with self.lock:
+                self.last_error = str(e)
 
     def on_message(self, ws, message):
         """
@@ -836,6 +845,7 @@ class MotilalWebSocket:
         logger.error(f"Motilal WebSocket error: {str(error)}")
         with self.lock:
             self.is_connected = False
+            self.last_error = str(error)
 
     def on_close(self, ws, close_status_code, close_msg):
         """
