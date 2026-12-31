@@ -26,12 +26,15 @@ import {
 import { useLiveQuote } from '@/hooks/useLiveQuote'
 import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
 import { ChromeIcon } from '@/lib/trading/glyphs'
+import { stepUnits, validQuantity } from '@/lib/trading/quantityStep'
 import { currencySign } from '@/lib/trading/quoteCurrency'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
+import { useBrokerStore } from '@/stores/brokerStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 import { CloseButton } from './dialogs/DialogParts'
+import { MarginSizer } from './MarginSizer'
 import { MarketDepthPanel } from './MarketDepthPanel'
 import { QuoteHeader } from './QuoteHeader'
 
@@ -338,6 +341,7 @@ export function PlaceOrderDialog({
   onError,
 }: PlaceOrderDialogProps) {
   const { apiKey } = useAuthStore()
+  const broker = useBrokerStore((s) => s.capabilities?.broker_name?.toLowerCase())
   const appMode = useThemeStore((s) => s.appMode)
   const fieldId = useId()
 
@@ -364,7 +368,7 @@ export function PlaceOrderDialog({
   const productTypes = isFnOExchange(exchange_) ? FNO_PRODUCT_TYPES : EQUITY_PRODUCT_TYPES
 
   // Lots are a derivatives concept. Cash equity has no lot size worth showing.
-  const usesLots = isFnOExchange(exchange_) && lotSize > 1
+  const usesLots = isFnOExchange(exchange_) && Number.isInteger(lotSize) && lotSize > 1
 
   // Centralized live quote + depth with REST fallback (like useLivePrice for Holdings/Positions)
   const {
@@ -424,7 +428,9 @@ export function PlaceOrderDialog({
       // count. Defaulting to 'lots' here displayed lotMultiplier (1) while
       // formQuantity held the actual size -- opening Exit on a 70-share holding
       // showed "1" in the box and would have placed 70.
-      setQuantityMode(isFnOExchange(exchange) && lotSize > 1 ? 'lots' : 'shares')
+      setQuantityMode(
+        isFnOExchange(exchange) && Number.isInteger(lotSize) && lotSize > 1 ? 'lots' : 'shares'
+      )
       // Derived from the same figure as formQuantity above, so the Lots box
       // and the order it places agree: the chart's ticket arrives in units
       // for however many lots its pane asked for, and a box reading 1 over
@@ -468,7 +474,7 @@ export function PlaceOrderDialog({
     // A caller's own route (the chart's trade feed) carries its own key, so
     // only the bare API post needs the one in the auth store.
     if (!place && !apiKey) return false
-    if (formQuantity <= 0) return false
+    if (!validQuantity(formQuantity, lotSize)) return false
     if (needsPrice && formPrice <= 0) return false
     if (needsTrigger && formTriggerPrice <= 0) return false
     return true
@@ -478,6 +484,7 @@ export function PlaceOrderDialog({
     place,
     apiKey,
     formQuantity,
+    lotSize,
     needsPrice,
     formPrice,
     needsTrigger,
@@ -558,17 +565,9 @@ export function PlaceOrderDialog({
 
   // Quantity change handler
   const handleQuantityChange = (value: string) => {
-    const num = parseInt(value, 10) || 0
-    if (quantityMode === 'lots') {
-      // In lots mode, multiply by lot size
-      setFormQuantity(num * lotSize)
-      setLotMultiplier(num)
-    } else {
-      // In shares mode, ensure it's a multiple of lot size
-      const roundedQty = Math.max(lotSize, Math.round(num / lotSize) * lotSize)
-      setFormQuantity(roundedQty)
-      setLotMultiplier(roundedQty / lotSize)
-    }
+    const num = Number(value)
+    setFormQuantity(quantityMode === 'lots' ? stepUnits(num, lotSize) : num)
+    setLotMultiplier(quantityMode === 'lots' ? num : num / lotSize)
   }
 
   // Get display quantity based on mode
@@ -615,6 +614,7 @@ export function PlaceOrderDialog({
     <button
       type="button"
       aria-pressed={quantityMode === mode}
+      disabled={mode === 'lots' && !validQuantity(formQuantity, lotSize)}
       onClick={() => setQuantityMode(mode)}
       className={cn(
         'relative inline-flex items-center rounded-sm border px-[7px] text-xs font-medium transition-colors duration-120 motion-reduce:transition-none',
@@ -794,7 +794,9 @@ export function PlaceOrderDialog({
                     type="number"
                     value={displayQuantity}
                     onChange={(e) => handleQuantityChange(e.target.value)}
-                    min={1}
+                    min={quantityMode === 'lots' ? 1 : lotSize}
+                    step={quantityMode === 'lots' ? 1 : lotSize}
+                    aria-invalid={!validQuantity(formQuantity, lotSize)}
                     aria-describedby={unit ? ids.unit : undefined}
                     className={cn(CONTROL_HEIGHT, 'text-right font-mono')}
                     style={unit ? { paddingRight: `calc(${unit.length}ch + 1rem)` } : undefined}
@@ -808,6 +810,13 @@ export function PlaceOrderDialog({
                     </span>
                   )}
                 </div>
+                {(!validQuantity(formQuantity, lotSize) || lotSize < 1) && (
+                  <span
+                    className={validQuantity(formQuantity, lotSize) ? NOTE : 'text-xs text-loss'}
+                  >
+                    Step: {lotSize}
+                  </span>
+                )}
                 {usesLots && (
                   <div className="flex justify-between gap-2 tabular-nums">
                     <span className={NOTE}>
@@ -886,6 +895,27 @@ export function PlaceOrderDialog({
               </Field>
             )}
           </div>
+
+          {open &&
+            apiKey &&
+            ((isCrypto && broker === 'coindcx' && symbol.endsWith('USDFUT')) ||
+              (['NSE', 'BSE'].includes(exchange_) &&
+                formProduct === 'CNC' &&
+                formAction === 'BUY')) && (
+              <MarginSizer
+                key={[broker, exchange_, symbol, appMode].join(':')}
+                apiKey={apiKey}
+                futures={isCrypto}
+                price={
+                  needsPrice ? formPrice : needsTrigger ? formTriggerPrice : (mergedData.ltp ?? 0)
+                }
+                step={lotSize}
+                apply={(quantity) => {
+                  setFormQuantity(quantity)
+                  setLotMultiplier(Math.round(quantity / lotSize))
+                }}
+              />
+            )}
 
           {/* Price and trigger: side by side when the order takes both */}
           {needsPrice && needsTrigger ? (

@@ -1,3 +1,4 @@
+import { studySource } from './studyFormula'
 /**
  * Compiles the trader's OpenScript sources and registers each one as a study.
  *
@@ -114,7 +115,7 @@ async function programFor(file: string, text: string): Promise<unknown> {
   const { sourceFile, lex, parseTokens, check, emit, DiagnosticBag, renderDiagnostics } =
     await import('openalgo-script')
 
-  const source = sourceFile(file, text)
+  const source = sourceFile(file, studySource(text))
   const bag = new DiagnosticBag()
   const tokens = lex(source, bag)
   const tree = parseTokens(source, tokens, bag)

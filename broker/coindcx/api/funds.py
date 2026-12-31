@@ -65,6 +65,8 @@ def get_margin_data(auth_token):
             if p.get("_ltp") is not None
         )
 
+    # Futures orders cannot spend spot balances or the INR wallet.
+    futures_available_usdt = free[MARGIN_CURRENCY]
     balances = _spot_balances(auth_token)
     for currency in free:
         spot_free, spot_locked = _spot_amounts(balances, currency)
@@ -74,6 +76,7 @@ def get_margin_data(auth_token):
     usdt_total = free[MARGIN_CURRENCY] + locked[MARGIN_CURRENCY] + abs(unrealised)
     rate = spot_last_price(RATE_MARKET) if usdt_total else 0.0
     return {
+        "futures_available_usdt": futures_available_usdt,
         "availablecash": f"{free[FUNDS_CURRENCY] + free[MARGIN_CURRENCY] * rate:.2f}",
         "collateral": "0.00",
         "m2mrealized": "0.00",

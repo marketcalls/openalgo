@@ -124,6 +124,7 @@ import {
   priceAxisSettingsView,
   priceAxisShortcuts,
 } from './priceAxis'
+import { stepUnits, validQuantity } from './quantityStep'
 import { parseRangeChoice, type RangeChoice, serializeRangeChoice } from './rangeChoice'
 import { replayTiming } from './replayTiming'
 import {
@@ -1013,7 +1014,7 @@ export const ORDER_COOLDOWN_MS = 120
  */
 export function orderUnits(qty: number, lots: boolean, lotsize: number): number {
   const n = Math.max(1, Math.floor(qty || 1))
-  return lots ? n * lotsize : n
+  return lots ? stepUnits(n, lotsize) : n
 }
 
 /**
@@ -2323,6 +2324,10 @@ export class TradingTerminal {
       return
     }
     const qty = this.orderQty()
+    if (!validQuantity(qty, this.sym.lots ? this.sym.lotsize : 1)) {
+      this.toast('Invalid quantity step', 'err')
+      return
+    }
     if (this.sym.freezeQty > 1 && qty > this.sym.freezeQty) {
       this.toast(`qty ${qty} exceeds the freeze limit ${this.sym.freezeQty} — reduce lots`, 'err')
       return

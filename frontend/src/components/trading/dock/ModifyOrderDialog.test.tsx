@@ -6,9 +6,14 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useThemeStore } from '@/stores/themeStore'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import type { DockOrder } from './blotter'
 import { ModifyOrderDialog } from './ModifyOrderDialog'
+
+vi.mock('@/stores/authStore', () => ({ useAuthStore: () => ({ apiKey: 'demo' }) }))
+vi.mock('@/api/client', () => ({
+  apiClient: { post: async () => ({ data: { data: { lotsize: 0.001 } } }) },
+}))
 
 const order: DockOrder = {
   orderid: 'O1',
@@ -58,9 +63,38 @@ describe('ModifyOrderDialog', () => {
     expect([indian.quantity.step, indian.quantity.min]).toEqual(['1', '1'])
   })
 
-  it('leaves the live ticket as it was', () => {
+  it('starts with whole units in live mode until the symbol step loads', async () => {
     useThemeStore.setState({ appMode: 'live' })
     const { quantity } = open()
     expect([quantity.step, quantity.min]).toEqual(['1', '1'])
+    await screen.findByText('Quantity step: 0.001')
+    expect(quantity.step).toBe('0.001')
   })
+})
+
+it('checks the live symbol step and preserves the modified quantity', async () => {
+  useThemeStore.setState({ appMode: 'live' })
+  const order = {
+    symbol: 'BTCUSDFUT',
+    exchange: 'CRYPTO',
+    orderid: 'demo',
+    quantity: 0.01,
+    action: 'BUY',
+    product: 'NRML',
+    pricetype: 'LIMIT',
+    price: 100,
+    trigger_price: 0,
+    order_status: 'open',
+    timestamp: '',
+  }
+  const submit = vi.fn(async () => true)
+  render(<ModifyOrderDialog order={order} onOpenChange={() => {}} onSubmit={submit} />)
+  await screen.findByText('Quantity step: 0.001')
+  const button = screen.getByRole('button', { name: 'Modify' })
+  const input = screen.getByLabelText('Quantity')
+  fireEvent.change(input, { target: { value: '0.0025' } })
+  expect(button).toBeDisabled()
+  fireEvent.change(input, { target: { value: '0.005' } })
+  await userEvent.click(button)
+  expect(submit).toHaveBeenCalledWith(order, expect.objectContaining({ quantity: 0.005 }))
 })

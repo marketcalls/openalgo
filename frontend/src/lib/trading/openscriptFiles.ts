@@ -1,3 +1,4 @@
+import { isFormula, studySource } from './studyFormula'
 /**
  * Reading, writing and deleting the trader's OpenScript sources.
  *
@@ -213,14 +214,16 @@ async function writeHeaders(): Promise<HeadersInit> {
 export async function saveScript(
   file: string,
   source: string,
-  compiled?: CompileResult,
+  compiled?: CompileResult
 ): Promise<StoredScript> {
   const result = compiled ?? (await compileSource(file, source))
   const response = await fetch(`${BASE}/${encodeURIComponent(file)}`, {
     method: 'POST',
     credentials: 'include',
     headers: await writeHeaders(),
-    body: JSON.stringify({ source, program: result.program ?? null }),
+    // Formula studies run on the chart. Their program hashes the translated
+    // OpenScript, so store only the editable original and recompile on load.
+    body: JSON.stringify({ source, program: isFormula(source) ? null : (result.program ?? null) }),
   })
   if (!response.ok) {
     throw new Error(await readMessage(response, `${file} could not be saved.`))
@@ -262,7 +265,13 @@ export async function compileSource(file: string, source: string): Promise<Compi
     'openalgo-script'
   )
 
-  const handle = sourceFile(file, source)
+  let translated: string
+  try {
+    translated = studySource(source)
+  } catch (error) {
+    return { ok: false, diagnostics: [], problem: String(error) }
+  }
+  const handle = sourceFile(file, translated)
   const bag = new DiagnosticBag()
   const tokens = lex(handle, bag)
   const tree = parseTokens(handle, tokens, bag)
@@ -399,7 +408,7 @@ export type ScriptKind = 'study' | 'strategy'
 export async function kindOf(source: string): Promise<ScriptKind | null> {
   try {
     const { sourceFile, lex, DiagnosticBag } = await import('openalgo-script')
-    const tokens = lex(sourceFile('kind.oscript', source), new DiagnosticBag())
+    const tokens = lex(sourceFile('kind.oscript', studySource(source)), new DiagnosticBag())
     for (const token of tokens) {
       if (token.kind === 'study' || token.kind === 'strategy') return token.kind
     }

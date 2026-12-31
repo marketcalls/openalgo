@@ -1,3 +1,4 @@
+import { stepUnits, wholeSteps } from '@/lib/trading/quantityStep'
 /**
  * The order rows the chart's right-click menu offers for the symbol on the
  * chart: cancel its working orders, and close, halve or reverse each open
@@ -75,8 +76,8 @@ function lotOf(p: DockPosition, inst: ChartInstrument): number {
  */
 export function halfQuantity(net: number, lotSize: number): number {
   const lot = lotSize > 0 ? lotSize : 1
-  const lots = Math.floor(Math.abs(net) / lot)
-  return Math.floor(lots / 2) * lot
+  const lots = wholeSteps(Math.abs(net), lot)
+  return stepUnits(Math.floor(lots / 2), lot)
 }
 
 /** Whether a row in the book is the instrument on the chart. */
