@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from test.test_device_auth_db import bind_device_db, store_device_settings
+from test_device_auth_db import bind_device_db, store_device_settings
 from utils import device_auth
 from utils.device_auth import clients, scopes
 

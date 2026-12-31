@@ -43,10 +43,10 @@ from database import device_auth_db as db
 from database.engine_factory import create_db_engine
 from limiter import limiter
 from services import device_auth_service as svc
-from test.test_device_auth_db import bind_device_db, store_device_settings
-from test.test_device_auth_grants import approved_request, signed_in_device
-from test.test_device_auth_tokens import oauth_store
-from test.test_password_reset_grants import (
+from test_device_auth_db import bind_device_db, store_device_settings
+from test_device_auth_grants import approved_request, signed_in_device
+from test_device_auth_tokens import oauth_store
+from test_password_reset_grants import (
     EMAIL,
     FIRST,
     _approve_by_totp,

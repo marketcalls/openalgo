@@ -32,15 +32,15 @@ from sqlalchemy.orm import scoped_session, sessionmaker
 
 import utils.session as session_utils
 from database.engine_factory import create_db_engine
-from test.test_device_auth_db import store_device_settings
-from test.test_device_auth_grants import signed_in_device
-from test.test_device_auth_guard import (
+from test_device_auth_db import store_device_settings
+from test_device_auth_grants import signed_in_device
+from test_device_auth_guard import (
     LAN_DEVICE,
     bearer,
     device_env,  # noqa: F401
     forbid_web_session,
 )
-from test.test_device_auth_tokens import oauth_store  # noqa: F401
+from test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import oauth_tokens
 
 ROOT = Path(__file__).resolve().parents[1]
