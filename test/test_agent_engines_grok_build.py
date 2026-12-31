@@ -227,6 +227,15 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
+#: The product's own switch, read before the ``grok`` fixture turns it on.
+OFF_ON_THIS_MAC = sys.platform == "darwin" and not grok_build_box_posix.MAC_READY
+not_on_windows_yet = pytest.mark.xfail(
+    sys.platform == "win32",
+    reason="Grok Build SDK does not start on Windows yet",
+    strict=True,
+)
+
+
 @pytest.fixture
 def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
     iso = isolate(monkeypatch, tmp_path, fakes=())
@@ -242,6 +251,7 @@ def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
     monkeypatch.setattr(grok_build, "SPEC", spec)
     node = standalone.install(spec, client=serving(archive))
     monkeypatch.setattr(grok_build, "adapter_argv", grok_build.unboxed_argv)
+    monkeypatch.setattr(grok_build_box_posix, "MAC_READY", True)
     stub = Account()
     account.use_fetch(stub)
     account.forget()
@@ -605,7 +615,16 @@ class TestInstall:
 
 def test_the_image_holds_no_proprietary_package():
     """cursor-sdk's licence does not let OpenAlgo publish it: the image installs
-    no engine package, and Install puts it in the home volume."""
+    no engine package, and Install puts it in the home volume. Inside the image,
+    which leaves its Dockerfile out, OpenAlgo's own Python must hold none."""
+    import sysconfig
+
+    from utils.install_kind import in_docker
+
+    if in_docker():
+        packages = Path(sysconfig.get_path("purelib"))
+        assert [p.name for p in packages.iterdir() if p.name.lower().startswith("cursor")] == []
+        return
     dockerfile = (Path(__file__).parents[1] / "Dockerfile").read_text(encoding="utf-8")
 
     assert "engines.standalone" not in dockerfile
@@ -1907,14 +1926,13 @@ class TestRealPackage:
     def test_the_real_adapter_starts_its_bridge_from_its_input_loop(self, grok):
         self.launch(grok, "unboxed", grok_build.unboxed_argv)
 
+    @not_on_windows_yet
     def test_the_real_sdk_starts_its_bridge_inside_the_real_box(self, grok):
         """The launcher a real turn runs, on the installed package and, on
         Windows, its pinned Python: the boundary checks pass, and the adapter
         answers initialize, authenticate with a made-up key and launch with the
         real bridge up, with no account call."""
-        from services.agent.engines.acp import grok_build_box_posix
-
-        if sys.platform == "darwin" and not grok_build_box_posix.MAC_READY:
+        if OFF_ON_THIS_MAC:
             pytest.skip("Grok Build SDK is switched off on macOS")
         self.launch(grok, "boxed", LAUNCHER_ARGV)
 
@@ -2208,8 +2226,7 @@ ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
 LAUNCHER_ARGV = grok_build.adapter_argv
 LINUX_UNCONFINABLE = sys.platform == "linux" and linux_box.landlock_abi() < linux_box.MIN_ABI
 confinable = pytest.mark.skipif(
-    sys.platform not in ("win32", "linux", "darwin")
-    or (sys.platform == "darwin" and not grok_build_box_posix.MAC_READY),
+    sys.platform not in ("win32", "linux", "darwin") or OFF_ON_THIS_MAC,
     reason="no boundary on this system, or Grok Build SDK is switched off on it",
 )
 
@@ -2385,6 +2402,7 @@ def _boxed_sign_in(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, A
 @real_box
 @confinable
 class TestBoundary:
+    @not_on_windows_yet
     def test_the_sign_in_runs_inside_the_same_boundary(self, grok):
         planted = procs.engine_login_dirs(grok_build.SPEC)[0] / "planted.txt"
         planted.write_text("planted", encoding="utf-8")
@@ -2396,6 +2414,7 @@ class TestBoundary:
             return
         assert lines == [{"failed": "boundary", "check": "env"}]
 
+    @not_on_windows_yet
     def test_the_sign_in_reaches_the_sdk_only_once_every_check_is_refused(self, grok):
         lines = _boxed_sign_in(grok, grok_build.boundary_checks())
 
@@ -2403,6 +2422,7 @@ class TestBoundary:
             return
         assert lines == [{"failed": "other"}], lines
 
+    @not_on_windows_yet
     def test_the_adapter_answers_from_inside(self, grok):
         checks = [
             *grok_build.boundary_checks(),
@@ -2417,6 +2437,7 @@ class TestBoundary:
         if "sessionId" not in answers[2].get("result", {}):
             pytest.fail(json.dumps({"answers": answers, **_windows_diagnosis(grok, checks)}))
 
+    @not_on_windows_yet
     def test_a_path_it_can_read_inside_refuses_the_turn_in_plain_words(self, grok):
         planted = procs.conversation_dir("boxed-1") / "planted.txt"
         planted.write_text("planted", encoding="utf-8")
@@ -2433,6 +2454,7 @@ class TestBoundary:
         assert sentence.startswith("Grok Build SDK was not started: inside its boundary it could")
         assert ("Program Files" in sentence) is (sys.platform == "win32")
 
+    @not_on_windows_yet
     @pytest.mark.skipif(sys.platform != "win32", reason="Program Files is a Windows folder")
     def test_openalgo_in_a_folder_every_app_may_read_is_refused(self, grok, tmp_path):
         from services.agent.engines import win_box
@@ -2452,6 +2474,7 @@ class TestBoundary:
         _kind, sentence = grok_build.error_sentence(answers[0]["error"], None) or ("", "")
         assert "OpenAlgo's .env file" in sentence and "Program Files" in sentence
 
+    @not_on_windows_yet
     def test_a_working_folder_with_spaces_and_other_scripts_runs(self, grok, monkeypatch, tmp_path):
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "जाँच folder é")
         checks = [{"label": "profile", "path": str(grok.root), "folder": True}]
@@ -2475,6 +2498,20 @@ class TestBoundary:
             ErrorKind.CONFIG,
             grok_build.IN_GIT,
         )
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="the Windows launcher")
+    def test_a_machine_that_keeps_a_secret_every_app_may_read_refuses_the_turn(self, grok):
+        from services.agent.engines import win_box
+
+        kept = win_box.machine_secrets()
+        if not kept:
+            pytest.skip("this machine keeps none")
+
+        answers = _boxed_turn(grok, grok_build.boundary_checks())
+
+        assert [answer["error"]["data"] for answer in answers] == [
+            {"grokBuild": "boundary", "check": kept[0]}
+        ]
 
 
 RUNTIME_ZIP = {"python.exe": b"MZ runtime", "python314._pth": b"python314.zip\n.\n"}
@@ -2789,6 +2826,7 @@ def test_a_machine_that_cannot_hold_the_boundary_says_so_before_install_or_sign_
 
     monkeypatch.setattr(linux_box, "landlock_abi", lambda: 3)
     monkeypatch.setattr(mac_box, "sandbox_exec", lambda: None)
+    monkeypatch.setattr(grok_build_box_posix, "MAC_READY", True)
     expected = {
         "linux": grok_build.boundary_sentence("kernel"),
         "darwin": grok_build.boundary_sentence("sandbox"),
