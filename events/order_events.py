@@ -3,6 +3,12 @@
 from dataclasses import dataclass, field
 
 from events.base import OrderEvent
+from utils.constants import CRYPTO_EXCHANGES
+
+
+def event_quantity(exchange: str, value) -> int | float:
+    """Preserve fractional crypto units and the integer contract for other venues."""
+    return float(value or 0) if exchange in CRYPTO_EXCHANGES else int(value or 0)
 
 
 @dataclass

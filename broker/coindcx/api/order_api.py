@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 
 import pytz
 
@@ -559,8 +560,9 @@ def place_smartorder_api(data, auth):
         if not acquired:
             return SymbolLocks.busy(symbol)
 
-        position_size = float(data.get("position_size", "0"))
-        current_position = float(
+        # Subtract in decimal so an exact lot increment stays on the broker's grid.
+        position_size = Decimal(str(data.get("position_size", "0")))
+        current_position = Decimal(
             get_open_position(symbol, exchange, map_product_type(product), auth)
         )
 
@@ -589,9 +591,16 @@ def place_smartorder_api(data, auth):
         order_data = data.copy()
         order_data["action"] = action
         order_data["quantity"] = to_plain_string(quantity)
-        result = place_order_api(order_data, auth)
+        res, response, order_id = place_order_api(order_data, auth)
         _invalidate_position_cache(auth)
-        return result
+        if order_id:
+            # A target or flatten request can differ from the actual order sent.
+            response = {
+                **response,
+                "placed_action": action,
+                "placed_quantity": order_data["quantity"],
+            }
+        return res, response, order_id
 
 
 # ---------------------------------------------------------------------------
