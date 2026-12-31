@@ -3,7 +3,7 @@
 **Grok Build SDK** lets the Agent answer on your paid Grok Build plan, through
 Grok Build's own SDK. It is one of the Agent's engines, in Agent settings,
 Engines, beside Claude Code, Codex, OpenCode and Antigravity, and it runs
-everywhere an engine runs, the /trading Assistant panel included.
+everywhere an engine runs, the /charts Assistant panel included.
 
 It is not **Grok Build**, the engine that runs xAI's `grok` CLI with a
 SuperGrok sign-in. The two are separate engines with separate sign-ins and
