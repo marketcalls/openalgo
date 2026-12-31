@@ -527,15 +527,17 @@ class CompositedgeWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
     def _resubscribe_all(self):
         """Resubscribe to all stored subscriptions"""
+        # Snapshot under the lock so broker subscribe calls never run while holding it.
         with self.lock:
-            for correlation_id, sub in self.subscriptions.items():
-                try:
-                    self.ws_client.subscribe(correlation_id, sub["mode"], sub["instruments"])
-                    self.logger.debug(f"Resubscribed to {sub['symbol']}.{sub['exchange']}")
-                except Exception as e:
-                    self.logger.error(
-                        f"Error resubscribing to {sub['symbol']}.{sub['exchange']}: {e}"
-                    )
+            pending = [(cid, dict(sub)) for cid, sub in self.subscriptions.items()]
+        for correlation_id, sub in pending:
+            try:
+                self.ws_client.subscribe(correlation_id, sub["mode"], sub["instruments"])
+                self.logger.debug(f"Resubscribed to {sub['symbol']}.{sub['exchange']}")
+            except Exception as e:
+                self.logger.error(
+                    f"Error resubscribing to {sub['symbol']}.{sub['exchange']}: {e}"
+                )
 
     def _on_error(self, wsapp, error) -> None:
         """Callback for WebSocket errors"""
@@ -546,8 +548,10 @@ class CompositedgeWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.logger.info("Compositedge XTS WebSocket connection closed")
         self.connected = False
 
-        # Attempt to reconnect if we're still running
-        if self.running:
+        # Check both flags under the lock so concurrent close callbacks do not spawn duplicates.
+        with self.lock:
+            should_reconnect = self.running and not self._reconnect_thread_active
+        if should_reconnect:
             threading.Thread(target=self._connect_with_retry, daemon=True).start()
 
     def _on_message(self, wsapp, message) -> None:
