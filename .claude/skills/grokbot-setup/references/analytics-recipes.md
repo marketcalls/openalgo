@@ -81,9 +81,9 @@ layer, a short factual summary at the end.
 - Value labels on each bar, a title with the exact window, source line at the
   bottom. Save PNG at 150-200 dpi and open it with Read to check before sending.
 
-## Screenshots from the /trading UI
+## Screenshots from the /charts UI
 
-- Market profile: on `/trading`, choose the TPO chart type and set the
+- Market profile: on `/charts`, choose the TPO chart type and set the
   timeframe (for example 30m) for the symbol (for example the current month
   NIFTY future).
 - Supertrend on candles: add the Supertrend study (default 10, 3) with chart

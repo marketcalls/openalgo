@@ -22,12 +22,35 @@ import {
   PIN_START,
   signTone,
 } from '@/components/books-a/bookStyles'
+import { ClosePositionDialog } from '@/components/books-a/ClosePositionDialog'
 import {
   type FilterState,
   type GroupingType,
   PositionSettingsDialog,
 } from '@/components/books-a/PositionSettingsDialog'
 import { ActiveFiltersBar, CloseAllPositionsButton } from '@/components/books-a/PositionsBandParts'
+import {
+  Figure,
+  StrategiesUnread,
+  StrategyTag,
+  UnconfirmedHidden,
+  UndecidedNotice,
+  Unknown,
+} from '@/components/books-a/StrategyParts'
+import {
+  type CloseOne,
+  MODE_NAMES,
+  type PositionBook,
+  useCloseQuestion,
+  whyClosed,
+} from '@/components/books-a/useCloseQuestion'
+import {
+  canClose,
+  type SortColumn,
+  type SortDirection,
+  usePositionRows,
+} from '@/components/books-a/usePositionRows'
+import { usePositionStrategies } from '@/components/books-a/usePositionStrategies'
 import { BookError } from '@/components/books-b/BookParts'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import { Badge } from '@/components/ui/badge'
@@ -49,82 +72,54 @@ import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import {
+  closeLabel,
+  holderName,
+  isShared,
+  keyedPositions,
+  namedHolders,
+  type PositionRow,
+  whyNoTotal,
+} from '@/lib/positionStrategies'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { onModeChange } from '@/stores/themeStore'
-import type { Position } from '@/types/trading'
-import { showToast } from '@/utils/toast'
+import { onModeChange, useThemeStore } from '@/stores/themeStore'
+import type { BookMode, Position } from '@/types/trading'
+import { showToast, toast } from '@/utils/toast'
 
 const STORAGE_KEY = 'openalgo_positions_prefs'
-
-type SortColumn = 0 | 3 | 4 | 6 | 7 | null
-type SortDirection = 'asc' | 'desc'
 
 interface Preferences {
   grouping: GroupingType
   filters: FilterState
 }
 
-function parseSymbol(symbol: string, exchange: string) {
-  if (exchange === 'NSE' || exchange === 'BSE') {
-    return { underlying: symbol, expiry: null, strike: null, optionType: null }
-  }
-
-  const futMatch = symbol.match(/^(.+?)(\d{1,2}[A-Z]{3}\d{2})FUT$/i)
-  if (futMatch) {
-    return { underlying: futMatch[1], expiry: futMatch[2], strike: null, optionType: 'FUT' }
-  }
-
-  const optMatch = symbol.match(/^(.+?)(\d{1,2}[A-Z]{3}\d{2})(\d+\.?\d*)(CE|PE)$/i)
-  if (optMatch) {
-    return {
-      underlying: optMatch[1],
-      expiry: optMatch[2],
-      strike: optMatch[3],
-      optionType: optMatch[4],
-    }
-  }
-
-  return { underlying: symbol, expiry: null, strike: null, optionType: null }
-}
+/** Before the first answer, and again after a switch of mode. */
+const nothingRead = (): Omit<PositionBook, 'failed'> => ({
+  mode: useThemeStore.getState().appMode === 'live' ? 'live' : 'sandbox',
+  positions: [],
+  read: false,
+  since: Date.now(),
+})
+const NO_FILTERS: FilterState = { strategy: [], product: [], direction: [], exchange: [] }
 
 /**
- * A row key per position: exchange, symbol and product, which a position book
- * holds one line for. A count is added only to a repeated line, so a sort or a
- * filter never hands one position's row to another the way an index would.
+ * The server's sentence for a failed close, whatever its status, or the fallback when a broker's web
+ * page or an object came in its place. `serverSentence` passes on a 409 or 429 only, and the advice to
+ * check the order book before closing again comes with a 5xx.
  */
-function positionKeys(positions: Position[]): string[] {
-  const seen = new Map<string, number>()
-  return positions.map((position) => {
-    const line = `${position.exchange}:${position.symbol}:${position.product}`
-    const repeat = seen.get(line) ?? 0
-    seen.set(line, repeat + 1)
-    return repeat === 0 ? line : `${line}#${repeat}`
-  })
+function serverMessage(error: unknown, fallback: string): string {
+  const { response } = error as { response?: { data?: { message?: unknown } } }
+  const said = response?.data?.message
+  if (typeof said !== 'string' || said.length > 400 || /<\/?[a-z!]/i.test(said)) return fallback
+  return said.trim() || fallback
 }
 
-function calculatePnlPercent(position: Position): number {
-  const avgPrice = Number(position.average_price) || 0
-  const qty = Number(position.quantity) || 0
-  const pnl = Number(position.pnl) || 0
-
-  // Use API-provided pnlpercent if available
-  if (position.pnlpercent !== undefined && position.pnlpercent !== null) {
-    return Number(position.pnlpercent) || 0
-  }
-
-  if (avgPrice === 0) return 0
-
-  // For open positions with quantity, calculate based on investment
-  if (qty !== 0) {
-    const investment = Math.abs(avgPrice * qty)
-    return investment > 0 ? (pnl / investment) * 100 : 0
-  }
-
-  // For closed positions (qty=0), return 0% like Zerodha
-  // We cannot reliably calculate P&L% without knowing the original quantity
-  // The P&L amount is still shown correctly from the API
-  return 0
+/** The mode the server is in, when it refused a close that was meant for the other one. */
+function modeOfRefusal(error: unknown): BookMode | null {
+  const { response } = error as { response?: { data?: { code?: unknown; mode?: unknown } } }
+  const { code, mode } = response?.data ?? {}
+  return code === 'mode_changed' && (mode === 'live' || mode === 'sandbox') ? mode : null
 }
 
 // The columns the table sorts by, offered by the phone list's Sort menu.
@@ -144,7 +139,8 @@ export default function Positions() {
   const { apiKey, user } = useAuthStore()
   const { isCrypto } = useSupportedExchanges()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
-  const [positions, setPositions] = useState<Position[]>([])
+  const [lastRead, setLastRead] = useState(nothingRead)
+  const { mode, positions } = lastRead
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -156,11 +152,7 @@ export default function Positions() {
 
   // Filter and grouping state
   const [grouping, setGrouping] = useState<GroupingType>('none')
-  const [filters, setFilters] = useState<FilterState>({
-    product: [],
-    direction: [],
-    exchange: [],
-  })
+  const [filters, setFilters] = useState<FilterState>(NO_FILTERS)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const [sortColumn, setSortColumn] = useState<SortColumn>(null)
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
@@ -168,6 +160,19 @@ export default function Positions() {
   // Below 768 the table becomes the phone list. The test setup's matchMedia
   // answers false, so a test sees the table unless it matches the phone query.
   const phone = useMediaQuery(PHONE_QUERY)
+  const { strategies, read: readStrategies, readAgain } = usePositionStrategies()
+  const book: PositionBook = { ...lastRead, failed: error !== null }
+  const question = useCloseQuestion<CloseOne>(book, whyClosed)
+  const askingFrom = useRef<HTMLElement | null>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const focusTitle = useCallback(() => titleRef.current?.focus({ preventScroll: true }), [])
+  /** For the Close of a row, which goes with its position. */
+  const passFocusOn = useCallback(
+    (button: HTMLElement | null) => () => {
+      if (document.activeElement === button) focusTitle()
+    },
+    [focusTitle]
+  )
 
   // Centralized real-time price hook with WebSocket + MultiQuotes fallback
   // Automatically pauses when tab is hidden
@@ -175,6 +180,7 @@ export default function Positions() {
     data: enhancedPositions,
     isLive,
     isPaused,
+    multiQuotes,
   } = useLivePrice(positions, {
     enabled: positions.length > 0,
     useMultiQuotesFallback: true,
@@ -192,6 +198,7 @@ export default function Positions() {
         if (prefs.grouping) setGrouping(prefs.grouping)
         if (prefs.filters)
           setFilters({
+            strategy: prefs.filters.strategy || [],
             product: prefs.filters.product || [],
             direction: prefs.filters.direction || [],
             exchange: prefs.filters.exchange || [],
@@ -209,6 +216,8 @@ export default function Positions() {
     savePreferences()
   }, [savePreferences])
 
+  const askedRef = useRef(0)
+  const shownRef = useRef(0)
   const fetchPositions = useCallback(
     async (showRefresh = false) => {
       if (!apiKey) {
@@ -217,23 +226,23 @@ export default function Positions() {
       }
 
       if (showRefresh) setIsRefreshing(true)
-
-      try {
-        const response = await tradingApi.getPositions(apiKey)
-        if (response.status === 'success' && response.data) {
-          setPositions(response.data)
-          setError(null)
-        } else {
-          setError(response.message || 'Failed to fetch positions')
-        }
-      } catch {
-        setError('Failed to fetch positions')
-      } finally {
-        setIsLoading(false)
-        setIsRefreshing(false)
+      const asked = ++askedRef.current
+      const response = await tradingApi.getPositions(apiKey).catch(() => null)
+      // An answer that a later request has already overtaken is of an older book, or of the other mode.
+      if (asked < shownRef.current) return
+      if (response?.status === 'success' && response.data) {
+        shownRef.current = asked
+        const heldIn: BookMode = response.mode === 'analyze' ? 'sandbox' : 'live'
+        setLastRead({ mode: heldIn, positions: response.data, read: true, since: Date.now() })
+        setError(null)
+        readStrategies(heldIn, response.data)
+      } else {
+        setError(response?.message || 'Failed to fetch positions')
       }
+      setIsLoading(false)
+      setIsRefreshing(false)
     },
-    [apiKey]
+    [apiKey, readStrategies]
   )
 
   // Initial fetch and visibility-aware polling
@@ -272,128 +281,36 @@ export default function Positions() {
     return () => clearTimeout(timeout)
   }, [showStaleWarning])
 
-  // Listen for mode changes (live/analyze) and refresh data
-  useEffect(() => {
-    const unsubscribe = onModeChange(() => {
-      fetchPositions()
-    })
-    return () => unsubscribe()
+  // The server closes in the mode it is in, so after a switch the positions of the other mode go
+  // before the new ones are read, and an answer to an earlier request no longer counts.
+  const startOver = useCallback(() => {
+    shownRef.current = askedRef.current + 1
+    setLastRead(nothingRead())
+    setError(null)
+    setIsLoading(true)
+    fetchPositions()
   }, [fetchPositions])
+  useEffect(() => onModeChange(startOver), [startOver])
 
-  // Get group key for a position
-  const getGroupKey = useCallback(
-    (pos: Position): string => {
-      const exchange = pos.exchange
-      const product = pos.product
-
-      if (exchange === 'NSE' || exchange === 'BSE') {
-        if (product === 'CNC') return 'Equity (Delivery)'
-        if (product === 'MIS') return 'Equity (Intraday)'
-      }
-
-      const parsed = parseSymbol(pos.symbol, exchange)
-
-      if (grouping === 'underlying') {
-        return parsed.underlying
-      } else if (grouping === 'underlying_expiry') {
-        return parsed.expiry ? `${parsed.underlying} - ${parsed.expiry}` : parsed.underlying
-      }
-
-      return parsed.underlying
-    },
-    [grouping]
-  )
-
-  // Filter positions (use enhancedPositions for real-time LTP/PnL)
-  const filteredPositions = useMemo(() => {
-    return enhancedPositions.filter((pos) => {
-      if (filters.product.length > 0 && !filters.product.includes(pos.product)) return false
-
-      const qty = pos.quantity || 0
-      if (filters.direction.length > 0) {
-        const isLong = qty > 0
-        const isShort = qty < 0
-        if (filters.direction.includes('LONG') && !filters.direction.includes('SHORT') && !isLong)
-          return false
-        if (filters.direction.includes('SHORT') && !filters.direction.includes('LONG') && !isShort)
-          return false
-      }
-
-      if (filters.exchange.length > 0 && !filters.exchange.includes(pos.exchange)) return false
-
-      return true
-    })
-  }, [enhancedPositions, filters])
-
-  // Sort positions
-  const sortedPositions = useMemo(() => {
-    if (sortColumn === null) return filteredPositions
-
-    return [...filteredPositions].sort((a, b) => {
-      let aVal: string | number
-      let bVal: string | number
-
-      switch (sortColumn) {
-        case 0:
-          aVal = a.symbol
-          bVal = b.symbol
-          break
-        case 3:
-          aVal = a.quantity || 0
-          bVal = b.quantity || 0
-          break
-        case 4:
-          aVal = a.average_price || 0
-          bVal = b.average_price || 0
-          break
-        case 6:
-          aVal = a.pnl || 0
-          bVal = b.pnl || 0
-          break
-        case 7:
-          aVal = calculatePnlPercent(a)
-          bVal = calculatePnlPercent(b)
-          break
-        default:
-          return 0
-      }
-
-      if (typeof aVal === 'string') {
-        return sortDirection === 'asc'
-          ? aVal.localeCompare(bVal as string)
-          : (bVal as string).localeCompare(aVal)
-      }
-      return sortDirection === 'asc'
-        ? (aVal as number) - (bVal as number)
-        : (bVal as number) - (aVal as number)
-    })
-  }, [filteredPositions, sortColumn, sortDirection])
-
-  // Group positions
-  const groupedPositions = useMemo(() => {
-    if (grouping === 'none') {
-      return { _all: sortedPositions }
-    }
-
-    const groups: Record<string, Position[]> = {}
-    sortedPositions.forEach((pos) => {
-      const groupKey = getGroupKey(pos)
-      if (!groups[groupKey]) groups[groupKey] = []
-      groups[groupKey].push(pos)
-    })
-
-    return groups
-  }, [sortedPositions, grouping, getGroupKey])
-
-  // Calculate stats
-  const stats = useMemo(() => {
-    const long = filteredPositions.filter((p) => (p.quantity || 0) > 0).length
-    const short = filteredPositions.filter((p) => (p.quantity || 0) < 0).length
-    // Only count positions with non-zero quantity as "open"
-    const total = long + short
-    const totalPnl = filteredPositions.reduce((sum, p) => sum + (p.pnl || 0), 0)
-    return { total, long, short, totalPnl }
-  }, [filteredPositions])
+  const {
+    splitOf,
+    rows: filteredRows,
+    groups,
+    grouped,
+    stats,
+    openPositions,
+    hiddenPositions,
+    hiddenUnconfirmed,
+    holders,
+  } = usePositionRows({
+    positions: enhancedPositions,
+    quotes: multiQuotes,
+    strategies,
+    grouping,
+    filters,
+    sortColumn,
+    sortDirection,
+  })
 
   const handleSort = (column: SortColumn) => {
     if (sortColumn === column) {
@@ -416,7 +333,7 @@ export default function Positions() {
   }
 
   const clearFilters = () => {
-    setFilters({ product: [], direction: [], exchange: [] })
+    setFilters(NO_FILTERS)
     setGrouping('none')
     setCollapsedGroups(new Set())
   }
@@ -439,17 +356,35 @@ export default function Positions() {
   }
 
   const hasActiveFilters =
+    filters.strategy.length > 0 ||
     filters.product.length > 0 ||
     filters.direction.length > 0 ||
     filters.exchange.length > 0 ||
     grouping !== 'none'
 
-  const handleClosePosition = async (position: Position) => {
+  const closeFailed = (error: unknown, fallback: string) => {
+    const message = serverMessage(error, fallback)
+    const serverMode = modeOfRefusal(error)
+    if (!serverMode) {
+      showToast.error(message, 'positions')
+      return
+    }
+    // Not showToast: its messages can be switched off, and this one says that nothing was closed.
+    toast.warning(message)
+    const now = serverMode === 'live' ? 'live' : 'analyzer'
+    const { appMode, setAppMode } = useThemeStore.getState()
+    // A change of the header's mode starts the page over by itself.
+    if (appMode === now) startOver()
+    else setAppMode(now)
+  }
+
+  const handleClosePosition = async (position: Position, meantFor: BookMode) => {
     try {
       const response = await tradingApi.closePosition(
         position.symbol,
         position.exchange,
-        position.product
+        position.product,
+        meantFor
       )
       if (response.status === 'success') {
         showToast.success(response.message || `Position closed for ${position.symbol}`, 'positions')
@@ -457,27 +392,53 @@ export default function Positions() {
       } else {
         showToast.error(response.message || 'Failed to close position', 'positions')
       }
-    } catch (_err) {
-      showToast.error('Failed to close position', 'positions')
+    } catch (error) {
+      closeFailed(error, 'Failed to close position')
     }
   }
 
-  const handleCloseAllPositions = async () => {
+  // Close ends the whole contract at the broker, so it asks first when that is known to end another
+  // holder's part. What is not known never holds an exit back.
+  const pressClose = ({ position, holder }: PositionRow, from: HTMLElement) => {
+    if (strategies.state === 'ready' && isShared(position, strategies)) {
+      askingFrom.current = from
+      question.ask({ mode, position, holder })
+    } else {
+      handleClosePosition(position, mode)
+    }
+  }
+
+  const settleUndecided = async (strategy: string, name: string, heldIn: BookMode) => {
+    const failed = 'That could not be saved. Refresh the page and try again.'
     try {
-      const response = await tradingApi.closeAllPositions()
+      const response = await tradingApi.settleUndecidedStrategy(strategy, heldIn)
+      if (response.status === 'success') {
+        showToast.success(`${name} is now counted in ${MODE_NAMES[heldIn]}`, 'positions')
+        await readAgain()
+      } else {
+        showToast.error(response.message || failed, 'positions')
+      }
+    } catch (error) {
+      showToast.error(serverMessage(error, failed), 'positions')
+    }
+  }
+
+  const handleCloseAllPositions = async (meantFor: BookMode) => {
+    try {
+      const response = await tradingApi.closeAllPositions(meantFor)
       if (response.status === 'success') {
         // Toast handled by close_position_event socket
         fetchPositions(true)
       } else {
         showToast.error(response.message || 'Failed to close all positions', 'positions')
       }
-    } catch (_err) {
-      showToast.error('Failed to close all positions', 'positions')
+    } catch (error) {
+      closeFailed(error, 'Failed to close all positions')
     }
   }
 
   const exportToCSV = () => {
-    if (filteredPositions.length === 0) {
+    if (filteredRows.length === 0) {
       showToast.error('No data to export', 'system')
       return
     }
@@ -487,21 +448,30 @@ export default function Positions() {
         'Symbol',
         'Exchange',
         ...(isCrypto ? [] : ['Product']),
+        'Strategy',
         'Quantity',
         'Avg Price',
         'LTP',
         'P&L',
         'P&L %',
       ]
-      const rows = filteredPositions.map((p) => [
-        sanitizeCSV(p.symbol),
-        sanitizeCSV(p.exchange),
-        ...(isCrypto ? [] : [sanitizeCSV(p.product)]),
-        sanitizeCSV(p.quantity),
-        sanitizeCSV(p.average_price),
-        sanitizeCSV(p.ltp),
-        sanitizeCSV(p.pnl),
-        sanitizeCSV(calculatePnlPercent(p)),
+      const holdersOf = ({ holder, split }: PositionRow) =>
+        holder
+          ? holderName(holder)
+          : split &&
+            namedHolders(split)
+              .map((share) => holderName(share.holder))
+              .join(' + ')
+      const rows = filteredRows.map((row) => [
+        sanitizeCSV(row.position.symbol),
+        sanitizeCSV(row.position.exchange),
+        ...(isCrypto ? [] : [sanitizeCSV(row.position.product)]),
+        sanitizeCSV(holdersOf(row)),
+        sanitizeCSV(row.quantity),
+        sanitizeCSV(row.averagePrice),
+        sanitizeCSV(row.position.ltp),
+        sanitizeCSV(row.pnl),
+        sanitizeCSV(row.pnlPercent),
       ])
 
       const csv = [headers, ...rows].map((row) => row.join(',')).join('\n')
@@ -520,36 +490,13 @@ export default function Positions() {
     }
   }
 
-  // Calculate group stats
-  const calculateGroupStats = (positions: Position[]) => {
-    let totalPnl = 0
-    let totalInvestment = 0
-
-    positions.forEach((pos) => {
-      totalPnl += pos.pnl || 0
-      const avgPrice = pos.average_price || 0
-      const qty = Math.abs(pos.quantity || 0)
-      totalInvestment += avgPrice * qty
-    })
-
-    const pnlPercent = totalInvestment > 0 ? (totalPnl / totalInvestment) * 100 : 0
-    return { totalPnl, pnlPercent, count: positions.length }
-  }
-
-  // Sort group keys
-  const sortedGroupKeys = Object.keys(groupedPositions).sort((a, b) => {
-    if (a.startsWith('Equity') && !b.startsWith('Equity')) return -1
-    if (!a.startsWith('Equity') && b.startsWith('Equity')) return 1
-    return a.localeCompare(b)
-  })
-
   // The total and the counts read -- until the first answer, and after a
   // failed read that left no positions. A failed refresh keeps
   // the positions already loaded, and their live figures stay on screen.
   const statsMissing = isLoading || (error !== null && positions.length === 0)
-  const columnCount = isCrypto ? 8 : 9
+  const columnCount = isCrypto ? 9 : 10
   // The cells before P&L, so group and footer totals sit under P&L and P&L %.
-  const leadSpan = isCrypto ? 5 : 6
+  const leadSpan = isCrypto ? 6 : 7
   const signed = (value: number) => `${value >= 0 ? '+' : ''}${formatCurrency(value)}`
   const percent = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`
 
@@ -583,6 +530,7 @@ export default function Positions() {
               />
               <TableHead className="w-20 xl:w-24">Exchange</TableHead>
               {!isCrypto && <TableHead className="w-16 xl:w-18">Product</TableHead>}
+              <TableHead className="w-28 min-[90rem]:w-36">Strategy</TableHead>
               <SortableHeader
                 column={3}
                 label="Qty"
@@ -623,38 +571,40 @@ export default function Positions() {
                     ))}
                   </TableRow>
                 ))
-              : sortedGroupKeys.map((groupKey) => {
-                  const groupPositions = groupedPositions[groupKey]
-                  const isCollapsed = collapsedGroups.has(groupKey)
-                  const groupStats = calculateGroupStats(groupPositions)
+              : groups.map((group) => {
+                  const isCollapsed = collapsedGroups.has(group.key)
 
                   return (
-                    <React.Fragment key={groupKey}>
+                    <React.Fragment key={group.key}>
                       {/* Group Header Row */}
-                      {grouping !== 'none' && (
+                      {grouped && (
                         <GroupHeaderRow
-                          name={groupKey}
-                          count={groupStats.count}
+                          name={group.name}
+                          count={group.rows.length}
                           collapsed={isCollapsed}
-                          onToggle={() => toggleGroup(groupKey)}
+                          onToggle={() => toggleGroup(group.key)}
                           leadSpan={leadSpan}
                           amount={
-                            <span className={signTone(groupStats.totalPnl)}>
-                              {signed(groupStats.totalPnl)}
-                            </span>
+                            <Figure
+                              value={group.totalPnl}
+                              why={whyNoTotal(group.rows)}
+                              format={signed}
+                            />
                           }
                           percent={
-                            <span className={signTone(groupStats.pnlPercent)}>
-                              {percent(groupStats.pnlPercent)}
-                            </span>
+                            <Figure
+                              value={group.pnlPercent}
+                              why={whyNoTotal(group.rows)}
+                              format={percent}
+                            />
                           }
                         />
                       )}
 
                       {/* Position Rows */}
                       {!isCollapsed &&
-                        positionKeys(groupPositions).map((rowKey, index) => {
-                          const position = groupPositions[index]
+                        keyedPositions(group.rows).map(({ key: rowKey, row }) => {
+                          const { position } = row
                           // A broker keeps reporting a position it has
                           // squared off, with quantity 0 and its realised
                           // P&L. Those rows stay - the figure is the point -
@@ -665,11 +615,9 @@ export default function Positions() {
                           // one. Zerodha's position mapping defaults it to
                           // the string "0", and a strict `!== 0` reads that
                           // as an open position, which is the exact row this
-                          // guard exists to catch. calculatePnlPercent above
-                          // coerces for the same reason.
-                          const quantity = Number(position.quantity) || 0
+                          // guard exists to catch.
+                          const quantity = Number(row.quantity) || 0
                           const isOpen = quantity !== 0
-                          const pnlPercent = calculatePnlPercent(position)
 
                           return (
                             <TableRow key={rowKey}>
@@ -679,6 +627,11 @@ export default function Positions() {
                                   exchange={position.exchange}
                                   className="font-mono font-medium"
                                 />
+                                {position.message && (
+                                  <p className="text-text-2 max-w-sm text-xs whitespace-normal">
+                                    {position.message}
+                                  </p>
+                                )}
                               </TableCell>
                               <TableCell>
                                 <Badge variant="secondary" className="font-mono">
@@ -692,6 +645,13 @@ export default function Positions() {
                                   </Badge>
                                 </TableCell>
                               )}
+                              <TableCell>
+                                <StrategyTag
+                                  row={row}
+                                  failed={strategies.state === 'failed'}
+                                  className="max-w-28 min-[90rem]:max-w-36"
+                                />
+                              </TableCell>
                               <TableCell
                                 className={cn(
                                   'text-right font-mono',
@@ -705,39 +665,45 @@ export default function Positions() {
                                       : 'text-sell'
                                 )}
                               >
-                                {position.quantity}
+                                {row.quantity}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {formatCurrency(position.average_price)}
+                                <Figure
+                                  value={row.averagePrice}
+                                  why={row.noAverage}
+                                  format={formatCurrency}
+                                  plain
+                                />
                               </TableCell>
                               <TableCell className="text-right font-mono">
                                 {position.ltp !== undefined ? (
                                   formatCurrency(position.ltp)
                                 ) : (
-                                  <span className="text-text-3">{MISSING}</span>
+                                  <Unknown why="The last price is not known" />
                                 )}
                               </TableCell>
-                              <TableCell
-                                className={cn('text-right font-mono', signTone(position.pnl))}
-                              >
-                                {formatCurrency(position.pnl)}
+                              <TableCell className="text-right font-mono">
+                                <Figure value={row.pnl} why={row.noPnl} format={formatCurrency} />
                               </TableCell>
-                              <TableCell
-                                className={cn('text-right font-mono', signTone(pnlPercent))}
-                              >
-                                {percent(pnlPercent)}
+                              <TableCell className="text-right font-mono">
+                                <Figure
+                                  value={row.pnlPercent}
+                                  why={whyNoTotal([row])}
+                                  format={percent}
+                                />
                               </TableCell>
                               <TableCell className={cn('text-right', PIN_END, PIN_BODY)}>
-                                {isOpen && (
+                                {canClose(row) && (
                                   <Button
+                                    ref={passFocusOn}
                                     variant="danger-outline"
                                     size="icon"
                                     // A 36 target on tablet, where a finger
                                     // presses it; on desktop, where a pointer
                                     // does, the glyph alone in a 24 box.
                                     className="size-9 xl:size-6 xl:border-transparent"
-                                    onClick={() => handleClosePosition(position)}
-                                    aria-label={`Close ${position.symbol} position`}
+                                    onClick={(event) => pressClose(row, event.currentTarget)}
+                                    aria-label={closeLabel(row, isCrypto)}
                                   >
                                     <X />
                                   </Button>
@@ -750,14 +716,14 @@ export default function Positions() {
                   )
                 })}
           </TableBody>
-          {!isLoading && filteredPositions.length > 0 && (
+          {!isLoading && filteredRows.length > 0 && (
             <TableFooter>
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={leadSpan} className="text-text-2 text-right font-normal">
                   Total P&L:
                 </TableCell>
-                <TableCell className={cn('text-right font-mono', signTone(stats.totalPnl))}>
-                  {signed(stats.totalPnl)}
+                <TableCell className="text-right font-mono">
+                  <Figure value={stats.totalPnl} why={whyNoTotal(filteredRows)} format={signed} />
                 </TableCell>
                 <TableCell />
                 {/* Pinned with the Action column, so the total passes beneath it. */}
@@ -766,7 +732,7 @@ export default function Positions() {
             </TableFooter>
           )}
         </Table>
-        {!isLoading && filteredPositions.length === 0 && emptyState}
+        {!isLoading && filteredRows.length === 0 && emptyState}
       </>
     )
   }
@@ -789,43 +755,40 @@ export default function Positions() {
         </>
       )
     if (error) return <BookError message={error} />
-    if (filteredPositions.length === 0) return emptyState
+    if (filteredRows.length === 0) return emptyState
     return (
       <>
         {sortHeader}
-        {sortedGroupKeys.map((groupKey) => {
-          const groupPositions = groupedPositions[groupKey]
-          const isCollapsed = collapsedGroups.has(groupKey)
-          const groupStats = calculateGroupStats(groupPositions)
+        {groups.map((group) => {
+          const isCollapsed = collapsedGroups.has(group.key)
 
           return (
-            <React.Fragment key={groupKey}>
-              {grouping !== 'none' && (
+            <React.Fragment key={group.key}>
+              {grouped && (
                 <BookPhoneGroup
-                  name={groupKey}
-                  count={groupStats.count}
+                  name={group.name}
+                  count={group.rows.length}
                   collapsed={isCollapsed}
-                  onToggle={() => toggleGroup(groupKey)}
+                  onToggle={() => toggleGroup(group.key)}
                   amount={
-                    <span className={signTone(groupStats.totalPnl)}>
-                      {signed(groupStats.totalPnl)}
-                    </span>
+                    <Figure value={group.totalPnl} why={whyNoTotal(group.rows)} format={signed} />
                   }
                   percent={
-                    <span className={signTone(groupStats.pnlPercent)}>
-                      {percent(groupStats.pnlPercent)}
-                    </span>
+                    <Figure
+                      value={group.pnlPercent}
+                      why={whyNoTotal(group.rows)}
+                      format={percent}
+                    />
                   }
                 />
               )}
               {!isCollapsed &&
-                positionKeys(groupPositions).map((rowKey, index) => {
-                  const position = groupPositions[index]
+                keyedPositions(group.rows).map(({ key: rowKey, row }) => {
+                  const { position } = row
                   // Coerced for the reason the table gives: a squared-off
                   // position can arrive as the string "0".
-                  const quantity = Number(position.quantity) || 0
+                  const quantity = Number(row.quantity) || 0
                   const isOpen = quantity !== 0
-                  const pnlPercent = calculatePnlPercent(position)
                   return (
                     <BookPhoneRow
                       key={rowKey}
@@ -842,17 +805,20 @@ export default function Positions() {
                         />
                       }
                       tags={isCrypto ? [position.exchange] : [position.exchange, position.product]}
-                      amount={
-                        <span className={signTone(position.pnl)}>
-                          {formatCurrency(position.pnl)}
-                        </span>
+                      owner={
+                        <StrategyTag
+                          row={row}
+                          failed={strategies.state === 'failed'}
+                          className="max-w-full"
+                        />
                       }
+                      amount={<Figure value={row.pnl} why={row.noPnl} format={formatCurrency} />}
                       amountLabel="P&L"
                       figures={
                         <>
                           <RowFigure
                             label="Qty"
-                            value={position.quantity}
+                            value={row.quantity}
                             className={
                               !isOpen
                                 ? 'text-muted-foreground'
@@ -863,25 +829,40 @@ export default function Positions() {
                           />
                           <RowFigure
                             label="Avg Price"
-                            value={formatCurrency(position.average_price)}
+                            value={
+                              <Figure
+                                value={row.averagePrice}
+                                why={row.noAverage}
+                                format={formatCurrency}
+                                plain
+                              />
+                            }
                           />
                           <RowFigure
                             label="LTP"
                             value={
-                              position.ltp !== undefined ? formatCurrency(position.ltp) : MISSING
+                              position.ltp !== undefined ? (
+                                formatCurrency(position.ltp)
+                              ) : (
+                                <Unknown why="The last price is not known" />
+                              )
                             }
                           />
                         </>
                       }
-                      percent={<span className={signTone(pnlPercent)}>{percent(pnlPercent)}</span>}
+                      percent={
+                        <Figure value={row.pnlPercent} why={whyNoTotal([row])} format={percent} />
+                      }
                       percentLabel="P&L %"
+                      note={position.message}
                       actions={
-                        isOpen ? (
+                        canClose(row) ? (
                           <Button
+                            ref={passFocusOn}
                             variant="danger-outline"
                             size="icon-touch"
-                            onClick={() => handleClosePosition(position)}
-                            aria-label={`Close ${position.symbol} position`}
+                            onClick={(event) => pressClose(row, event.currentTarget)}
+                            aria-label={closeLabel(row, isCrypto)}
                           >
                             <X />
                           </Button>
@@ -895,8 +876,8 @@ export default function Positions() {
         })}
         <BookPhoneFooter>
           <span className="text-text-2">Total P&L:</span>
-          <span className={cn('font-mono', signTone(stats.totalPnl))}>
-            {signed(stats.totalPnl)}
+          <span className="font-mono">
+            <Figure value={stats.totalPnl} why={whyNoTotal(filteredRows)} format={signed} />
           </span>
         </BookPhoneFooter>
       </>
@@ -907,6 +888,7 @@ export default function Positions() {
     <div data-page-flush className="flex min-w-0 flex-col">
       <BookBand
         title="Positions"
+        titleRef={titleRef}
         description="Monitor and manage your active trading positions"
         tag={<FeedTag isLive={isLive} isPaused={isPaused} />}
         actions={
@@ -918,6 +900,7 @@ export default function Positions() {
               isCrypto={isCrypto}
               grouping={grouping}
               onGroupingChange={changeGrouping}
+              holders={holders}
               filters={filters}
               onToggleFilter={toggleFilter}
               onClearAll={clearFilters}
@@ -939,8 +922,12 @@ export default function Positions() {
             </Button>
 
             <CloseAllPositionsButton
-              openCount={stats.total}
+              book={book}
+              positions={openPositions}
+              hidden={hiddenPositions}
+              isCrypto={isCrypto}
               onConfirm={handleCloseAllPositions}
+              onFocusLost={focusTitle}
               className={cn(BAND_BUTTON, 'max-md:ml-2 max-md:px-4')}
             />
           </>
@@ -964,8 +951,9 @@ export default function Positions() {
       <StatStrip className="grid-cols-3 md:grid-cols-[minmax(0,280px)_repeat(3,minmax(0,1fr))] xl:grid-cols-[360px_repeat(3,minmax(0,1fr))]">
         <StatCell
           label="Total P&L"
-          value={statsMissing ? MISSING : formatCurrency(stats.totalPnl)}
-          tone={signTone(stats.totalPnl)}
+          value={statsMissing || stats.totalPnl === null ? MISSING : formatCurrency(stats.totalPnl)}
+          tone={signTone(stats.totalPnl ?? 0)}
+          caption={!statsMissing && stats.totalPnl === null ? 'A part of it is not known' : null}
           size="hero"
           className="col-span-3 md:col-span-1"
         />
@@ -974,10 +962,41 @@ export default function Positions() {
         <StatCell label="Short" value={statsMissing ? MISSING : stats.short} />
       </StatStrip>
 
+      {!statsMissing && (
+        <StrategiesUnread
+          failed={strategies.state === 'failed'}
+          filtered={strategies.state !== 'ready' && filters.strategy.length > 0}
+        />
+      )}
+      {!statsMissing && <UnconfirmedHidden count={hiddenUnconfirmed} />}
+      {!statsMissing && strategies.state === 'ready' && (
+        <UndecidedNotice legs={strategies.undecided} onSettle={settleUndecided} />
+      )}
+
       {/* Positions Table */}
       <div aria-busy={isLoading || undefined} className="bg-surface">
         {phone ? renderList() : renderTable()}
       </div>
+
+      <ClosePositionDialog
+        open={question.open}
+        asked={question.asked}
+        book={book}
+        split={question.asked && splitOf(question.asked.position)}
+        failed={strategies.state === 'failed'}
+        isCrypto={isCrypto}
+        onDismiss={question.dismiss}
+        onConfirm={() =>
+          question.confirm((asked) => handleClosePosition(asked.position, asked.mode))
+        }
+        // It has no trigger of its own to go back to, so focus returns to the Close that opened it.
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          askingFrom.current?.focus()
+          // Its row may be gone by now.
+          if (document.activeElement !== askingFrom.current) focusTitle()
+        }}
+      />
     </div>
   )
 }

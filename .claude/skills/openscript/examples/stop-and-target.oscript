@@ -27,7 +27,7 @@ version 1
 // strategy holding an unprotected position in between, and the bar that gaps is
 // the bar it happens on.
 //
-// THIS BACKTESTS ON /trading AND IS NOT DEPLOYABLE YET. The server runner a
+// THIS BACKTESTS ON /charts AND IS NOT DEPLOYABLE YET. The server runner a
 // deployed strategy runs in cannot send a stop and a target as one order, so it
 // refuses any program that calls `order.bracket` or `exit` when it is started,
 // rather than send the entry unprotected. A strategy meant to run live checks

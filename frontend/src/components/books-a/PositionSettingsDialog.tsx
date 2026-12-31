@@ -10,12 +10,15 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
+import { holderName } from '@/lib/positionStrategies'
 import { cn } from '@/lib/utils'
 import { MICRO } from './bookStyles'
 
-export type GroupingType = 'none' | 'underlying' | 'underlying_expiry'
+export type GroupingType = 'none' | 'underlying' | 'underlying_expiry' | 'strategy'
 
 export interface FilterState {
+  /** Holders, as `lib/positionStrategies` writes them. */
+  strategy: string[]
   product: string[]
   direction: string[]
   exchange: string[]
@@ -25,9 +28,10 @@ const GROUPING_OPTIONS: Array<{ value: GroupingType; label: string }> = [
   { value: 'none', label: 'None' },
   { value: 'underlying', label: 'Underlying' },
   { value: 'underlying_expiry', label: 'Underlying & Expiry' },
+  { value: 'strategy', label: 'Strategy' },
 ]
 
-const EXCHANGES = ['NSE', 'BSE', 'NFO', 'BFO', 'MCX', 'CDS']
+const EXCHANGES = ['NSE', 'BSE', 'NFO', 'BFO', 'MCX', 'NCO', 'CDS', 'BCD']
 
 /**
  * One filter toggle. Declared at module scope, not inside the page: a
@@ -55,14 +59,21 @@ function FilterChip({
       aria-pressed={active}
       className={cn(
         'h-11 rounded-full px-4 md:h-8 md:px-3 xl:h-7 xl:text-xs',
-        // Codes are mono; the direction words are not.
-        type !== 'direction' && 'font-mono',
+        // Codes are mono; the direction words and strategy names are not.
+        (type === 'product' || type === 'exchange') && 'font-mono',
+        type === 'strategy' && 'max-w-full',
         active &&
           'border-brand/50 bg-brand-soft text-brand hover:bg-brand-soft active:bg-brand-soft'
       )}
       onClick={() => onToggle(type, value)}
     >
-      {label}
+      {type === 'strategy' ? (
+        <span className="truncate" title={label}>
+          {label}
+        </span>
+      ) : (
+        label
+      )}
     </Button>
   )
 }
@@ -79,6 +90,7 @@ export function PositionSettingsDialog({
   isCrypto,
   grouping,
   onGroupingChange,
+  holders,
   filters,
   onToggleFilter,
   onClearAll,
@@ -89,6 +101,8 @@ export function PositionSettingsDialog({
   isCrypto: boolean
   grouping: GroupingType
   onGroupingChange: (grouping: GroupingType) => void
+  /** The strategies and OpenAlgo's pages that hold something, then Manual and Not confirmed. */
+  holders: string[]
   filters: FilterState
   onToggleFilter: (type: keyof FilterState, value: string) => void
   onClearAll: () => void
@@ -154,6 +168,24 @@ export function PositionSettingsDialog({
           </div>
 
           <div className="border-t border-line" />
+
+          {/* Strategy */}
+          <div className="flex flex-col gap-2">
+            <Label className={MICRO}>Strategy</Label>
+            {/* The inset keeps a chip's focus outline inside the scrolling box. */}
+            <div className="-m-1 flex max-h-36 flex-wrap gap-2 overflow-y-auto p-1">
+              {holders.map((holder) => (
+                <FilterChip
+                  key={holder}
+                  type="strategy"
+                  value={holder}
+                  label={holderName(holder)}
+                  filters={filters}
+                  onToggle={onToggleFilter}
+                />
+              ))}
+            </div>
+          </div>
 
           {/* Product Type */}
           {!isCrypto && (

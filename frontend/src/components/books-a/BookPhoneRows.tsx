@@ -51,15 +51,19 @@ export function RowFigure({
 export function BookPhoneRow({
   symbol,
   tags,
+  owner,
   amount,
   amountLabel,
   figures,
   percent,
   percentLabel,
+  note,
   actions,
 }: {
   symbol: ReactNode
   tags: string[]
+  /** Whose position the row is, after the tags. */
+  owner?: ReactNode
   amount: ReactNode
   /** The table's name for the amount column, read before the figure. */
   amountLabel?: string
@@ -67,6 +71,7 @@ export function BookPhoneRow({
   percent: ReactNode
   /** The table's name for the percent column, read before the figure. */
   percentLabel?: string
+  note?: string
   actions?: ReactNode
 }) {
   return (
@@ -79,6 +84,7 @@ export function BookPhoneRow({
               {tag}
             </Badge>
           ))}
+          {owner}
         </div>
         <div className="shrink-0 text-right font-mono text-sm leading-5">
           {amountLabel ? <span className="sr-only">{amountLabel} </span> : null}
@@ -94,6 +100,7 @@ export function BookPhoneRow({
           {percent}
         </div>
       </div>
+      {note ? <p className="text-text-2 text-xs leading-4">{note}</p> : null}
       {actions ? <div className="mt-1 flex justify-end gap-2">{actions}</div> : null}
     </div>
   )

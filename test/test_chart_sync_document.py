@@ -1,6 +1,6 @@
 """A chart setup save is read, checked and normalised before anything is stored.
 
-The web saves its /trading setup with PUT /chart-sync/api/state. Everything a
+The web saves its /charts setup with PUT /chart-sync/api/state. Everything a
 device later reads comes out of what this parser lets through, so it is where
 the limits, the private names, every credential the server holds and the web
 chart's view are dealt with. Only the envelope can refuse a save; everything

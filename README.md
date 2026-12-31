@@ -23,7 +23,7 @@ OpenAlgo is no longer just "an API layer in front of your broker." Today it comb
 | **Unified Broker API** | `/api/v1/` | External platforms: TradingView, Amibroker, ChartInk, Excel, Google Sheets, Python, Java, Go, .NET, Node.js, MetaTrader, GoCharting, N8N. One contract across 39 plugins, with optional operations varying by adapter. |
 | **Python Strategy Host** | `/python` | Traders who code: paste any Python script into the in-browser CodeMirror editor, schedule it on IST start/stop times, run multiple strategies in parallel with process isolation, watch real-time logs. No external server, no Docker, no cron. |
 | **Flow: No-Code Strategy Builder** | `/flow` | Traders who don't code: drag-and-drop nodes for market data, indicators, conditions, order execution, and notifications. Webhook triggers for TradingView and external signals built in. JSON import/export for sharing strategies. |
-| **AI Agent** | `/agent` | Traders who would rather ask: a chat that reads your own market data through OpenAlgo's services, draws charts and payoff diagrams, computes indicators, marks up the `/trading` chart from a right-side panel, and can place orders only with your explicit approval on every single one. Bring your own model from any LiteLLM provider, or a ChatGPT Plus or Pro subscription, or run it locally against Ollama. |
+| **AI Agent** | `/agent` | Traders who would rather ask: a chat that reads your own market data through OpenAlgo's services, draws charts and payoff diagrams, computes indicators, marks up the `/charts` chart from a right-side panel, and can place orders only with your explicit approval on every single one. Bring your own model from any LiteLLM provider, or a ChatGPT Plus or Pro subscription, or run it locally against Ollama. |
 | **Options & Portfolio Suite** | `/tools` | Options traders and investors: twenty built-in analytical tools. Options analytics (Strategy Builder with payoff diagrams & live Greeks, Option Chain, Option Greeks history, OI Tracker, OI Range, Max Pain, Straddle Chart, Straddle PnL simulator, Vol Surface, GEX dashboard, Strike Profile, Gamma Density, IV Smile, OI Profile, futures calendar-spread Arbitrage) plus portfolio and investment tools (Strategy Portfolio, Portfolio Backtester, SIP Backtester, Portfolio Analyzer, Sector Rotation). Live tools stream from your connected broker. |
 
 Order workflows from the REST API, hosted strategies, and Flow can use Analyzer Mode before live execution. Analytics pages, dashboards, PnL tracking, latency monitoring, notifications, and MCP reuse the same application services where their specific capabilities apply.
@@ -182,7 +182,7 @@ Direct webhook integration for scanner alerts:
 - Real-time strategy monitoring
 
 ### AI Agent (`/agent`)
-A built-in LLM agent, on the full page and as a right-side panel on the `/trading` chart:
+A built-in LLM agent, on the full page and as a right-side panel on the `/charts` chart:
 - Reads quotes, depth, history, option chains and Greeks through OpenAlgo's own services, never a third-party data feed
 - Draws candles with the charting library, option analytics with Plotly, and marks levels, trendlines and zones onto your chart
 - Computes 128 indicators with the Rust-backed `openalgo.ta`, and generates Python strategies using the OpenAlgo SDK
@@ -417,6 +417,12 @@ We welcome contributions! To contribute:
 - **Twitter/X**: [@openalgoHQ](https://twitter.com/openalgoHQ)
 - **YouTube**: [@openalgo](https://www.youtube.com/@openalgo)
 - **GitHub Issues**: [Report bugs or request features](https://github.com/marketcalls/openalgo/issues)
+
+## Sponsors
+
+![Exa logo](https://exa.imgix.net/site/brand/exa-mark-email.png)
+
+Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_3b5967340abb78a5f13d5fc83dad3d5a>)
 
 ## Openflare Technologies Ecosystem
 

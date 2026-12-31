@@ -3,7 +3,7 @@
 Regression test for issue #1640 — selling CNC holdings in Sandbox.
 
 Before the fix, a CNC SELL backed by settled holdings (but no open intraday
-position) fell through `ExecutionEngine._update_position` and opened a phantom
+position) fell through and opened a phantom
 SHORT position, leaving the holding untouched — so the holding could never be
 sold (via strategy or manually). After the fix, the sell reduces the holding
 and credits the sale proceeds, with no short position created.
@@ -14,7 +14,6 @@ Run: uv run python test/sandbox/test_holdings_sell.py
 import sys
 from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
 
 from database.sandbox_db import (
     SandboxFunds,
@@ -24,7 +23,7 @@ from database.sandbox_db import (
     db_session,
     init_db,
 )
-from sandbox.execution_engine import ExecutionEngine
+from sandbox_ledger import fill_order, rest_order
 
 USER_ID = "holdtest_1640"
 START_BALANCE = Decimal("10000000.00")
@@ -90,18 +89,8 @@ def _seed_position(qty, avg=Decimal("2500.00"), margin=Decimal("0.00")):
     db_session.commit()
 
 
-def _order(action, qty, product="CNC"):
-    """A minimal filled-order stand-in for _update_position."""
-    return SimpleNamespace(
-        user_id=USER_ID,
-        orderid="TEST-1640",
-        symbol="RELIANCE",
-        exchange="NSE",
-        product=product,
-        action=action,
-        quantity=qty,
-        margin_blocked=Decimal("0.00"),
-    )
+def _sell(qty, price):
+    fill_order(rest_order(USER_ID, "SELL", qty, price), price)
 
 
 def _short_position():
@@ -131,7 +120,7 @@ def test_partial_holdings_sell():
     _reset()
     _seed_holding(200)
 
-    ExecutionEngine()._update_position(_order("SELL", 150), Decimal("2500.00"))
+    _sell(150, Decimal("2500.00"))
     db_session.expire_all()
 
     holding = _holding()
@@ -158,7 +147,7 @@ def test_full_holdings_sell():
     _reset()
     _seed_holding(200)
 
-    ExecutionEngine()._update_position(_order("SELL", 200), Decimal("2500.00"))
+    _sell(200, Decimal("2500.00"))
     db_session.expire_all()
 
     holding = _holding()
@@ -183,7 +172,7 @@ def test_position_then_holdings_sell():
     _seed_position(50, avg=Decimal("2500.00"), margin=Decimal("125000.00"))
     _seed_holding(100)
 
-    ExecutionEngine()._update_position(_order("SELL", 120), Decimal("2600.00"))
+    _sell(120, Decimal("2600.00"))
     db_session.expire_all()
 
     holding = _holding()

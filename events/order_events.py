@@ -14,7 +14,7 @@ class OrderPlacedEvent(OrderEvent):
     symbol: str = ""
     exchange: str = ""
     action: str = ""
-    quantity: int = 0
+    quantity: float = 0
     pricetype: str = ""
     product: str = ""
     orderid: str = ""
@@ -96,17 +96,20 @@ class OrderUpdateEvent(OrderEvent):
     symbol: str = ""
     exchange: str = ""
     action: str = ""
-    quantity: int = 0
+    quantity: float = 0
     price: float = 0.0
     trigger_price: float = 0.0
     pricetype: str = ""
     product: str = ""
     order_status: str = ""
-    filled_quantity: int = 0
-    pending_quantity: int = 0
+    filled_quantity: float = 0
+    pending_quantity: float = 0
     average_price: float = 0.0
     rejection_reason: str = ""
     broker: str = ""
+    # True when the broker's message describes one fill, sized as that fill, and
+    # not the order: its "complete" does not say the order is.
+    fill_only: bool = False
 
 
 # -----------------------------------------------------------------------------
@@ -181,8 +184,10 @@ class GTTTriggeredEvent(OrderEvent):
     """Fired when a GTT trigger condition is met and the underlying order is placed."""
 
     topic: str = "gtt.triggered"
+    strategy: str = ""
     symbol: str = ""
     exchange: str = ""
+    product: str = ""
     trigger_id: str = ""
     triggered_order_id: str = ""
 

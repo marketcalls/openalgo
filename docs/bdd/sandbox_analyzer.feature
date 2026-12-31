@@ -34,3 +34,29 @@ Feature: Analyzer and sandbox mode
     When an API client places an order
     Then the live broker order API is bypassed
     And sandbox order placement handles the request
+
+  # Source: sandbox/resting_orders.py, sandbox/fund_manager.py
+  Scenario: A resting order keeps its margin when another order fills
+    Given a limit order rests in the sandbox with margin blocked
+    When an order on another symbol fills
+    Then the resting order's margin is still blocked
+    And cancelling the resting order releases exactly that margin
+
+  # Source: sandbox/execution_engine.py
+  Scenario: A reversal blocks margin for the quantity it opens
+    Given a long intraday position of 100 shares
+    When an order to sell 150 shares fills
+    Then the short position of 50 shares holds the margin for 50 shares
+
+  # Source: sandbox/execution_engine.py
+  Scenario: A triggered stop-limit order behaves as a limit order
+    Given a stop-limit buy order whose trigger has been touched above its limit
+    When the price falls back below the trigger and the limit
+    Then the order fills at its limit price
+
+  # Source: sandbox/order_manager.py
+  Scenario: An order from an earlier day stays in the order book while it is open
+    Given a delivery limit order placed on an earlier day is still open
+    When I open the order book
+    Then the order is listed with the day it was placed
+    And Cancel All cancels it and releases its margin

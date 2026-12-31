@@ -4,7 +4,8 @@
 broker or a clock.
 
 ``charges_reference.json`` holds 117 round trips read from a discount broker's
-public calculator on 23 November 2026, one line at a time: sixteen trades of
+public calculator on 23 November 2026, and is priced at the rates of that day,
+one line at a time: sixteen trades of
 odd sizes in each equity and F&O segment, and smaller sets for currency and
 commodities on each exchange. Its statutory rates are the published ones and
 are the same at every broker. The calculator here has to show the same lines,
@@ -27,6 +28,7 @@ which is what made a trader say that nothing matched.
 """
 
 import json
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -39,8 +41,10 @@ from sandbox.charges import (
     MAX_BROKERAGE_FLAT,
     MAX_BROKERAGE_PERCENT,
     NO_CHARGES,
+    RATE_CHANGES,
     SEGMENTS,
     SEGMENTS_BY_KEY,
+    STATUTORY_SCHEDULE_AS_OF,
     Charges,
     brokerage_flat_key,
     brokerage_for,
@@ -52,10 +56,13 @@ from sandbox.charges import (
     default_config_values,
     describe_brokerage,
     estimate_round_trip,
+    exchange_rate,
+    exchange_rates_on,
     exchanges_of,
     is_enabled,
     market_for_broker_type,
     rupee,
+    schedule_as_of,
     segments_for,
     split_exchange_charges,
     validate_brokerage,
@@ -63,6 +70,9 @@ from sandbox.charges import (
 )
 
 D = Decimal
+
+#: A trade date before the rate changes of January 2027.
+DAY = date(2026, 12, 31)
 
 #: The brokerage plan the reference calculator prices under, to compare like
 #: with like. The sandbox's defaults differ on purpose for equity (see the
@@ -82,7 +92,14 @@ REFERENCE_PLAN = {
 def round_trip(segment, exchange, buy_price, sell_price, quantity, plan=REFERENCE_PLAN):
     flat, percent = plan[segment]
     return estimate_round_trip(
-        segment, exchange, D(str(buy_price)), D(str(sell_price)), D(str(quantity)), flat, percent
+        segment,
+        exchange,
+        D(str(buy_price)),
+        D(str(sell_price)),
+        D(str(quantity)),
+        flat,
+        percent,
+        on=DAY,
     )
 
 
@@ -112,6 +129,7 @@ def _priced(trade) -> Charges:
         D(trade["quantity"]),
         D(trade["flat"]),
         D(trade["percent"]),
+        on=date.fromisoformat(REFERENCE["read_on"]),
     )["total"]
 
 
@@ -290,8 +308,8 @@ def test_stt_and_stamp_duty_go_to_the_nearest_rupee(value, expected):
 
 def test_a_fill_is_charged_as_a_contract_note_for_that_one_trade():
     """STT and stamp duty in whole rupees, the other lines to the paisa."""
-    buy = compute_charges("fno_options", "NFO", "BUY", D("40000"), D("20"), D("0"))
-    sell = compute_charges("fno_options", "NFO", "SELL", D("44000"), D("20"), D("0"))
+    buy = compute_charges("fno_options", "NFO", "BUY", D("40000"), D("20"), D("0"), on=DAY)
+    sell = compute_charges("fno_options", "NFO", "SELL", D("44000"), D("20"), D("0"), on=DAY)
 
     assert buy.stamp_duty == D("1.00")  # 0.003% of 40,000 is 1.20
     assert sell.stt == D("66.00")
@@ -301,8 +319,8 @@ def test_a_fill_is_charged_as_a_contract_note_for_that_one_trade():
 
 def test_two_fills_can_come_to_a_paisa_less_than_the_round_trip_they_make():
     """Two rounded halves are not always the rounded whole, and the page says so."""
-    buy = compute_charges("fno_options", "NFO", "BUY", D("40000"), D("20"), D("0"))
-    sell = compute_charges("fno_options", "NFO", "SELL", D("44000"), D("20"), D("0"))
+    buy = compute_charges("fno_options", "NFO", "BUY", D("40000"), D("20"), D("0"), on=DAY)
+    sell = compute_charges("fno_options", "NFO", "SELL", D("44000"), D("20"), D("0"), on=DAY)
     together = round_trip("fno_options", "NFO", 100, 110, 400)["total"]
 
     assert buy.exchange_charges + sell.exchange_charges == D("29.84")
@@ -406,14 +424,14 @@ def test_delivery_is_charged_brokerage_by_default_though_the_reference_charges_n
 
     # 400 shares at 1000: 2.5% is 10,000, so the flat 20 applies on each side.
     result = estimate_round_trip(
-        "equity_delivery", "NSE", D("1000"), D("1100"), D("400"), flat, percent
+        "equity_delivery", "NSE", D("1000"), D("1100"), D("400"), flat, percent, on=DAY
     )
     assert result["total"].brokerage == D("40.00")
     # 931.42 without brokerage, plus 40 and the 18% GST on it.
     assert result["total"].total == D("931.42") + D("40") + D("7.20")
 
     # A small order: 2.5% of 500 is 12.50, which is lower than 20.
-    small = compute_charges("equity_delivery", "NSE", "BUY", D("500"), flat, percent)
+    small = compute_charges("equity_delivery", "NSE", "BUY", D("500"), flat, percent, on=DAY)
     assert small.brokerage == D("12.50")
 
 
@@ -422,15 +440,15 @@ def test_intraday_is_twenty_or_a_tenth_of_a_percent_whichever_is_lower():
     assert (flat, percent) == (D("20"), D("0.1"))
 
     # 0.1% of 4,00,000 is 400: the flat 20 is lower.
-    large = compute_charges("equity_intraday", "NSE", "BUY", D("400000"), flat, percent)
+    large = compute_charges("equity_intraday", "NSE", "BUY", D("400000"), flat, percent, on=DAY)
     assert large.brokerage == D("20.00")
 
     # 0.1% of 15,000 is 15: lower than 20.
-    small = compute_charges("equity_intraday", "NSE", "BUY", D("15000"), flat, percent)
+    small = compute_charges("equity_intraday", "NSE", "BUY", D("15000"), flat, percent, on=DAY)
     assert small.brokerage == D("15.00")
 
     # Exactly at the crossover the two agree.
-    even = compute_charges("equity_intraday", "NSE", "BUY", D("20000"), flat, percent)
+    even = compute_charges("equity_intraday", "NSE", "BUY", D("20000"), flat, percent, on=DAY)
     assert even.brokerage == D("20.00")
 
 
@@ -455,10 +473,15 @@ def test_every_crypto_value_is_zero_until_the_trader_enters_one():
         assert (row.stt_buy, row.stt_sell, row.stamp_buy, row.sebi, row.gst) == (0, 0, 0, 0, 0)
         assert row.exchange_txn == {} and row.ipft == {}
         for action in ("BUY", "SELL"):
-            assert compute_charges(key, "CRYPTO", action, D("100000"), D("0"), D("0")) == Charges()
+            assert (
+                compute_charges(key, "CRYPTO", action, D("100000"), D("0"), D("0"), on=DAY)
+                == Charges()
+            )
 
     # A fee the trader enters is charged as entered, with nothing added to it.
-    charged = compute_charges("crypto_futures", "CRYPTO", "SELL", D("100000"), D("0"), D("0.05"))
+    charged = compute_charges(
+        "crypto_futures", "CRYPTO", "SELL", D("100000"), D("0"), D("0.05"), on=DAY
+    )
     assert charged.brokerage == D("50.00")
     assert charged.total == D("50.00")
     assert charged == Charges(brokerage=D("50.00"))
@@ -469,7 +492,9 @@ def test_the_exchange_levy_is_part_of_the_exchange_charge_not_an_addition():
     value = D("10000000")  # one crore, so a rate reads off directly
 
     def split(segment, exchange):
-        paid = compute_charges(segment, exchange, "SELL", value, D("0"), D("0")).exchange_charges
+        paid = compute_charges(
+            segment, exchange, "SELL", value, D("0"), D("0"), on=DAY
+        ).exchange_charges
         transaction, ipft = split_exchange_charges(segment, exchange, value, paid)
         assert transaction + ipft == paid
         return transaction, ipft
@@ -536,7 +561,7 @@ def test_a_plan_reads_as_a_brokers_pricing_page_would_put_it():
 def test_stamp_duty_is_paid_on_the_buy_only():
     for segment in SEGMENTS:
         exchange = next(iter(segment.exchange_txn), "CRYPTO")
-        sell = compute_charges(segment.key, exchange, "SELL", D("1000000"), D("0"), D("0"))
+        sell = compute_charges(segment.key, exchange, "SELL", D("1000000"), D("0"), D("0"), on=DAY)
         assert sell.stamp_duty == D("0.00"), segment.key
 
 
@@ -553,13 +578,19 @@ def test_stt_falls_on_the_sell_except_for_delivery_which_pays_both_ways():
         ("commodity_options", "0.00", "500.00"),
     ]:
         exchange = next(iter(SEGMENTS_BY_KEY[key].exchange_txn))
-        assert compute_charges(key, exchange, "BUY", value, D("0"), D("0")).stt == D(buy), key
-        assert compute_charges(key, exchange, "SELL", value, D("0"), D("0")).stt == D(sell), key
+        assert compute_charges(key, exchange, "BUY", value, D("0"), D("0"), on=DAY).stt == D(buy), (
+            key
+        )
+        assert compute_charges(key, exchange, "SELL", value, D("0"), D("0"), on=DAY).stt == D(
+            sell
+        ), key
 
 
 def test_gst_is_eighteen_percent_of_the_lines_it_is_charged_on():
     """Brokerage, exchange charges and SEBI fees. Not STT and not stamp duty."""
-    charges = compute_charges("equity_intraday", "NSE", "SELL", D("440000"), D("20"), D("0.1"))
+    charges = compute_charges(
+        "equity_intraday", "NSE", "SELL", D("440000"), D("20"), D("0.1"), on=DAY
+    )
     base = charges.brokerage + charges.exchange_charges + charges.sebi_charges
     assert charges.gst == (base * D("0.18")).quantize(D("0.01"))
     assert charges.stt > 0  # present, and plainly not part of the base
@@ -569,7 +600,9 @@ def test_each_exchange_is_charged_its_own_transaction_rate():
     value = D("10000000")  # one crore, so a rate reads off directly
 
     def exchange_charge(segment, exchange):
-        return compute_charges(segment, exchange, "SELL", value, D("0"), D("0")).exchange_charges
+        return compute_charges(
+            segment, exchange, "SELL", value, D("0"), D("0"), on=DAY
+        ).exchange_charges
 
     assert exchange_charge("equity_intraday", "NSE") == D("307.00")
     assert exchange_charge("equity_intraday", "BSE") == D("375.00")
@@ -587,8 +620,99 @@ def test_each_exchange_is_charged_its_own_transaction_rate():
     assert exchange_charge("commodity_options", "NCO") == D("100.00")
 
 
+# ---------------------------------------------------------------------------
+# Rates that change on a date
+# ---------------------------------------------------------------------------
+
+NEW_YEAR = date(2027, 1, 1)
+CRORE = D("10000000")  # so a rate reads off directly
+
+
+def _per_crore(segment, exchange, on, symbol="", action="SELL"):
+    return compute_charges(
+        segment, exchange, action, CRORE, D("0"), D("0"), on=on, symbol=symbol
+    ).exchange_charges
+
+
+@pytest.mark.parametrize("action", ["BUY", "SELL"])
+@pytest.mark.parametrize(
+    "segment,exchange,symbol,before,after",
+    [
+        ("equity_delivery", "BSE", "SBIN", "375.00", "300.00"),
+        ("equity_intraday", "BSE", "SBIN", "375.00", "300.00"),
+        ("fno_options", "BFO", "SENSEX07JAN2785000CE", "3250.00", "3550.00"),
+        ("fno_options", "BFO", "BANKEX28JAN2765000PE", "3250.00", "3550.00"),
+    ],
+)
+def test_bse_charges_change_with_the_first_trade_of_2027(
+    segment, exchange, symbol, before, after, action
+):
+    """BSE notices 20261217-21 and 20261217-22, both of 17 December 2026."""
+    assert _per_crore(segment, exchange, DAY, symbol, action) == D(before)
+    assert _per_crore(segment, exchange, NEW_YEAR, symbol, action) == D(after)
+    assert _per_crore(segment, exchange, NEW_YEAR + timedelta(days=400), symbol, action) == D(after)
+
+
+def test_the_rates_are_dated_by_the_last_change_in_force():
+    assert schedule_as_of(DAY) == STATUTORY_SCHEDULE_AS_OF
+    assert schedule_as_of(NEW_YEAR) == "2027-01-01"
+
+
+def test_no_other_exchange_charge_changes_on_that_day():
+    changed = {
+        (segment.key, exchange)
+        for segment in SEGMENTS
+        for exchange, rate in exchange_rates_on(segment, NEW_YEAR).items()
+        if rate != exchange_rates_on(segment, DAY)[exchange]
+    }
+    assert changed == {
+        ("equity_delivery", "BSE"),
+        ("equity_intraday", "BSE"),
+        ("fno_options", "BFO"),
+    }
+
+
+@pytest.mark.parametrize("on", [DAY, NEW_YEAR])
+@pytest.mark.parametrize(
+    "symbol", ["SENSEX5028JAN2728000CE", "RELIANCE28JAN271500PE", "BANKEXTRA28JAN27100CE"]
+)
+def test_other_bse_options_pay_the_lower_rate_before_and_after(symbol, on):
+    """Rs 500 per crore of premium on Sensex 50 and stock options (BSE notice 20240927-37)."""
+    assert _per_crore("fno_options", "BFO", on, symbol) == D("500.00")
+
+
+def test_only_bse_options_are_billed_by_their_underlying():
+    options = SEGMENTS_BY_KEY["fno_options"]
+    assert exchange_rate(options, "NFO", NEW_YEAR, "RELIANCE28JAN271500PE") == D("0.03553")
+    futures = SEGMENTS_BY_KEY["fno_futures"]
+    assert exchange_rate(futures, "BFO", NEW_YEAR, "SENSEX5028JAN27FUT") == D("0")
+    # The calculator knows no symbol, and prices the contracts nearly everyone trades.
+    assert exchange_rate(options, "BFO", NEW_YEAR) == D("0.0355")
+    # An order's exchange and symbol may be typed in small letters.
+    assert exchange_rate(options, "bfo", NEW_YEAR, "sensex07jan2785000ce") == D("0.0355")
+
+
+def test_every_announced_change_names_a_rate_on_the_card_and_they_are_in_order():
+    for change in RATE_CHANGES:
+        assert change.exchange in SEGMENTS_BY_KEY[change.segment].exchange_txn, change
+    assert [change.since for change in RATE_CHANGES] == sorted(c.since for c in RATE_CHANGES)
+
+
+def test_the_main_exchange_stays_first_after_a_change():
+    for segment in SEGMENTS:
+        assert tuple(exchange_rates_on(segment, NEW_YEAR)) == tuple(segment.exchange_txn)
+
+
+def test_the_calculator_prices_a_round_trip_at_the_rates_of_the_day():
+    def exchange_line(on):
+        trade = ("fno_options", "BFO", D("500"), D("500"), D("1000"), D("20"), D("0"))
+        return estimate_round_trip(*trade, on=on)["total"].exchange_charges
+
+    assert (exchange_line(DAY), exchange_line(NEW_YEAR)) == (D("325.00"), D("355.00"))
+
+
 def test_every_line_is_held_to_two_places_and_the_total_is_their_sum():
-    charges = compute_charges("fno_options", "NFO", "BUY", D("1234.56"), D("20"), D("0"))
+    charges = compute_charges("fno_options", "NFO", "BUY", D("1234.56"), D("20"), D("0"), on=DAY)
     for name, value in charges.as_columns().items():
         assert value == value.quantize(D("0.01")), name
     parts = charges.as_columns()
@@ -596,9 +720,15 @@ def test_every_line_is_held_to_two_places_and_the_total_is_their_sum():
 
 
 def test_an_unknown_segment_or_an_empty_trade_is_charged_nothing():
-    assert compute_charges(None, "NSE", "BUY", D("1000"), D("20"), D("0.1")) is NO_CHARGES
-    assert compute_charges("nonsense", "NSE", "BUY", D("1000"), D("20"), D("0.1")) is NO_CHARGES
-    assert compute_charges("equity_intraday", "NSE", "BUY", D("0"), D("20"), D("0.1")) is NO_CHARGES
+    assert compute_charges(None, "NSE", "BUY", D("1000"), D("20"), D("0.1"), on=DAY) is NO_CHARGES
+    assert (
+        compute_charges("nonsense", "NSE", "BUY", D("1000"), D("20"), D("0.1"), on=DAY)
+        is NO_CHARGES
+    )
+    assert (
+        compute_charges("equity_intraday", "NSE", "BUY", D("0"), D("20"), D("0.1"), on=DAY)
+        is NO_CHARGES
+    )
 
 
 # ---------------------------------------------------------------------------

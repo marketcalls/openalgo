@@ -21,6 +21,7 @@ function provider(id: WebSearchProvider['id'], ready: boolean): WebSearchProvide
     tool: 'web_search',
     description: '',
     fetch: id === 'firecrawl' || id === 'tinyfish',
+    research: false,
     has_api_key: ready,
     api_key_fingerprint: null,
     api_key_last_used_at: null,
@@ -92,7 +93,7 @@ describe('fetchRoutingState', () => {
     expect(fetchRoutingState(config())).toEqual({
       text:
         'Pages are read from this server. A page that needs a browser to show its text reads ' +
-        'better with a Firecrawl or TinyFish key, which is then tried first.',
+        'better with an Exa, Firecrawl or TinyFish key, which is then tried first.',
       warn: false,
     })
   })

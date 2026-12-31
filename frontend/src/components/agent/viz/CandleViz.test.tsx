@@ -62,7 +62,7 @@ describe('CandleViz', () => {
     expect(chart.options.timezone).toBe('Asia/Kolkata')
     expect(chart.series[0].type).toBe('candlestick')
     expect(chart.series[0].setData).toHaveBeenCalledWith(SPEC.bars)
-    // Volume rides an overlay scale in the price pane, as it does on /trading.
+    // Volume rides an overlay scale in the price pane, as it does on /charts.
     expect(chart.series[1].type).toBe('histogram')
     await waitFor(() => expect(chart.indicators).toEqual(['ema']))
 

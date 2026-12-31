@@ -146,7 +146,7 @@ Services do `importlib.import_module(f"broker.{broker}.api.<module>")` and call
 | intervals | `api.data` | `BrokerData(auth).timeframe_map` (attribute) | dict |
 | master | `database.master_contract_db` | `master_contract_download()` | emits socketio event |
 | margin | `api.margin_api` | `calculate_margin_api(positions, auth)` | `(response, data)`; `data.data` = `{total_margin_required, span_margin, exposure_margin}` (+ optional `total_charges`) |
-| GTT | `api.gtt_api` | `place_gtt_order`, `modify_gtt_order`, `cancel_gtt_order`, `get_gtt_book` | **optional**: angel, dhan, fyers, indmoney, pocketful, rupeezy, upstox and zerodha have one; the capability gate returns **501** when absent |
+| GTT | `api.gtt_api` | `place_gtt_order`, `modify_gtt_order`, `cancel_gtt_order`, `get_gtt_book` | **optional**: angel, dhan, firstock, fyers, indmoney, pocketful, rupeezy, upstox and zerodha have one; the capability gate returns **501** when absent |
 
 `auth` is always the decrypted broker token string (last positional arg).
 

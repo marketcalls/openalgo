@@ -1,5 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { engineQueryKeys } from '@/api/agentEngines'
+import { claudeSnapshot, listing } from '@/test/engineFixtures'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { EngineRetestRow } from './EngineRetestRow'
 
@@ -17,11 +19,13 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 
 function renderRow() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  client.setQueryData(engineQueryKeys.list(), listing([claudeSnapshot()]))
+  render(
     <QueryClientProvider client={client}>
       <EngineRetestRow />
     </QueryClientProvider>
   )
+  return client
 }
 
 describe('the automatic safety test switch', () => {
@@ -30,7 +34,7 @@ describe('the automatic safety test switch', () => {
     settingsApi.updateSettings.mockReset()
   })
 
-  it('reads on as the server sends it and switches off', async () => {
+  it('reads on as the server sends it, switches off, and has the engine rows read again', async () => {
     const stored = { engine_retest: true }
     settingsApi.getSettings.mockImplementation(async () => ({
       status: 'success',
@@ -41,15 +45,18 @@ describe('the automatic safety test switch', () => {
       return { ...stored }
     })
     const user = userEvent.setup()
-    renderRow()
+    const client = renderRow()
+    const outdated = () => client.getQueryState(engineQueryKeys.list())?.isInvalidated
 
     const control = await screen.findByRole('switch', { name: TITLE })
     await waitFor(() => expect(control).toBeEnabled())
     expect(control).toBeChecked()
+    expect(outdated()).toBe(false)
     await user.click(control)
 
     expect(settingsApi.updateSettings).toHaveBeenCalledWith({ engine_retest: false })
     await waitFor(() => expect(control).not.toBeChecked())
+    expect(outdated()).toBe(true)
     expect(screen.getByText(/Off, the engine waits until you press Test/)).toBeVisible()
   })
 })

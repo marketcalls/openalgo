@@ -8,7 +8,6 @@ event loop conflicts with eventlet in gunicorn+eventlet deployments.
 import json
 import math
 import os
-import ssl
 import struct
 import threading
 import time
@@ -18,6 +17,7 @@ import websocket
 
 from utils import runtime
 from utils.logging import get_logger
+from utils.tls import verified_sslopt
 
 logger = get_logger(__name__)
 
@@ -419,7 +419,7 @@ class MstockWebSocket:
         while self.running and generation == self._generation:
             try:
                 app.run_forever(
-                    sslopt={"cert_reqs": ssl.CERT_NONE},
+                    sslopt=verified_sslopt(),
                     ping_interval=PING_INTERVAL,
                     ping_timeout=PING_TIMEOUT,
                 )
@@ -904,7 +904,7 @@ class MstockWebSocket:
 
             ws = ws_module.create_connection(
                 self.ws_url,
-                sslopt={"cert_reqs": ssl.CERT_NONE},
+                sslopt=verified_sslopt(),
                 timeout=_GTHREAD_STEP_TIMEOUT if deadline is not None else 10,
             )
 

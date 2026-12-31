@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { validQuantity } from '@/lib/trading/quantityStep'
 import { useAuthStore } from '@/stores/authStore'
+import { useThemeStore } from '@/stores/themeStore'
 import type { DockOrder } from './blotter'
 import { SideTag } from './cells'
 
@@ -48,6 +49,8 @@ export function sendsTrigger(pricetype: string): boolean {
 export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
   const [values, setValues] = useState<ModifyValues>({ quantity: 0, price: 0, trigger_price: 0 })
   const [busy, setBusy] = useState(false)
+  const analyzer = useThemeStore((state) => state.appMode === 'analyzer')
+  const fractional = analyzer && order?.exchange === 'CRYPTO'
 
   // Prefilled from the row each time a different order is opened. Done while
   // rendering, when the order differs from the last render's, so the dialog
@@ -139,8 +142,8 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
             <Input
               id="dock-modify-qty"
               type="number"
-              min={step || undefined}
-              step={step || 'any'}
+              min={step || (fractional ? 0 : 1)}
+              step={step || (fractional ? 'any' : 1)}
               aria-invalid={!validQuantity(values.quantity, step)}
               value={values.quantity}
               onChange={(e) => setValues((v) => ({ ...v, quantity: Number(e.target.value) }))}

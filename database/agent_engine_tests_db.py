@@ -138,9 +138,10 @@ def hand_back(kind: str, started: AutomaticTest, asked: AutomaticTest) -> None:
     _change(kind, started, asked)
 
 
-def withdraw_request(kind: str) -> None:
-    """Drop a request not started yet, as when the trader signs the engine out."""
-    asked = kept_request(kind)
+def withdraw_request(kind: str, asked: AutomaticTest | None = None) -> None:
+    """Drop a request not started yet, as when the trader signs the engine out: ``asked``, and
+    none made since it was read, or without it whatever is kept."""
+    asked = asked or kept_request(kind)
     if asked is not None and not asked.started:
         _change(kind, asked, None)
 

@@ -120,7 +120,7 @@ done
 ss -ltn | grep -E '127.0.0.1:(5000|8765)'
 ```
 
-Ports: `FLASK_PORT='5000'` (web, API, `/trading`), `WEBSOCKET_PORT='8765'`
+Ports: `FLASK_PORT='5000'` (web, API, `/charts`), `WEBSOCKET_PORT='8765'`
 (WebSocket proxy). ZeroMQ uses `127.0.0.1:5555` internally. Keep every host on
 `127.0.0.1`; `.sample.env` warns against exposing the WebSocket or ZeroMQ ports.
 
@@ -203,7 +203,7 @@ SDK calls, symbol format and indicators: `docs/prompt/openalgo python sdk.md`,
 `docs/prompt/symbol-format.md`, `docs/prompt/indicators/`. Pass `ta` arguments by
 name; some signatures differ from the docs order.
 
-Charts library (only for standalone chart work; the `/trading` page already ships
+Charts library (only for standalone chart work; the `/charts` page already ships
 it):
 
 ```bash

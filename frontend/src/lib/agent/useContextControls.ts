@@ -1,5 +1,5 @@
 /**
- * What the composer's context ring does, on the Agent chat and the /trading
+ * What the composer's context ring does, on the Agent chat and the /charts
  * panel alike: read how full the model is, compact the chat, start it fresh
  * (Ctrl+Shift+K in this chat's message box) or undo that, and answer the bare
  * `/compact` and `/context` commands.

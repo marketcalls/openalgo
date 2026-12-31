@@ -39,8 +39,10 @@ export interface DockPosition {
   ltp: number
   pnl: number
   pnlpercent?: number
-  lot_size?: number
+  /** Null: the contract size is not known, so the P&L is the book's own. */
+  lot_size?: number | null
   today_realized_pnl?: number
+  message?: string
 }
 
 export interface DockTrade {
@@ -109,10 +111,13 @@ export function parsePosition(raw: Position): DockPosition {
   if (raw.pnlpercent !== undefined && raw.pnlpercent !== null) {
     position.pnlpercent = num(raw.pnlpercent)
   }
-  if (raw.lot_size !== undefined && raw.lot_size !== null) position.lot_size = num(raw.lot_size)
+  if (raw.lot_size !== undefined) {
+    position.lot_size = raw.lot_size === null ? null : num(raw.lot_size)
+  }
   if (raw.today_realized_pnl !== undefined && raw.today_realized_pnl !== null) {
     position.today_realized_pnl = num(raw.today_realized_pnl)
   }
+  if (raw.message) position.message = text(raw.message)
   return position
 }
 
