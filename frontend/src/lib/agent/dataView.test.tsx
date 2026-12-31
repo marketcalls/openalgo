@@ -417,10 +417,9 @@ describe("the view is written by the dashboard library's own rules", () => {
     expect(container.textContent).toContain('1 part not drawn, zero or below: Hedge')
   })
 
-  const year = new Date().getFullYear()
   it.each([
     ['a month', ['2025-10', '2025-11'], ['Oct 2025', 'Nov 2025']],
-    ['a day', [`${year}-12-07`, `${year}-12-08`], ['Dec 7', 'Dec 8']],
+    ['a day', ['2027-12-07', '2027-12-08'], ['Dec 7', 'Dec 8']],
   ])('writes %s on the time axis as the library reads dates', (_what, labels, shown) => {
     const read = axisTicks(labels)
 
@@ -487,7 +486,6 @@ describe('the dashboard library shows dates and times in IST in every zone', () 
     expect(istDates('day.getHours()', '/x/node_modules/other/format.mjs')).toBeNull()
   })
 
-  const year = new Date().getFullYear()
   it.each([
     'UTC',
     'America/Los_Angeles',
@@ -495,7 +493,7 @@ describe('the dashboard library shows dates and times in IST in every zone', () 
   ])('reads 09:20 IST as 9:20 AM in %s', (zone) => {
     inZone(zone)
 
-    const read = axisTicks([`${year}-12-16T09:15:00+05:30`, `${year}-12-16T09:20:00+05:30`])
+    const read = axisTicks(['2027-12-16T09:15:00+05:30', '2027-12-16T09:20:00+05:30'])
 
     expect(read).toContain('Dec 16, 9:20 AM')
   })
@@ -507,7 +505,7 @@ describe('the dashboard library shows dates and times in IST in every zone', () 
   ])('reads a day and a month as they are written in %s', (zone) => {
     inZone(zone)
 
-    expect(axisTicks([`${year}-12-07`, `${year}-12-08`])).toContain('Dec 8')
+    expect(axisTicks(['2027-12-07', '2027-12-08'])).toContain('Dec 8')
     expect(axisTicks(['2025-10', '2025-11'])).toContain('Nov 2025')
   })
 })
@@ -523,6 +521,11 @@ function inZone(zone: string) {
 
 /** The x-axis ticks a TimeSeries of `labels` draws, at a size jsdom does not lay out itself. */
 function axisTicks(labels: string[]): string[] {
+  // January in India, still December in UTC. Only the IST year should be omitted.
+  vi.setSystemTime(new Date('2026-12-31T19:00:00Z'))
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
   const box = { width: 640, height: 320, top: 0, left: 0, right: 640, bottom: 320, x: 0, y: 0 }
   const sized = [
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
