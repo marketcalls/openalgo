@@ -1,9 +1,12 @@
-import { ArrowLeft, BarChart3, Bell, MessageSquare, TrendingUp, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { BackBand, Figure, PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
+import { RULE } from '@/components/platforms/parts'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Spinner } from '@/components/ui/page-loader'
 import {
   Table,
   TableBody,
@@ -12,12 +15,68 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
 import type {
   CommandStats,
   TelegramAnalytics as TelegramAnalyticsType,
   TelegramUser,
 } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
+
+/** A period's commands, most used first, each with its share as a neutral bar. */
+function CommandShares({
+  title,
+  stats,
+  top,
+  total,
+  emptyText,
+  className,
+}: {
+  title: string
+  stats: CommandStats[]
+  top: CommandStats | null
+  total: number
+  emptyText: string
+  className?: string
+}) {
+  return (
+    <Card className={cn('border-0 border-b', RULE, className)}>
+      <CardHeader className={PANEL_HEADER}>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription className={PANEL_NOTE}>
+          {top ? `Most used: /${top.command} (${top.count} times)` : 'No commands recorded'}
+        </CardDescription>
+      </CardHeader>
+      {stats.length === 0 ? (
+        <p className="py-12 text-center text-sm leading-5 text-text-2">{emptyText}</p>
+      ) : (
+        <div className="py-1">
+          {stats.map((stat) => (
+            <div
+              key={stat.command}
+              className="flex h-8 items-center justify-between gap-3 border-b border-grid px-3 last:border-0 xl:px-4"
+            >
+              <Badge variant="secondary" className="font-mono">
+                /{stat.command}
+              </Badge>
+              <div className="flex items-center gap-4">
+                <div className="h-1 w-32 rounded-full bg-line">
+                  <div
+                    className="h-1 rounded-full bg-text-2"
+                    style={{ width: `${(stat.count / total) * 100}%` }}
+                  />
+                </div>
+                <span className="w-12 text-right font-mono text-sm text-foreground">
+                  {stat.count}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  )
+}
 
 export default function TelegramAnalytics() {
   const [analytics, setAnalytics] = useState<TelegramAnalyticsType | null>(null)
@@ -51,15 +110,35 @@ export default function TelegramAnalytics() {
     return stats.reduce((max, s) => (s.count > max.count ? s : max), stats[0])
   }
 
+  // A date the server did not send reads as the missing-value dash.
   const formatDate = (dateString: string | null) => {
-    if (!dateString) return '-'
+    if (!dateString) return '--'
     return new Date(dateString).toLocaleString()
   }
 
+  const handle = (user: TelegramUser) =>
+    user.telegram_username ? `@${user.telegram_username}` : user.first_name || 'Unknown'
+
+  const account = (user: TelegramUser) =>
+    user.openalgo_username ? (
+      <Badge variant="secondary" className="font-mono">
+        {user.openalgo_username}
+      </Badge>
+    ) : (
+      <span className="font-mono text-text-3">--</span>
+    )
+
+  const status = (user: TelegramUser) =>
+    user.notifications_enabled ? (
+      <Badge variant="profit">Active</Badge>
+    ) : (
+      <Badge variant="secondary">Inactive</Badge>
+    )
+
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      <div className="flex items-center justify-center py-16 text-text-2">
+        <Spinner size={20} />
       </div>
     )
   }
@@ -67,7 +146,7 @@ export default function TelegramAnalytics() {
   if (!analytics) {
     return (
       <div className="flex items-center justify-center py-16">
-        <p className="text-muted-foreground">Failed to load analytics data</p>
+        <p className="text-sm leading-5 text-text-2">Failed to load analytics data</p>
       </div>
     )
   }
@@ -79,230 +158,135 @@ export default function TelegramAnalytics() {
 
   const topCommand7d = getTopCommand(safeStats7d)
   const topCommand30d = getTopCommand(safeStats30d)
+  const recentUsers = safeUsers.slice(0, 10)
 
   return (
-    <div className="py-6 space-y-6">
-      {/* Header */}
-      <div>
-        <div className="flex items-center gap-2 mb-2">
-          <Link to="/telegram" className="text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <BarChart3 className="h-6 w-6" />
-            Bot Analytics
-          </h1>
-        </div>
-        <p className="text-muted-foreground">
-          View usage statistics and trends for your Telegram bot
-        </p>
-      </div>
+    <div data-page-flush className={PAGE}>
+      <BackBand
+        heading="Bot Analytics"
+        description="View usage statistics and trends for your Telegram bot"
+        back={{ to: '/telegram', label: 'Back to Telegram Bot' }}
+      />
 
       {/* Overview Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-blue-500 flex items-center justify-center">
-                <Users className="h-5 w-5 text-white" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{analytics.total_users}</p>
-                <p className="text-sm text-muted-foreground">Total Users</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-green-500 flex items-center justify-center">
-                <Bell className="h-5 w-5 text-white" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{analytics.active_users}</p>
-                <p className="text-sm text-muted-foreground">Active Users</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-purple-500 flex items-center justify-center">
-                <MessageSquare className="h-5 w-5 text-white" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{getTotalCommands(safeStats7d)}</p>
-                <p className="text-sm text-muted-foreground">Commands (7d)</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-orange-500 flex items-center justify-center">
-                <TrendingUp className="h-5 w-5 text-white" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{getTotalCommands(safeStats30d)}</p>
-                <p className="text-sm text-muted-foreground">Commands (30d)</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 md:grid-cols-4">
+        <Figure label="Total Users" value={analytics.total_users} />
+        <Figure label="Active Users" value={analytics.active_users} />
+        <Figure label="Commands (7d)" value={getTotalCommands(safeStats7d)} />
+        <Figure label="Commands (30d)" value={getTotalCommands(safeStats30d)} />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* 7-Day Stats */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Last 7 Days</CardTitle>
-            <CardDescription>
-              {topCommand7d
-                ? `Most used: /${topCommand7d.command} (${topCommand7d.count} times)`
-                : 'No commands recorded'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {safeStats7d.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8">
-                No command data for the last 7 days
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {safeStats7d.map((stat) => (
-                  <div key={stat.command} className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline">/{stat.command}</Badge>
-                    </div>
-                    <div className="flex items-center gap-4">
-                      <div className="w-32 bg-muted rounded-full h-2">
-                        <div
-                          className="bg-primary h-2 rounded-full"
-                          style={{
-                            width: `${(stat.count / getTotalCommands(safeStats7d)) * 100}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="text-sm font-medium w-12 text-right">{stat.count}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* 30-Day Stats */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Last 30 Days</CardTitle>
-            <CardDescription>
-              {topCommand30d
-                ? `Most used: /${topCommand30d.command} (${topCommand30d.count} times)`
-                : 'No commands recorded'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {safeStats30d.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8">
-                No command data for the last 30 days
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {safeStats30d.map((stat) => (
-                  <div key={stat.command} className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline">/{stat.command}</Badge>
-                    </div>
-                    <div className="flex items-center gap-4">
-                      <div className="w-32 bg-muted rounded-full h-2">
-                        <div
-                          className="bg-primary h-2 rounded-full"
-                          style={{
-                            width: `${(stat.count / getTotalCommands(safeStats30d)) * 100}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="text-sm font-medium w-12 text-right">{stat.count}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+      <div className="grid md:grid-cols-2">
+        <CommandShares
+          title="Last 7 Days"
+          stats={safeStats7d}
+          top={topCommand7d}
+          total={getTotalCommands(safeStats7d)}
+          emptyText="No command data for the last 7 days"
+          className="md:border-r"
+        />
+        <CommandShares
+          title="Last 30 Days"
+          stats={safeStats30d}
+          top={topCommand30d}
+          total={getTotalCommands(safeStats30d)}
+          emptyText="No command data for the last 30 days"
+        />
       </div>
 
       {/* User Activity */}
-      <Card>
-        <CardHeader>
+      <Card className="flex-1 border-0">
+        <CardHeader className={PANEL_HEADER}>
           <CardTitle>User Activity</CardTitle>
-          <CardDescription>Recent user activity overview</CardDescription>
+          <CardDescription className={PANEL_NOTE}>Recent user activity overview</CardDescription>
         </CardHeader>
-        <CardContent>
-          <div className="border rounded-md">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>User</TableHead>
-                  <TableHead>OpenAlgo Account</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Joined</TableHead>
-                  <TableHead>Last Active</TableHead>
+
+        {/* Table, from 768 */}
+        <Table className="max-md:hidden md:max-lg:text-xs">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="first:pl-3 lg:w-32 xl:first:pl-4">User</TableHead>
+              <TableHead className="lg:w-50">OpenAlgo Account</TableHead>
+              <TableHead className="lg:w-35">Status</TableHead>
+              <TableHead className="lg:w-45 xl:w-55">Joined</TableHead>
+              <TableHead className="last:pr-3 lg:w-45 xl:w-55 xl:last:pr-4">Last Active</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {safeUsers.length === 0 ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={5} className="h-14 text-center text-sm text-text-2">
+                  No users registered yet
+                </TableCell>
+              </TableRow>
+            ) : (
+              recentUsers.map((user: TelegramUser) => (
+                <TableRow key={user.telegram_id}>
+                  <TableCell className="font-mono font-medium first:pl-3 xl:first:pl-4">
+                    {handle(user)}
+                  </TableCell>
+                  <TableCell>{account(user)}</TableCell>
+                  <TableCell>{status(user)}</TableCell>
+                  <TableCell className="font-mono text-xs">{formatDate(user.created_at)}</TableCell>
+                  <TableCell
+                    className={cn(
+                      'font-mono text-xs last:pr-3 xl:last:pr-4',
+                      !user.last_active && 'text-text-3'
+                    )}
+                  >
+                    {formatDate(user.last_active)}
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {safeUsers.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                      No users registered yet
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  safeUsers.slice(0, 10).map((user: TelegramUser) => (
-                    <TableRow key={user.telegram_id}>
-                      <TableCell>
-                        <div>
-                          <p className="font-medium">
-                            {user.telegram_username
-                              ? `@${user.telegram_username}`
-                              : user.first_name || 'Unknown'}
-                          </p>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {user.openalgo_username ? (
-                          <Badge variant="outline">{user.openalgo_username}</Badge>
-                        ) : (
-                          <span className="text-muted-foreground">-</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {user.notifications_enabled ? (
-                          <Badge className="bg-green-500 hover:bg-green-600">Active</Badge>
-                        ) : (
-                          <Badge variant="secondary">Inactive</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-sm">{formatDate(user.created_at)}</TableCell>
-                      <TableCell className="text-sm">{formatDate(user.last_active)}</TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-          {safeUsers.length > 10 && (
-            <div className="mt-4 text-center">
-              <Link to="/telegram/users" className="text-sm text-primary hover:underline">
-                View all {safeUsers.length} users
-              </Link>
-            </div>
+              ))
+            )}
+          </TableBody>
+        </Table>
+
+        {/* Rows, below 768 */}
+        <ul className="md:hidden">
+          {safeUsers.length === 0 ? (
+            <li className="px-3 py-8 text-center text-sm leading-5 text-text-2">
+              No users registered yet
+            </li>
+          ) : (
+            recentUsers.map((user) => (
+              <li key={user.telegram_id} className="border-b border-grid px-3 py-2">
+                <div className="flex min-h-7 items-center gap-2">
+                  <span className="truncate font-mono text-sm leading-5 font-medium">
+                    {handle(user)}
+                  </span>
+                  {account(user)}
+                  <span className="ml-auto shrink-0">{status(user)}</span>
+                </div>
+                <div className="flex flex-wrap gap-x-4 text-xs leading-5 text-text-2">
+                  <span>
+                    Joined{' '}
+                    <span className="font-mono text-foreground">{formatDate(user.created_at)}</span>
+                  </span>
+                  <span>
+                    Last Active{' '}
+                    <span
+                      className={cn(
+                        'font-mono',
+                        user.last_active ? 'text-foreground' : 'text-text-3'
+                      )}
+                    >
+                      {formatDate(user.last_active)}
+                    </span>
+                  </span>
+                </div>
+              </li>
+            ))
           )}
-        </CardContent>
+        </ul>
+
+        {safeUsers.length > 10 && (
+          <div className="flex min-h-11 items-center justify-center border-t border-grid">
+            <Button variant="link" className="max-md:h-11" asChild>
+              <Link to="/telegram/users">View all {safeUsers.length} users</Link>
+            </Button>
+          </div>
+        )}
       </Card>
     </div>
   )

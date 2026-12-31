@@ -35,6 +35,13 @@ from utils.logging import get_logger
 # Import our HSM implementation
 from .fyers_adapter import FyersAdapter
 from .fyers_mapping import FyersDataMapper
+from .fyers_plan_limits import (
+    FyersLimitsConfigError,
+    SymbolBudget,
+    budget_for,
+    current_profile,
+    load_profiles,
+)
 from .fyers_tbt_websocket import FyersTbtWebSocket
 
 
@@ -90,7 +97,47 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # causing ticks to land in the wrong row on the option chain.
         self._hsm_callback_registry: dict = {}
 
+        # The user's plan budget (fyers_plan_limits), set by initialize().
+        self._budget: SymbolBudget | None = None
+
         self.logger.info("Fyers WebSocket Adapter initialized")
+
+    # 50-level depth is requested as "<symbol>:50". The plan budget counts it as
+    # the same instrument as "<symbol>"; the ConnectionPool keys on the raw
+    # symbol string, so it sees one pool symbol per spelling.
+    _TBT_SUFFIX = ":50"
+    _SPELLINGS_PER_INSTRUMENT = ("", _TBT_SUFFIX)
+
+    @classmethod
+    def pool_limits(cls) -> tuple[int, int] | None:
+        """(symbols per connection, connections) for the pool, from the saved plan.
+
+        The plan budget (``_admit``) is the limit the trader meets, with the
+        FYERS_PLAN_LIMIT answer naming the plan and the counts. The pool's own
+        check runs first, before the adapter is called, so its ceiling must be
+        one the pool cannot reach while the budget still has room or is about
+        to refuse. The pool counts one symbol per distinct (symbol, exchange)
+        it holds, whatever the modes on it (an upgrade or a covered lower mode
+        adds nothing), and nothing for an unsubscribed symbol. One budget
+        instrument therefore occupies at most one pool symbol per spelling in
+        ``_SPELLINGS_PER_INSTRUMENT``. A connection carrying its full share of
+        the plan (``per_connection_cap`` instruments) holds at most
+        ``len(spellings) * per_connection_cap`` pool symbols, and the pool
+        refuses only when a connection holds ``max_symbols`` already, so one
+        more than that is the smallest ceiling that always leaves the next new
+        symbol to the budget. The pool stays a backstop and never the gate.
+
+        None when the limits file is missing or invalid: the pool then keeps
+        its default size and initialize() refuses to start the feed with the
+        problem named.
+        """
+        try:
+            profile = current_profile()
+        except FyersLimitsConfigError as exc:
+            get_logger("fyers_websocket_adapter").error(f"Fyers feed limits not loaded: {exc}")
+            return None
+        ceiling = len(cls._SPELLINGS_PER_INSTRUMENT) * profile.per_connection_cap + 1
+        return ceiling, profile.max_connections
 
     def initialize(
         self, broker_name: str, user_id: str, auth_data: dict[str, str] | None = None
@@ -109,6 +156,18 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
         try:
             self.user_id = user_id
             self.broker_name = broker_name
+
+            # The plan limits come first: with a missing or invalid limits
+            # file the feed does not start, rather than stream with guesses.
+            try:
+                load_profiles()
+            except FyersLimitsConfigError as exc:
+                raise FyersLimitsConfigError(
+                    f"The Fyers feed did not start because its limits file has a problem: "
+                    f"{exc}. Fix the file or restore the shipped copy, then restart."
+                ) from exc
+            self._budget = budget_for(user_id)
+            self._budget.attach(id(self))
 
             # self.logger.info(f"Initializing Fyers adapter for user: {user_id}")
 
@@ -219,6 +278,8 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 if subscription_count > 0:
                     self.logger.debug(f"Cleared {subscription_count} active subscriptions")
 
+            self._release_budget()
+
             # Disconnect from TBT WebSocket (50-level depth)
             self._disconnect_tbt()
 
@@ -282,7 +343,25 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     return {"status": "error", "message": err}
                 self.logger.info("Successfully reconnected to Fyers WebSocket")
 
+            if mode not in (1, 2, 3):
+                self.logger.error(f"Unsupported subscription mode: {mode}")
+                return {"status": "error", "message": f"Unsupported subscription mode: {mode}"}
+
+            # The plan's symbol total is checked here, before anything is
+            # queued: the real subscribe happens later in _flush_hsm_batch, so
+            # a refusal after queueing would have told the client success.
+            budget_key = self._instrument_key(exchange, symbol)
+            refusal = self._admit(budget_key)
+            if refusal is not None:
+                return refusal
+        except Exception as e:
+            self.logger.error(f"Subscription error: {e}")
+            return {"status": "error", "message": f"Subscription failed: {str(e)}"}
+
+        try:
             with self.lock:
+                # Set when 50-level depth falls back to 5 levels, so the client is told.
+                actual_depth: int | None = None
                 # Convert to OpenAlgo format
                 symbol_info = [{"exchange": exchange, "symbol": symbol}]
 
@@ -379,6 +458,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                                 "DepthUpdate", exchange, actual_symbol, data_callback, mode
                             )
                             success = True
+                            actual_depth = 5
                     else:
                         # 5-level depth (HSM WebSocket) via batch queue
                         self._enqueue_hsm_subscribe(
@@ -388,9 +468,6 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         self.logger.debug(
                             f"Queued 5-level depth (HSM) for {exchange}:{actual_symbol}"
                         )
-                else:
-                    self.logger.error(f"Unsupported subscription mode: {mode}")
-                    return {"status": "error", "message": f"Unsupported subscription mode: {mode}"}
 
                 if success:
                     # Track subscription
@@ -403,13 +480,17 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     }
 
                     self.logger.debug(f"Subscribed to {exchange}:{symbol} (mode: {mode})")
-                    return {
+                    response = {
                         "status": "success",
                         "message": f"Subscribed to {exchange}:{symbol}",
                         "mode": mode,
                     }
+                    if actual_depth is not None:
+                        response["actual_depth"] = actual_depth
+                    return response
                 else:
                     self.logger.error(f"Failed to subscribe to {exchange}:{symbol}")
+                    self._release_unsent(exchange, symbol, budget_key)
                     return {
                         "status": "error",
                         "message": f"Failed to subscribe to {exchange}:{symbol}",
@@ -417,6 +498,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
         except Exception as e:
             self.logger.error(f"Subscription error: {e}")
+            self._release_unsent(exchange, symbol, budget_key)
             return {"status": "error", "message": f"Subscription failed: {str(e)}"}
 
     def unsubscribe(self, symbol: str, exchange: str, mode: int = 2):
@@ -479,6 +561,13 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     if mode == 3:
                         self._unsubscribe_tbt_depth(symbol, exchange)
 
+                    # The plan budget lets the instrument go once no mode of it
+                    # (50-level depth included) remains; Fyers keeps counting it
+                    # until this socket closes, and so does the budget.
+                    budget = getattr(self, "_budget", None)
+                    if budget is not None and not self._instrument_in_use(exchange, symbol):
+                        budget.let_go(id(self), self._instrument_key(exchange, symbol))
+
                     # If no more subscriptions, disconnect completely to stop background data
                     # This is needed for Fyers HSM which doesn't support selective unsubscription
                     if len(self.subscriptions) == 0:
@@ -494,6 +583,9 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                                 # Don't set to None - keep the adapter instance for reuse
                                 # self.fyers_adapter = None
                             self.connected = False
+                            budget = getattr(self, "_budget", None)
+                            if budget is not None:
+                                budget.socket_reset(id(self))
 
                             # Clear all callbacks
                             if hasattr(self, "active_callbacks"):
@@ -549,12 +641,62 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     "mode": mode,
                 }
             )
-            if self._hsm_batch_timer is None:
-                self._hsm_batch_timer = threading.Timer(
-                    self.HSM_BATCH_DELAY_SEC, self._flush_hsm_batch
-                )
-                self._hsm_batch_timer.daemon = True
-                self._hsm_batch_timer.start()
+            self._arm_hsm_flush_locked()
+
+    def _arm_hsm_flush_locked(self) -> None:
+        """Start the batch flush timer if none is running; caller holds _hsm_batch_lock."""
+        if self._hsm_batch_timer is None:
+            self._hsm_batch_timer = threading.Timer(self.HSM_BATCH_DELAY_SEC, self._flush_hsm_batch)
+            self._hsm_batch_timer.daemon = True
+            self._hsm_batch_timer.start()
+
+    @classmethod
+    def _instrument_key(cls, exchange: str, symbol: str) -> str:
+        """The plan budget's unit: one instrument, whatever the mode or depth."""
+        return f"{exchange}:{cls._base_symbol(symbol)}"
+
+    @classmethod
+    def _base_symbol(cls, symbol: str) -> str:
+        """The symbol without its 50-level depth spelling."""
+        return symbol.removesuffix(cls._TBT_SUFFIX)
+
+    def _instrument_in_use(self, exchange: str, symbol: str) -> bool:
+        """Whether any mode of the instrument (50-level depth included) is still subscribed."""
+        base = self._base_symbol(symbol)
+        return any(
+            f"{exchange}:{base}{spelling}:{m}" in self.subscriptions
+            for spelling in self._SPELLINGS_PER_INSTRUMENT
+            for m in (1, 2, 3)
+        )
+
+    def _admit(self, budget_key: str) -> dict | None:
+        """Ask the plan budget for ``budget_key``; the error answer when refused."""
+        budget = getattr(self, "_budget", None)
+        if budget is None:
+            return None
+        refusal = budget.admit(id(self), budget_key)
+        if refusal is None:
+            return None
+        # The first refusal of a burst is logged at once; the flush then logs
+        # one summary for the whole burst. Arm it even when nothing else is
+        # queued, or an all-refused burst would never be summarised.
+        with self._hsm_batch_lock:
+            self._arm_hsm_flush_locked()
+        if refusal.first_in_burst:
+            self.logger.warning(refusal.message)
+        return refusal.response()
+
+    def _release_unsent(self, exchange: str, symbol: str, budget_key: str) -> None:
+        """Give back an admitted slot whose subscribe failed before it was queued."""
+        budget = getattr(self, "_budget", None)
+        if budget is not None and not self._instrument_in_use(exchange, symbol):
+            budget.release_unsent(id(self), budget_key)
+
+    def _release_budget(self) -> None:
+        """This adapter's sockets are gone: the budget forgets its holds and its place."""
+        budget = getattr(self, "_budget", None)
+        if budget is not None:
+            budget.socket_closed(id(self))
 
     # OpenAlgo modes served by each FyersAdapter feed slot
     _SLOT_MODES = {"SymbolUpdate": (1, 2), "DepthUpdate": (3,)}
@@ -631,6 +773,11 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 pending = self._hsm_batch_queue
                 self._hsm_batch_queue = []
                 self._hsm_batch_timer = None
+
+            budget = getattr(self, "_budget", None)
+            summary = budget.drain_refused() if budget is not None else None
+            if summary:
+                self.logger.warning(summary)
 
             if not pending:
                 return
@@ -711,6 +858,9 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # Use original_symbol for topic matching, default to symbol if not provided
         topic_symbol = original_symbol if original_symbol else symbol
         try:
+            if self._tbt_cap_reached(f"{exchange}:{topic_symbol}"):
+                return False
+
             # Initialize TBT client if needed
             if not self.tbt_client:
                 # The TBT socket and its URL lookup authenticate with
@@ -775,6 +925,21 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
         except Exception as e:
             self.logger.error(f"TBT subscription error: {e}")
             return False
+
+    def _tbt_cap_reached(self, subscription_key: str) -> bool:
+        """Whether this adapter's one TBT socket already carries the plan's TBT symbols."""
+        if getattr(self, "_budget", None) is None or subscription_key in self.tbt_subscriptions:
+            return False
+        profile = current_profile()
+        tbt = profile.tbt
+        if tbt is None or len(self.tbt_subscriptions) < tbt.symbols_per_connection:
+            return False
+        self.logger.warning(
+            f"Fyers {profile.display_name} plan allows "
+            f"{tbt.symbols_per_connection} symbol(s) of 50-level depth on a connection; "
+            f"{len(self.tbt_subscriptions)} in use, so {subscription_key} gets 5-level depth."
+        )
+        return True
 
     def _unsubscribe_tbt_depth(self, symbol: str, exchange: str) -> bool:
         """
@@ -1214,6 +1379,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Clear subscriptions
             with self.lock:
                 self.subscriptions.clear()
+            self._release_budget()
 
             # Cleanup TBT client
             self._disconnect_tbt()
@@ -1253,6 +1419,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
             if hasattr(self, "subscriptions"):
                 self.subscriptions.clear()
+            self._release_budget()
 
             # Force cleanup TBT
             if hasattr(self, "tbt_client") and self.tbt_client:

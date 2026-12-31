@@ -1453,7 +1453,11 @@ def get_synthetic_future(underlying: str, exchange: str, expiry_date: str) -> st
         expiry_date: Expiry date in format 'DDMMMYY' (e.g., '25NOV25')
 
     Returns:
-        JSON with atm_strike, expiry, status, synthetic_future_price, underlying, underlying_ltp
+        JSON with atm_strike, expiry, status, synthetic_future_price, forward_source,
+        underlying, underlying_ltp. forward_source is atm_pair, atm_pair_unconfirmed (the
+        ATM pair sits away from the underlying and too few strikes around it are priced
+        to confirm it) or strikes_around_atm (the strikes around the ATM pair outvoted it,
+        or stood in for it when it had no traded price).
     """
     try:
         response = client.syntheticfuture(
@@ -1491,10 +1495,17 @@ def get_option_greeks(
                              Optional — auto-detected when omitted.
         expiry_time: Custom expiry time in HH:MM format (e.g., '19:00'). Required for
                      MCX contracts with non-standard expiry times. Exchange defaults:
-                     NFO/BFO=15:30, CDS=12:30, MCX=23:30.
+                     NFO/BFO=15:30, CDS=12:30, CRYPTO=17:30 (XAUT 21:30), MCX=the
+                     close of that day's session in the market calendar.
 
     Returns:
         JSON with greeks, implied_volatility, spot_price, strike, days_to_expiry.
+        From the expiry cut-off to the close of that day's session
+        implied_volatility is null, time_value is 0, delta is 1 or -1 for an
+        in-the-money leg that is settled by delivery (a stock option) and 0
+        otherwise, the other Greeks are 0, intrinsic_value is given and note says
+        which price decided moneyness. After that close the option has expired
+        and the call fails with "Option has expired on DD-Mon-YYYY".
     """
     try:
         params: dict[str, Any] = {

@@ -5,21 +5,32 @@
  * simulation, so re-fetching per tab would risk two tabs disagreeing about
  * the same portfolio.
  */
+
+import { useQuery } from '@tanstack/react-query'
+import { CircleAlert, X } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { useQuery } from '@tanstack/react-query'
 import {
+  downloadTearsheet,
+  listBenchmarks,
   type PortfolioHolding,
   type PriceSource,
   type RebalanceRule,
-  downloadTearsheet,
-  listBenchmarks,
   runPortfolioBacktest,
 } from '@/api/portfolio'
 import { ChargeControls } from '@/components/portfolio/ChargeControls'
 import { SymbolSearchInput } from '@/components/portfolio/SymbolSearchInput'
+import { Notice, Panel, ToolHeader, ToolPage } from '@/components/portfolio/ToolParts'
+import {
+  BODY,
+  FIELD,
+  MICRO,
+  NOTE,
+  RULE,
+  SELECT_FIELD,
+  STACKED,
+} from '@/components/portfolio/toolClasses'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -29,10 +40,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { buildPortfolioRequest, type ChargeState, DEFAULT_CHARGES } from '@/lib/portfolioRequest'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { usePortfolioBacktestStore } from '@/stores/portfolioBacktestStore'
-import { cn } from '@/lib/utils'
-import { DEFAULT_CHARGES, buildPortfolioRequest, type ChargeState } from '@/lib/portfolioRequest'
 
 const REBALANCE: { value: RebalanceRule; label: string; note: string }[] = [
   { value: 'never', label: 'Never', note: 'Buy & Hold' },
@@ -47,6 +58,17 @@ function todayISO(offsetYears = 0): string {
   return d.toISOString().slice(0, 10)
 }
 
+/**
+ * A holding as the form keeps it: the holding plus an id for its row. Rows can
+ * be removed from the middle, and each holds its own search box and picker
+ * state, so a row keyed by its position would hand that state to the row
+ * below it. The id never reaches the request (see `buildRequest`).
+ */
+type HoldingRow = PortfolioHolding & { rowId: number }
+
+let holdingRowSeq = 0
+const nextHoldingRowId = () => ++holdingRowSeq
+
 export default function PortfolioBacktester() {
   const navigate = useNavigate()
   const { apiKey } = useAuthStore()
@@ -56,9 +78,9 @@ export default function PortfolioBacktester() {
   const sourceId = useId()
   const riskFreeId = useId()
 
-  const [holdings, setHoldings] = useState<PortfolioHolding[]>([
-    { symbol: 'NIFTYBEES', exchange: 'NSE', weight: 60 },
-    { symbol: 'GOLDBEES', exchange: 'NSE', weight: 40 },
+  const [holdings, setHoldings] = useState<HoldingRow[]>(() => [
+    { rowId: nextHoldingRowId(), symbol: 'NIFTYBEES', exchange: 'NSE', weight: 60 },
+    { rowId: nextHoldingRowId(), symbol: 'GOLDBEES', exchange: 'NSE', weight: 40 },
   ])
   const [benchmark, setBenchmark] = useState('NIFTY')
   const [rebalance, setRebalance] = useState<RebalanceRule>('never')
@@ -96,20 +118,13 @@ export default function PortfolioBacktester() {
     setHoldings((prev) => {
       const newWeight = Math.max(0, Math.min(100, Number.isFinite(raw) ? raw : 0))
       const remaining = 100 - newWeight
-      const othersSum = prev.reduce(
-        (s, h, n) => (n === i ? s : s + (Number(h.weight) || 0)),
-        0
-      )
+      const othersSum = prev.reduce((s, h, n) => (n === i ? s : s + (Number(h.weight) || 0)), 0)
       const otherCount = prev.length - 1
       return prev.map((h, n) => {
         if (n === i) return { ...h, weight: newWeight }
         const w = Number(h.weight) || 0
         const scaled =
-          othersSum > 0
-            ? (w * remaining) / othersSum
-            : otherCount > 0
-              ? remaining / otherCount
-              : 0
+          othersSum > 0 ? (w * remaining) / othersSum : otherCount > 0 ? remaining / otherCount : 0
         return { ...h, weight: Number(scaled.toFixed(2)) }
       })
     })
@@ -129,7 +144,10 @@ export default function PortfolioBacktester() {
             ? Number(((Number(h.weight) || 0) * (remaining / existingSum)).toFixed(2))
             : Number((remaining / prev.length).toFixed(2)),
       }))
-      return [...scaled, { symbol: '', exchange: 'NSE', weight: newWeight }]
+      return [
+        ...scaled,
+        { rowId: nextHoldingRowId(), symbol: '', exchange: 'NSE', weight: newWeight },
+      ]
     })
 
   const distributeEqually = () =>
@@ -140,7 +158,7 @@ export default function PortfolioBacktester() {
   const buildRequest = () =>
     buildPortfolioRequest({
       apiKey: apiKey ?? '',
-      holdings,
+      holdings: holdings.map(({ rowId: _rowId, ...holding }) => holding),
       startDate,
       endDate,
       benchmark: benchmark === 'none' ? null : benchmark,
@@ -192,25 +210,37 @@ export default function PortfolioBacktester() {
     }
   }
 
-  return (
-    <div className="container mx-auto space-y-4 p-4">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Portfolio Backtester</h1>
-        <p className="text-sm text-muted-foreground">
-          Build a portfolio, set weights, pick a benchmark, and see how it would have
-          performed. Costs and rebalancing are modelled, not assumed away.
-        </p>
-      </div>
+  const weightsNote = <p className={NOTE}>Weights are normalised, so they need not total 100.</p>
+  const total = (
+    <span
+      className={cn(
+        'font-mono text-sm whitespace-nowrap tabular-nums',
+        Math.abs(totalWeight - 100) < 0.01 ? 'text-profit' : 'text-text-2'
+      )}
+    >
+      Total {totalWeight.toFixed(1)}%
+    </span>
+  )
 
-      {/* ── Builder ─────────────────────────────────────────────────── */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Benchmark</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
+  return (
+    <ToolPage actionBar>
+      <ToolHeader
+        title="Portfolio Backtester"
+        description="Build a portfolio, set weights, pick a benchmark, and see how it would have performed. Costs and rebalancing are modelled, not assumed away."
+      />
+
+      {/* Phones read the holdings first; from 768 the settings row leads and the costs
+          run down the right. */}
+      <div
+        className={cn(
+          'grid grid-cols-1 border-b border-line md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_320px] md:grid-rows-[auto_auto_auto_1fr] xl:grid-cols-[repeat(3,minmax(0,1fr))_320px]',
+          RULE
+        )}
+      >
+        <Panel title="Benchmark" className={cn(STACKED, 'order-2 md:order-none md:border-r')}>
+          <div className={BODY}>
             <Select value={benchmark} onValueChange={setBenchmark}>
-              <SelectTrigger>
+              <SelectTrigger className={cn(SELECT_FIELD, 'font-mono')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -218,110 +248,111 @@ export default function PortfolioBacktester() {
                 {benchmarks.map((b) => (
                   <SelectItem key={`${b.exchange}-${b.symbol}`} value={b.symbol}>
                     {b.symbol}{' '}
-                    <span className="text-muted-foreground">
-                      {b.exchange.replace('_INDEX', '')}
-                    </span>
+                    <span className="text-text-3">{b.exchange.replace('_INDEX', '')}</span>
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">
-              Indices only, from your broker's instrument master -- alpha and
-              beta against a single stock would not mean anything.
+            <p className={NOTE}>
+              Indices only, from your broker's instrument master -- alpha and beta against a single
+              stock would not mean anything.
             </p>
-          </CardContent>
-        </Card>
+          </div>
+        </Panel>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Rebalancing</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <Select
-              value={rebalance}
-              onValueChange={(v) => setRebalance(v as RebalanceRule)}
-            >
-              <SelectTrigger>
+        <Panel title="Rebalancing" className={cn(STACKED, 'order-3 md:order-none md:border-r')}>
+          <div className={BODY}>
+            <Select value={rebalance} onValueChange={(v) => setRebalance(v as RebalanceRule)}>
+              <SelectTrigger className={SELECT_FIELD}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {REBALANCE.map((r) => (
                   <SelectItem key={r.value} value={r.value}>
-                    {r.label} <span className="text-muted-foreground">{r.note}</span>
+                    {r.label} <span className="text-text-3">{r.note}</span>
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">
-              More often is not better, it costs turnover.
-            </p>
-          </CardContent>
-        </Card>
+            <p className={NOTE}>More often is not better, it costs turnover.</p>
+          </div>
+        </Panel>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Analysis Period</CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-2">
-            <div>
-              <Label htmlFor={startDateId} className="text-xs">
+        <Panel title="Analysis Period" className={cn(STACKED, 'order-4 md:order-none')}>
+          <div className={cn(BODY, 'grid grid-cols-2 gap-2 space-y-0')}>
+            <div className="space-y-1.5">
+              <Label htmlFor={startDateId} className={MICRO}>
                 Start
               </Label>
               <Input
                 id={startDateId}
                 type="date"
+                className={cn(FIELD, 'font-mono')}
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
               />
             </div>
-            <div>
-              <Label htmlFor={endDateId} className="text-xs">
+            <div className="space-y-1.5">
+              <Label htmlFor={endDateId} className={MICRO}>
                 End
               </Label>
               <Input
                 id={endDateId}
                 type="date"
+                className={cn(FIELD, 'font-mono')}
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
               />
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </Panel>
 
-      <div className="grid gap-4 lg:grid-cols-4">
-        {/* Left: holdings and run controls */}
-        <Card className="lg:col-span-3">
-          <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-            <div>
-              <CardTitle className="text-base">Portfolio Holdings</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                NSE and BSE cash equity and ETFs.
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={addHolding}>
+        <Panel
+          title="Portfolio Holdings"
+          meta="NSE and BSE cash equity and ETFs."
+          className={cn(
+            'order-1 border-b border-line md:order-none md:col-span-2 xl:col-span-3',
+            RULE
+          )}
+          stackActions
+          actions={
+            <div className="flex gap-2 max-md:grid max-md:grid-cols-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="max-md:h-11 max-md:text-sm"
+                onClick={addHolding}
+              >
                 Add Stock
               </Button>
-              <Button variant="outline" size="sm" onClick={distributeEqually}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="max-md:h-11 max-md:text-sm"
+                onClick={distributeEqually}
+              >
                 Distribute Equally
               </Button>
             </div>
-          </CardHeader>
-          <CardContent className="space-y-2">
+          }
+        >
+          {/* A holding row is compact (search takes the room, % inside the weight, an X for
+              Remove) on phones and wherever the holdings column is under 34rem, as it is from
+              768 to about 900 beside the costs. The full row needs about 33rem, and past its
+              column Remove would sit under the costs panel. */}
+          <div className={cn(BODY, '@container space-y-2')}>
             {holdings.map((h, i) => (
-              <div key={`row-${i}-${h.symbol}`} className="flex items-center gap-2">
+              <div key={h.rowId} className="flex items-center gap-2">
                 <SymbolSearchInput
-                  className="w-56"
+                  className="min-w-0 flex-1 md:@min-[34rem]:w-56 md:@min-[34rem]:flex-none"
                   value={h.symbol}
                   exchange={h.exchange as 'NSE' | 'BSE'}
                   onSelect={(sym) => setHolding(i, { symbol: sym })}
                 />
-                <Select
-                  value={h.exchange}
-                  onValueChange={(v) => setHolding(i, { exchange: v })}
-                >
-                  <SelectTrigger className="w-20">
+                <Select value={h.exchange} onValueChange={(v) => setHolding(i, { exchange: v })}>
+                  <SelectTrigger
+                    className={cn(SELECT_FIELD, 'w-20 shrink-0 font-mono md:@min-[34rem]:w-24')}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -329,84 +360,106 @@ export default function PortfolioBacktester() {
                     <SelectItem value="BSE">BSE</SelectItem>
                   </SelectContent>
                 </Select>
-                <Input
-                  className="w-20"
-                  type="number"
-                  value={h.weight}
-                  onChange={(e) => setWeight(i, Number(e.target.value))}
-                />
-                <span className="text-xs text-muted-foreground">%</span>
+                <div className="relative flex shrink-0 items-center gap-1.5">
+                  <Input
+                    className={cn(
+                      FIELD,
+                      'w-20 pr-7 text-right font-mono md:@min-[34rem]:w-24 md:@min-[34rem]:pr-[9px]'
+                    )}
+                    type="number"
+                    value={h.weight}
+                    onChange={(e) => setWeight(i, Number(e.target.value))}
+                  />
+                  <span className="text-text-3 pointer-events-none absolute right-2.5 text-xs md:@min-[34rem]:pointer-events-auto md:@min-[34rem]:static">
+                    %
+                  </span>
+                </div>
+                {/* Removing a holding is destructive, so danger-outline. */}
                 <Button
-                  variant="ghost"
+                  variant="danger-outline"
                   size="sm"
+                  className="max-md:size-11 max-md:px-0 md:@max-[34rem]:size-9 md:@max-[34rem]:px-0"
                   disabled={holdings.length <= 1}
                   onClick={() => setHoldings((p) => p.filter((_, n) => n !== i))}
                 >
-                  Remove
+                  <X aria-hidden="true" className="size-5 md:@min-[34rem]:hidden" />
+                  <span className="sr-only md:@min-[34rem]:not-sr-only">Remove</span>
                 </Button>
               </div>
             ))}
+            <div className="flex items-start justify-between gap-4 pt-1 md:hidden">
+              {weightsNote}
+              {total}
+            </div>
+          </div>
+        </Panel>
 
-            <div className="flex flex-wrap items-end gap-4 border-t pt-3">
-              <div>
-                <Label htmlFor={sourceId} className="text-xs">
-                  Data source
-                </Label>
-                <Select value={source} onValueChange={(v) => setSource(v as PriceSource)}>
-                  <SelectTrigger id={sourceId} className="w-40">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="db">Historify (local)</SelectItem>
-                    <SelectItem value="api">Broker API</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label htmlFor={riskFreeId} className="text-xs">
-                  Risk-free rate (%)
-                </Label>
-                <Input
-                  id={riskFreeId}
-                  className="w-28"
-                  type="number"
-                  step="0.1"
-                  value={riskFree}
-                  onChange={(e) => setRiskFree(Number(e.target.value))}
-                />
-              </div>
-              <div className="ml-auto flex items-center gap-3">
-                <span
-                  className={cn(
-                    'text-sm tabular-nums',
-                    Math.abs(totalWeight - 100) < 0.01
-                      ? 'text-emerald-500'
-                      : 'text-muted-foreground'
-                  )}
-                >
-                  Total {totalWeight.toFixed(1)}%
-                </span>
+        <div className={cn('order-5 md:order-none md:col-span-2 xl:col-span-3', BODY)}>
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+            <div className="min-w-0 flex-1 space-y-1.5 md:flex-none">
+              <Label htmlFor={sourceId} className={MICRO}>
+                Data source
+              </Label>
+              <Select value={source} onValueChange={(v) => setSource(v as PriceSource)}>
+                <SelectTrigger id={sourceId} className={cn(SELECT_FIELD, 'md:w-40')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="db">Historify (local)</SelectItem>
+                  <SelectItem value="api">Broker API</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="min-w-0 flex-1 space-y-1.5 md:flex-none">
+              <Label htmlFor={riskFreeId} className={MICRO}>
+                Risk-free rate (%)
+              </Label>
+              <Input
+                id={riskFreeId}
+                className={cn(FIELD, 'text-right font-mono md:w-28')}
+                type="number"
+                step="0.1"
+                value={riskFree}
+                onChange={(e) => setRiskFree(Number(e.target.value))}
+              />
+            </div>
+            {/* The total and the two runs keep together at the right: when they do not fit
+                beside the fields they move to their own line as one group. */}
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 md:ml-auto">
+              <div className="max-md:hidden">{total}</div>
+              {/* Phones pin the two runs above the bottom bar, so the primary never scrolls
+                  away under a long basket. */}
+              <div
+                className={cn(
+                  'flex items-center gap-2',
+                  'max-md:bg-surface max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] max-md:z-40 max-md:border-t max-md:border-line max-md:p-3',
+                  RULE
+                )}
+              >
                 <Button
                   variant="outline"
+                  className="max-md:h-11 max-md:flex-1"
                   onClick={exportTearsheet}
                   disabled={exporting || busy}
                   title="Full openstatz tearsheet as a self-contained HTML file"
                 >
                   {exporting ? 'Building…' : 'Tearsheet'}
                 </Button>
-                <Button onClick={analyse} disabled={busy}>
+                <Button className="max-md:h-11 max-md:flex-[1.6]" onClick={analyse} disabled={busy}>
                   {busy ? 'Analysing…' : 'Analyze Portfolio'}
                 </Button>
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Weights are normalised, so they need not total 100.
-            </p>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="pt-1 max-md:hidden">{weightsNote}</div>
+        </div>
 
-        {/* Right: every charge, editable */}
+        {/* Every charge, editable */}
         <ChargeControls
+          className={cn(
+            'order-6 border-t border-line md:order-none md:col-start-3 md:row-span-3 md:row-start-2 md:border-t-0 md:border-l xl:col-start-4 xl:row-span-4 xl:row-start-1',
+            RULE
+          )}
           value={charges}
           onChange={setCharges}
           exchange={costExchange}
@@ -415,10 +468,13 @@ export default function PortfolioBacktester() {
       </div>
 
       {error && (
-        <Card className="border-rose-500/40">
-          <CardContent className="p-4 text-sm text-rose-500">{error}</CardContent>
-        </Card>
+        <div className="p-3 xl:p-4">
+          <Notice tone="loss">
+            <CircleAlert aria-hidden="true" />
+            <div>{error}</div>
+          </Notice>
+        </div>
       )}
-    </div>
+    </ToolPage>
   )
 }

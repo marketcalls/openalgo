@@ -52,12 +52,12 @@ class UpstoxWebSocketClient:
     # Per-mode "individual" key caps from Upstox V3's connection & subscription
     # limits table (upstox-api-docs/21a-websocket-market-data-v3.md). Keyed by the
     # Upstox mode STRING, not by OpenAlgo's internal mode int — OpenAlgo mode 3
-    # (depth) maps to `full`, NOT to `full_d30` (see
+    # (depth) maps to `full` unless the subscriber asked for 30 levels (see
     # UpstoxWebSocketAdapter._get_upstox_mode), so capping "depth" at 50 would
     # throttle every depth subscription to 1/40th of what Upstox actually allows.
-    # `full_d30` is the dangerous row: 50 keys, 40x smaller than plain `full`, so a
-    # depth-30 subscription that is harmless in any other mode breaches its cap at
-    # the 51st symbol.
+    # The `full_d30` cap is per connection, and Upstox does not report a breach:
+    # keys past the 50th stay in the mode they were in (checked live, 2026-12-22).
+    # The adapter grants 30 levels within this cap.
     MODE_KEY_LIMITS = {
         "ltpc": 5000,
         "option_greeks": 3000,
@@ -337,6 +337,10 @@ class UpstoxWebSocketClient:
         cap are sent in chunks of at most `MODE_KEY_LIMITS[mode]`; keys beyond it
         are dropped with an error, because a cap on how many keys may be *subscribed*
         cannot be satisfied by splitting the same keys across more messages.
+
+        `full_d30` keys are sent in `full` first. Upstox ignores a `full_d30`
+        request it will not serve and leaves the key in its previous mode, so
+        the key then falls back to 5 levels instead of receiving nothing.
         """
         if not self._connected or not self.ws:
             self.logger.error("WebSocket not connected")
@@ -353,12 +357,13 @@ class UpstoxWebSocketClient:
         try:
             for start in range(0, len(keys), limit):
                 chunk = keys[start : start + limit]
-                message = self._create_subscription_message(chunk, mode, "sub")
-                # Send as binary frame — original async code used:
-                # await websocket.send(json.dumps(msg).encode("utf-8"))
-                self.ws.send(
-                    json.dumps(message).encode("utf-8"), opcode=websocket.ABNF.OPCODE_BINARY
-                )
+                for send_mode in ("full", mode) if mode == "full_d30" else (mode,):
+                    message = self._create_subscription_message(chunk, send_mode, "sub")
+                    # Send as binary frame — original async code used:
+                    # await websocket.send(json.dumps(msg).encode("utf-8"))
+                    self.ws.send(
+                        json.dumps(message).encode("utf-8"), opcode=websocket.ABNF.OPCODE_BINARY
+                    )
                 self._subscriptions.update(chunk)
                 # Upstox holds one mode per key: a `sub` in this mode moves the
                 # key out of whichever mode it was in before.

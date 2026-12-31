@@ -49,7 +49,7 @@ BROKER_API_SECRET_MARKET = 'YOUR_BROKER_MARKET_API_SECRET'
 REDIRECT_URL = 'http://127.0.0.1:5000/<broker>/callback'
 
 # Enabled brokers (comma-separated)
-# Copy the current enabled-broker list from .sample.env (39 plugins in this tree).
+# Copy the current enabled-broker list from .sample.env (40 plugins in this tree).
 VALID_BROKERS = '<comma-separated broker keys from .sample.env>'
 ```
 
@@ -119,6 +119,20 @@ MAX_WEBSOCKET_CONNECTIONS = '3'
 # Enable/disable connection pooling (default: true)
 ENABLE_CONNECTION_POOLING = 'true'
 ```
+
+### Update Check
+
+```bash
+# Look for a newer OpenAlgo release on GitHub at start and every 12 hours
+# 'False' turns it off and no request is made; a missing value means 'True'
+OPENALGO_UPDATE_CHECK = 'True'
+```
+
+When a newer release is out, the dashboard header shows it with the update steps for the install, the log names it once after each start, and the alert channels send one message per release in the **OpenAlgo updates** group. The request sends nothing about the install, and nothing is downloaded or installed. See [Upgrade](../30-upgrade-procedure/README.md).
+
+### Device Sign-in (No .env Keys)
+
+Device sign-in for the OpenAlgo mobile and TV apps adds nothing to `.env`. Its four settings (the master switch, Allow devices to trade, trusted proxies and the client IP header) are stored in the `device_auth_settings` table and changed on **Admin, Device sign-in** without a restart. `DEVICE_AUTH_ENABLED`, `DEVICE_AUTH_WRITE_ENABLED`, `DEVICE_AUTH_TRUSTED_PROXIES` and `DEVICE_AUTH_CLIENT_IP_HEADER` lines left from a pre-release build are ignored and may be deleted. The `.env` values it depends on are existing ones: `API_KEY_PEPPER` of at least 32 characters (otherwise it reports not ready), `HOST_SERVER` (an `https` value makes the web session cookie Secure, so approvals need the https address), and `FLASK_HOST_IP` and `WEBSOCKET_HOST`, which must be `0.0.0.0` or a LAN address for a phone on the local network to reach the web and the live feed. `TRUST_PROXY_HEADERS` does not apply to it. See [62 Device Sign-in and Chart Sync](../62-device-sign-in-and-chart-sync/README.md).
 
 ### Ngrok Configuration
 

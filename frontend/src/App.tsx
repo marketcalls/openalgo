@@ -1,9 +1,10 @@
 import { lazy, Suspense } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { Providers } from '@/app/providers'
 import { AuthSync } from '@/components/auth/AuthSync'
 import { FullWidthLayout } from '@/components/layout/FullWidthLayout'
 import { Layout } from '@/components/layout/Layout'
+import { ScrollToTop } from '@/components/layout/ScrollToTop'
 import { PageLoader } from '@/components/ui/page-loader'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useBrokerStore } from '@/stores/brokerStore'
@@ -24,6 +25,8 @@ const ResetPassword = lazy(() => import('@/pages/ResetPassword'))
 const Download = lazy(() => import('@/pages/Download'))
 const ServerError = lazy(() => import('@/pages/ServerError'))
 const RateLimited = lazy(() => import('@/pages/RateLimited'))
+// Device sign-in: the approval page a device's link opens (outside Layout, for phones)
+const DeviceApprove = lazy(() => import('@/pages/DeviceApprove'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
 // Broker auth
@@ -43,9 +46,11 @@ const Search = lazy(() => import('@/pages/Search'))
 const ApiKey = lazy(() => import('@/pages/ApiKey'))
 const AgentIndex = lazy(() => import('@/pages/agent/AgentIndex'))
 const AgentConfig = lazy(() => import('@/pages/agent/AgentConfig'))
+const AgentAutomations = lazy(() => import('@/pages/agent/AgentAutomations'))
 const Profile = lazy(() => import('@/pages/Profile'))
 const MasterContract = lazy(() => import('@/pages/MasterContract'))
 const ActionCenter = lazy(() => import('@/pages/ActionCenter'))
+const ConnectedDevices = lazy(() => import('@/pages/ConnectedDevices'))
 
 // Platform pages
 const Platforms = lazy(() => import('@/pages/Platforms'))
@@ -124,6 +129,12 @@ function LeverageRoute() {
   return <Leverage />
 }
 
+/** /trading in a bookmark, a chat or an alert: the charts, with the symbol the link names. */
+function FormerChartsAddress() {
+  const { search, hash } = useLocation()
+  return <Navigate to={{ pathname: '/charts', search, hash }} replace />
+}
+
 /** Route guard: hide Holdings for crypto brokers (no equity holdings concept) */
 function HoldingsRoute() {
   const capabilities = useBrokerStore((s) => s.capabilities)
@@ -140,6 +151,7 @@ const Holidays = lazy(() => import('@/pages/admin/Holidays'))
 const MarketTimings = lazy(() => import('@/pages/admin/MarketTimings'))
 const Diagnostics = lazy(() => import('@/pages/admin/Diagnostics'))
 const RemoteMcp = lazy(() => import('@/pages/admin/RemoteMcp'))
+const DeviceSignIn = lazy(() => import('@/pages/admin/DeviceSignIn'))
 
 // Telegram pages
 const TelegramIndex = lazy(() => import('@/pages/telegram/TelegramIndex'))
@@ -172,6 +184,7 @@ function App() {
     <Providers>
       <BrowserRouter>
         <PageTitleUpdater />
+        <ScrollToTop />
         <AuthSync>
           <Suspense fallback={<PageLoader />}>
             <Routes>
@@ -184,6 +197,9 @@ function App() {
               <Route path="/download" element={<Download />} />
               <Route path="/error" element={<ServerError />} />
               <Route path="/rate-limited" element={<RateLimited />} />
+              {/* Device sign-in approval: public, so a signed-out phone keeps its
+                  code through the login and comes back here. */}
+              <Route path="/device" element={<DeviceApprove />} />
 
               {/* Broker auth routes */}
               <Route path="/broker" element={<BrokerSelect />} />
@@ -264,6 +280,7 @@ function App() {
                 <Route path="/websocket/test/20" element={<WebSocketTest depthLevel={20} />} />
                 <Route path="/websocket/test/30" element={<WebSocketTest depthLevel={30} />} />
                 <Route path="/websocket/test/50" element={<WebSocketTest depthLevel={50} />} />
+                <Route path="/websocket/test/200" element={<WebSocketTest depthLevel={200} />} />
                 {/* Phase 6: Python Strategies */}
                 <Route path="/python" element={<PythonStrategyIndex />} />
                 <Route path="/python/new" element={<NewPythonStrategy />} />
@@ -298,6 +315,7 @@ function App() {
                 <Route path="/admin/timings" element={<MarketTimings />} />
                 <Route path="/admin/diagnostics" element={<Diagnostics />} />
                 <Route path="/admin/remote-mcp" element={<RemoteMcp />} />
+                <Route path="/admin/device-sign-in" element={<DeviceSignIn />} />
                 {/* Phase 7: Telegram */}
                 <Route path="/telegram" element={<TelegramIndex />} />
                 <Route path="/telegram/config" element={<TelegramConfig />} />
@@ -319,23 +337,31 @@ function App() {
                 <Route path="/profile" element={<Profile />} />
                 <Route path="/master-contract" element={<MasterContract />} />
                 <Route path="/action-center" element={<ActionCenter />} />
+                {/* Device sign-in: phones and TVs signed in with a code */}
+                <Route path="/devices" element={<ConnectedDevices />} />
               </Route>
 
               {/* Full-width protected routes */}
               <Route element={<FullWidthLayout />}>
                 <Route path="/playground" element={<Playground />} />
-                <Route path="/trading" element={<Trading />} />
+                <Route path="/charts" element={<Trading />} />
+                <Route path="/trading" element={<FormerChartsAddress />} />
                 {/* The agent is an application surface, not a document: the
                     thread scrolls inside a fixed viewport with the composer
                     pinned under it, and a conversation sidebar sits beside it.
-                    Layout's centred, page-scrolling container cannot hold that,
-                    so it renders its own Navbar like /trading does. */}
+                    Layout's page-scrolling body cannot hold that, so it draws the
+                    app frame itself (AppChrome in fill mode) around a fixed
+                    viewport. */}
                 <Route path="/agent" element={<AgentIndex />} />
+                <Route path="/agent/c/:conversationId" element={<AgentIndex />} />
+                <Route path="/agent/inbox" element={<AgentIndex />} />
                 {/* Config shares the agent's shell rather than Layout's: the
                     registry and the provider catalog are wide, and a returning
                     operator moves between the two surfaces without the chrome
                     changing under them. */}
-                <Route path="/agent/config" element={<AgentConfig />} />
+                <Route path="/agent/config/:section?" element={<AgentConfig />} />
+                <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
+                <Route path="/agent/automations/:bot?" element={<AgentAutomations />} />
                 <Route path="/historify" element={<Historify />} />
                 <Route path="/historify/charts" element={<HistorifyCharts />} />
                 <Route path="/historify/charts/:symbol" element={<HistorifyCharts />} />

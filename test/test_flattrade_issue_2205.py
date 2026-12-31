@@ -26,6 +26,7 @@ from unittest import mock
 import pytest
 
 from broker.flattrade.mapping import order_data as mapping
+from utils.position_read import PositionBookUnreadable
 
 EMPTY_BOOK = {"stat": "Not_Ok", "emsg": "no data"}
 SESSION_EXPIRED = {"stat": "Not_Ok", "emsg": "Session Expired :  Invalid Session Key"}
@@ -44,6 +45,18 @@ def log(monkeypatch):
     return fake
 
 
+def check_failed_read(mapper, response):
+    """A failed order or trade read shows no rows; a failed position read is an error.
+
+    A position that looks flat is taken as closed, and its stop is removed.
+    """
+    if mapper is mapping.map_position_data:
+        with pytest.raises(PositionBookUnreadable):
+            mapper(response)
+    else:
+        assert not mapper(response)
+
+
 @pytest.mark.parametrize("mapper, book", MAPPERS)
 def test_empty_book_logs_at_debug_only_and_maps_to_empty(log, mapper, book):
     assert not mapper(dict(EMPTY_BOOK))
@@ -55,7 +68,7 @@ def test_empty_book_logs_at_debug_only_and_maps_to_empty(log, mapper, book):
 
 @pytest.mark.parametrize("mapper, book", MAPPERS)
 def test_session_expired_is_a_warning_carrying_the_emsg(log, mapper, book):
-    assert not mapper(dict(SESSION_EXPIRED))
+    check_failed_read(mapper, dict(SESSION_EXPIRED))
     log.warning.assert_called_once()
     message = log.warning.call_args.args[0]
     assert "Session Expired :  Invalid Session Key" in message
@@ -63,8 +76,50 @@ def test_session_expired_is_a_warning_carrying_the_emsg(log, mapper, book):
 
 
 @pytest.mark.parametrize("mapper, book", MAPPERS)
+@pytest.mark.parametrize(
+    "emsg",
+    ["no data", "No Data", " no data ", 'Error Occurred : 5 "no data"'],
+    ids=["plain", "case", "padded", "error_occurred_5"],
+)
+def test_every_empty_book_form_is_debug_only(log, mapper, book, emsg):
+    assert not mapper({"stat": "Not_Ok", "emsg": emsg})
+    log.warning.assert_not_called()
+    log.debug.assert_called_once()
+
+
+@pytest.mark.parametrize("mapper, book", MAPPERS)
+@pytest.mark.parametrize(
+    "emsg",
+    [
+        "no database connection",
+        "Error: no data feed configured",
+        "no datapoint",
+        "",
+        'Error Occurred : 2 "no data"',
+        'Error Occurred : 5 "no data',
+        '"no data',
+    ],
+    ids=[
+        "no_database",
+        "no_data_inside_error",
+        "no_datapoint",
+        "blank",
+        "another_error_code",
+        "unmatched_quote",
+        "leading_quote_only",
+    ],
+)
+def test_a_failure_that_only_contains_no_data_is_still_a_warning(log, mapper, book, emsg):
+    # Review on #2249: a substring test classed these as an empty book.
+    check_failed_read(mapper, {"stat": "Not_Ok", "emsg": emsg})
+    log.debug.assert_not_called()
+    log.warning.assert_called_once()
+    assert book in log.warning.call_args.args[0]
+
+
+@pytest.mark.parametrize("mapper, book", MAPPERS)
 def test_none_response_is_a_warning(log, mapper, book):
-    assert not mapper(None)
+    check_failed_read(mapper, None)
     log.warning.assert_called_once()
     assert book in log.warning.call_args.args[0]
 

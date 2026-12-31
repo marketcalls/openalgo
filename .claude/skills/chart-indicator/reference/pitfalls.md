@@ -67,23 +67,34 @@ if (prev == null || cur == null) continue      // do this first, always
 
 ## 5. Marker positions do not mean what they say
 
-`aboveBar` and `belowBar` resolve against **the series the markers are attached
-to**, which for an indicator is its own plot. On an overlay, both pin the label
-to your line and ignore the candle entirely.
+By default `aboveBar` and `belowBar` resolve against **the series the markers
+are attached to**, which for an indicator is its own first plot. On an overlay,
+both pin the label to your line and ignore the candle entirely.
+
+For buy and sell marks, say which you mean. On an overlay, declare
+`markerAnchor: 'price'` (2.4.6) and they measure against the candles: above the
+high, below the low. From a study in its own pane, where `markerAnchor` is
+ignored, put `overlay: true` on the marker.
 
 ```js
-{ position: 'atPrice', price: bar.low - pad, shape: 'labelUp' }    // relative to the candle
+registerIndicator({ id: 'my-signals', placement: 'onchart', markerAnchor: 'price', /* ... */ })
+{ time, position: 'belowBar', shape: 'labelUp', text: 'Buy', color }                 // under the low
+{ time, position: 'belowBar', shape: 'labelUp', text: 'Buy', color, overlay: true }  // from a pane study
 ```
 
-`atPrice` adds no padding, so bring your own, and scale it to the instrument:
+Keep `atPrice` for a mark at an explicit price. It adds no padding, so bring
+your own, and scale it to the instrument:
 
 ```js
+{ position: 'atPrice', price: bar.low - pad, shape: 'labelUp' }
 const pad = Math.max(meanBarRange * 0.5, Math.abs(lastClose) * 0.0005)
 ```
 
 A fixed number of points looks right on one symbol and wrong on every other.
 
-*Validator: WARNING on `aboveBar`/`belowBar` for an `onchart` indicator.*
+*Validator: WARNING on `aboveBar`/`belowBar` for an `onchart` indicator that
+leaves `markerAnchor` at its default and gives the marker no `overlay` or
+`plot` target.*
 
 Marker text is multi-line since 1.7.1: `\n` splits it into stacked rows. Earlier
 guidance that it was single-line no longer applies.
@@ -349,7 +360,7 @@ existing indicator is untouched.
 `symbol` and `interval` can be `undefined`: the engine is handed bars, not an
 instrument, and only a host that supplies them will have them. Guard before use.
 
-`transformed` (2.6.0) is the same kind of field. `/trading` has the chart apply
+`transformed` (2.6.0) is the same kind of field. `/charts` has the chart apply
 Heikin Ashi, Renko, range bars and line break itself, so on such a chart a
 study computing on the chart's bars (Compute on: Chart bars, the default) is
 told `transformed: true`: its bars are the elements drawn, and a Renko brick is
@@ -467,12 +478,12 @@ built-in's result unchanged.
 
 ---
 
-## 25. The library takes fields `/trading` does not
+## 25. The library takes fields `/charts` does not
 
 The library's own documentation describes more than the terminal renders, so a
 field copied from it can install and do nothing, or not install at all.
 
-| Since | Field | On `/trading` |
+| Since | Field | On `/charts` |
 | --- | --- | --- |
 | 2.5.4 | input types `symbol`, `session`, `multiline`, `price`, `timestamp` | the loader refuses the file |
 | 2.5.4 | `allowStudyOutputs` on a `source` input | the dialog offers price sources only |

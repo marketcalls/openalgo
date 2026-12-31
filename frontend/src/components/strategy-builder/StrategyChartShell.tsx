@@ -16,7 +16,15 @@ import { BarChart3, Maximize2, Minimize2, RefreshCw, Settings2 } from 'lucide-re
 import type { CrosshairMoveEvent, DataFeed } from 'openalgo-charts'
 import { registeredIndicators } from 'openalgo-charts'
 import type { Widget } from 'openalgo-charts/widget'
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useEffect,
+  useInsertionEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { ChartContextMenu, type ChartMenuAnchor } from '@/components/chart/ChartContextMenu'
 import {
   type ChartDataEvent,
@@ -36,7 +44,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 /**
@@ -136,40 +143,6 @@ interface HoverPoint {
 }
 
 /**
- * The readout's own palette, carried over unchanged from the charts these tabs
- * replaced.
- *
- * Not the generic popover tokens: the box sits on the plot rather than on the
- * page, so it is tinted to the chart surface underneath it, and analyzer mode
- * tints violet the way the rest of that mode does. Keeping the exact values
- * means the tab looks the same after the migration as before it.
- */
-function tooltipPalette(mode: string, appMode: string) {
-  if (appMode === 'analyzer') {
-    return {
-      background: 'rgba(30, 15, 60, 0.92)',
-      border: 'rgba(139, 92, 246, 0.3)',
-      text: '#d4bfff',
-      muted: '#a78bfa',
-    }
-  }
-  if (mode === 'dark') {
-    return {
-      background: 'rgba(17, 24, 39, 0.92)',
-      border: 'rgba(166, 173, 187, 0.2)',
-      text: '#e2e8f0',
-      muted: '#9ca3af',
-    }
-  }
-  return {
-    background: 'rgba(255, 255, 255, 0.95)',
-    border: 'rgba(0, 0, 0, 0.15)',
-    text: '#1e293b',
-    muted: '#6b7280',
-  }
-}
-
-/**
  * Keep the readout inside the chart.
  *
  * It flips to the other side of the cursor rather than being clamped at the
@@ -222,10 +195,6 @@ export function StrategyChartShell({
   const [menuAt, setMenuAt] = useState<ChartMenuAnchor | null>(null)
   const [railVisible, setRailVisible] = useState(true)
 
-  const mode = useThemeStore((s) => s.mode)
-  const appMode = useThemeStore((s) => s.appMode)
-  const palette = useMemo(() => tooltipPalette(mode, appMode), [mode, appMode])
-
   /**
    * Follow the crosshair.
    *
@@ -233,6 +202,7 @@ export function StrategyChartShell({
    * slot and the widget's own status line already holds it, so subscribing
    * that way would silently replace the OHLC readout at the bottom.
    */
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- chart.on returns its unsubscribe, which is the returned cleanup
   useEffect(() => {
     if (!widget) return
     return widget.chart.on('crosshair:move', (payload) => {
@@ -340,8 +310,7 @@ export function StrategyChartShell({
    * The interval is not in here: it is a prop on the chart, so the widget
    * reloads on its own when it changes.
    */
-  const reload = useRef<() => void>(() => {})
-  reload.current = () => {
+  const reloadChart = () => {
     if (!widget || widget.isDestroyed) return
     onBusyChange(true)
     void widget.reload().catch(() => {
@@ -350,6 +319,12 @@ export function StrategyChartShell({
       // veil has to come down either way.
     })
   }
+  const reload = useRef(reloadChart)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    reload.current = reloadChart
+  })
 
   /**
    * Show or hide the engine's drawing rail.
@@ -406,15 +381,12 @@ export function StrategyChartShell({
         event.stopPropagation()
         setMenuAt({ x: event.clientX, y: event.clientY })
       }}
-      className={cn(
-        'flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card shadow-sm',
-        fullscreen && 'h-full rounded-none border-0'
-      )}
+      className={cn('flex min-h-0 flex-col overflow-hidden bg-surface', fullscreen && 'h-full')}
       style={fullscreen ? undefined : { height: PANE_HEIGHT }}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-1 [--tw-border-style:var(--rule-style)]">
         <Select value={interval} onValueChange={onIntervalChange}>
-          <SelectTrigger className="h-7 w-[92px] text-xs">
+          <SelectTrigger className="data-[size=default]:h-11 w-[92px] font-mono text-xs md:data-[size=default]:h-8">
             <SelectValue placeholder="Interval" />
           </SelectTrigger>
           <SelectContent>
@@ -427,33 +399,33 @@ export function StrategyChartShell({
         </Select>
 
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="h-7 gap-1 px-2 text-xs"
+          className="max-md:h-11"
           title="Indicators"
           disabled={!widget}
           onClick={() => setIndicatorsOpen(true)}
         >
-          <BarChart3 className="h-3.5 w-3.5" />
+          <BarChart3 />
           <span className="hidden sm:inline">Indicators</span>
           {activeIndicators.length > 0 ? (
-            <span className="rounded bg-primary/15 px-1 font-medium text-[10px] text-primary">
+            <span className="rounded-full bg-brand-soft px-1.5 font-mono text-xs leading-4 text-brand">
               {activeIndicators.length}
             </span>
           ) : null}
         </Button>
 
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="h-7 gap-1 px-2 text-xs"
+          className="max-md:h-11"
           // The label is hidden below the small breakpoint, so the button needs
           // a name of its own or it is an unexplained icon on a phone.
           title="Refresh"
           onClick={() => reload.current()}
           disabled={busy || !widget}
         >
-          <RefreshCw className={cn('h-3.5 w-3.5', busy && 'animate-spin')} />
+          <RefreshCw className={cn(busy && 'animate-spin')} />
           <span className="hidden sm:inline">{busy ? 'Loading' : 'Refresh'}</span>
         </Button>
 
@@ -462,31 +434,27 @@ export function StrategyChartShell({
         <div className={cn('flex items-center gap-0.5', !readout && 'ml-auto')}>
           <Button
             variant="ghost"
-            size="icon"
-            className="h-7 w-7"
+            size="icon-sm"
+            className="max-md:size-11"
             title="Chart settings"
             disabled={!widget}
             onClick={() => widget?.openSettings()}
           >
-            <Settings2 className="h-3.5 w-3.5" />
+            <Settings2 />
           </Button>
           <Button
             variant="ghost"
-            size="icon"
-            className="h-7 w-7"
+            size="icon-sm"
+            className="max-md:size-11"
             title={fullscreen ? 'Exit full screen' : 'Full screen'}
             onClick={toggleFullscreen}
           >
-            {fullscreen ? (
-              <Minimize2 className="h-3.5 w-3.5" />
-            ) : (
-              <Maximize2 className="h-3.5 w-3.5" />
-            )}
+            {fullscreen ? <Minimize2 /> : <Maximize2 />}
           </Button>
         </div>
       </div>
 
-      {notices ? <div className="shrink-0 space-y-1 px-2 pt-1.5">{notices}</div> : null}
+      {notices ? <div className="shrink-0 space-y-1 px-3 pt-2 empty:hidden">{notices}</div> : null}
 
       <div ref={plotRef} className="relative flex min-h-0 flex-1 flex-col">
         <OpenAlgoChart
@@ -519,15 +487,12 @@ export function StrategyChartShell({
              * capture on its canvas to pan, and a box under the cursor that
              * accepts events would swallow the drag the moment the crosshair
              * moved under it, which is every time.
+             *
+             * Its colours are the overlay tokens, which the theme sets for
+             * light, dark and Analyzer, so the box sits on the chart as every
+             * other floating panel does.
              */
-            className="pointer-events-none absolute z-20 whitespace-nowrap rounded-md px-3 py-2 text-xs"
-            style={{
-              background: palette.background,
-              border: `1px solid ${palette.border}`,
-              color: palette.text,
-              fontFamily: 'ui-monospace, SFMono-Regular, monospace',
-              lineHeight: 1.6,
-            }}
+            className="pointer-events-none absolute z-20 whitespace-nowrap rounded-md border border-line-strong bg-overlay px-3 py-2 font-mono text-xs leading-[1.6] text-foreground shadow-md"
           >
             {rows.map((row) => (
               <div key={row.label} className="flex justify-between gap-4">
@@ -539,18 +504,15 @@ export function StrategyChartShell({
                 </span>
               </div>
             ))}
-            <div
-              className="mt-1 flex justify-between gap-4 pt-1"
-              style={{ borderTop: `1px solid ${palette.border}`, color: palette.muted }}
-            >
+            <div className="mt-1 flex justify-between gap-4 border-t border-line-strong pt-1 text-text-3">
               <span>{IST_DATE.format(hover.time * 1000)}</span>
               <span>{IST_TIME.format(hover.time * 1000)}</span>
             </div>
           </div>
         ) : null}
         {busy ? (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/50">
-            <div className="flex items-center gap-2 text-muted-foreground text-sm">
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-surface/60">
+            <div className="flex items-center gap-2 text-sm text-text-2">
               <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
               Loading
             </div>
@@ -558,7 +520,11 @@ export function StrategyChartShell({
         ) : null}
       </div>
 
-      {legend ? <div className="shrink-0 border-t px-2 py-1.5">{legend}</div> : null}
+      {legend ? (
+        <div className="shrink-0 border-t border-line px-3 py-1 [--tw-border-style:var(--rule-style)]">
+          {legend}
+        </div>
+      ) : null}
 
       <ChartContextMenu
         widget={widget}

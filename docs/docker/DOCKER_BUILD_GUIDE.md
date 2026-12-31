@@ -464,10 +464,9 @@ kubectl apply -f k8s/deployment.yaml
 The repository includes GitHub Actions workflow (`.github/workflows/ci.yml`):
 
 **On Push to Main:**
-1. Runs linting and tests
-2. Builds Docker image
-3. Scans for vulnerabilities
-4. Pushes to Docker Hub (if secrets configured)
+1. Builds the image for amd64 and arm64 beside the lint and test jobs, and pushes each architecture to Docker Hub by digest, without a tag (if secrets configured)
+2. Once the test jobs pass, tags the multi-arch image `latest` and with the commit SHA
+3. Scans the tagged image for vulnerabilities
 
 **To Use CI/CD:**
 1. Add Docker Hub credentials to GitHub Secrets:

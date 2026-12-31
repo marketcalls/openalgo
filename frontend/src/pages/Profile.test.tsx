@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrokerList } from '@/api/broker-config'
 import { brokerEntry, brokerList, saved } from '@/test/brokerList'
+import { useThemeStore } from '@/stores/themeStore'
 import ProfilePage from './Profile'
 
 /**
@@ -145,5 +146,38 @@ describe('Profile server settings', () => {
     }
     expect(payload).toMatchObject({ websocket_url: 'ws://127.0.0.1:8766' })
     expect(await screen.findByText('Restart Required')).toBeInTheDocument()
+  })
+})
+
+describe('Profile theme navigation style', () => {
+  function renderThemeTab() {
+    window.history.pushState({}, '', '/profile?tab=theme')
+    return render(
+      <MemoryRouter initialEntries={['/profile?tab=theme']}>
+        <ProfilePage />
+      </MemoryRouter>
+    )
+  }
+
+  afterEach(() => {
+    useThemeStore.setState({ appMode: 'live', nav: 'rail' })
+  })
+
+  it('offers the side rail and the top bar, with the side rail chosen by default', async () => {
+    serve(brokerList([]))
+    useThemeStore.setState({ nav: 'rail' })
+    renderThemeTab()
+    const rail = await screen.findByRole('button', { name: /Side rail/ })
+    expect(rail).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Top bar/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('switches to the top bar even in Analyze mode, where colours are locked', async () => {
+    serve(brokerList([]))
+    useThemeStore.setState({ appMode: 'analyzer', nav: 'rail' })
+    renderThemeTab()
+    await userEvent.click(await screen.findByRole('button', { name: /Top bar/ }))
+    expect(useThemeStore.getState().nav).toBe('top')
+    expect(screen.getByRole('button', { name: /Top bar/ })).toHaveAttribute('aria-pressed', 'true')
   })
 })

@@ -62,11 +62,12 @@ use it.
 
 OpenAlgo's contract is exactly 5 bid and 5 ask levels. Brokers return fewer on
 illiquid instruments (a far OTM option may have 1-2 levels) and sometimes on
-indices. The plugins split on this:
+indices. The plugins pad to 5 with zero entries, in one of two shapes:
 
-- `broker/fyers/`, `broker/kotak/` — **pad** to 5 with zero entries:
+- `broker/zerodha/`, `broker/dhan/`: loop `for i in range(5)` and append
+  `{"price": 0, "quantity": 0}` for a missing level
+- `broker/fyers/`, `broker/kotak/`: slice, then
   `while len(bids) < 5: bids.append({"price": 0, "quantity": 0})`
-- `broker/zerodha/`, `broker/dhan/` — only truncate (`[:5]`)
 
 Truncation alone handles more-than-5 but not fewer-than-5, and a 2-element
 array where consumers expect 5 breaks the UI and any indexed access. **Do

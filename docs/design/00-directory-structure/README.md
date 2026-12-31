@@ -8,7 +8,7 @@ openalgo/
 |-- restx_api/                 External `/api/v1` resources and schemas
 |-- blueprints/                Session UI APIs, webhooks, React route serving
 |-- services/                  Business logic and mode routing
-|-- broker/                    38 metadata-driven broker plugins
+|-- broker/                    40 metadata-driven broker plugins
 |-- websocket_proxy/           Standalone asyncio WebSocket server and adapters
 |-- database/                  SQLAlchemy/DuckDB models and persistence helpers
 |-- sandbox/                   Analyzer execution, positions, funds, settlement
@@ -32,6 +32,7 @@ openalgo/
 | `restx_api/` | JSON/query parsing, Marshmallow validation, HTTP response | Broker-specific business rules |
 | `blueprints/` | Session-authenticated app APIs, webhooks, feature routes | Reusable broker execution logic |
 | `services/` | API-key verification, mode routing, normalized orchestration | Flask page rendering |
+| `utils/device_auth/` | Device sign-in: the `/api/v1` Bearer gate, tokens, scopes, client address, settings | Order or broker logic |
 | `broker/<key>/` | Broker authentication, request mapping, data transforms, streaming | Cross-broker product policy |
 | `database/` | Persistence models, migrations, queries, cache invalidation | HTTP contracts |
 | `sandbox/` | Simulated execution and account state | Live broker calls |

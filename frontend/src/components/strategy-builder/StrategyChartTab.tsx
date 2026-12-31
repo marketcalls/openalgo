@@ -9,14 +9,21 @@
  * premium.
  */
 
-import { type Bar, CandleBuilder, type DataLoadingSnapshot, intervalToSeconds, type SeriesApi } from 'openalgo-charts'
+import {
+  type Bar,
+  CandleBuilder,
+  type DataLoadingSnapshot,
+  intervalToSeconds,
+  type SeriesApi,
+} from 'openalgo-charts'
 import type { Widget } from 'openalgo-charts/widget'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import {
   type StrategyChartData,
   type StrategyChartPoint,
   strategyChartApi,
 } from '@/api/strategy-chart'
+import { Notice } from '@/components/ui/alert'
 import { useMarketData } from '@/hooks/useMarketData'
 import { createStrategyChartFeed, type StrategyFeedRequest } from '@/lib/chart/feeds/strategyFeed'
 import type { StrategyLeg } from '@/lib/strategyMath'
@@ -157,8 +164,7 @@ export default function StrategyChartTab({
    * keep its identity while all of this changes. See `StrategyFeedOptions.read`
    * for why that matters.
    */
-  const request = useRef<StrategyFeedRequest | null>(null)
-  request.current =
+  const feedRequest: StrategyFeedRequest | null =
     underlying && exchange
       ? {
           underlying,
@@ -168,6 +174,13 @@ export default function StrategyChartTab({
           legs: payloadLegs,
         }
       : null
+
+  const request = useRef(feedRequest)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    request.current = feedRequest
+  })
 
   const feed = useMemo(
     () =>
@@ -207,6 +220,7 @@ export default function StrategyChartTab({
   // The builder follows the controller: seeded from whatever it loads, so the
   // first tick continues the bar history ended on, and reconciled with what a
   // repair brings so its next tick does not write stale values back over it.
+  // react-doctor-disable-next-line react-doctor/no-event-handler -- this effect subscribes to the widget data controller and returns the unsubscribe; the if it reads tests a local snapshot from data.getState(), not React state
   useEffect(() => {
     const data = widget?.dataController
     if (!data) return
@@ -269,7 +283,6 @@ export default function StrategyChartTab({
   }, [marketData, widget, payloadLegs])
 
   // The timeframe list the broker actually serves, fetched once.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only; `interval` is read to seed a default and must not re-trigger the fetch
   useEffect(() => {
     let cancelled = false
     void (async () => {
@@ -283,9 +296,11 @@ export default function StrategyChartTab({
         ]
         if (all.length === 0) return
         setIntervals(all)
-        if (!all.includes(interval)) {
-          setInterval(all.includes('5m') ? '5m' : (all[0] ?? '5m'))
-        }
+        // Against the timeframe chosen by now, not the one at mount: a pick
+        // made while the list was loading stands if the broker serves it.
+        setInterval((current) =>
+          all.includes(current) ? current : all.includes('5m') ? '5m' : (all[0] ?? '5m')
+        )
       } catch {
         // Keep the defaults. An unreachable interval list is not a reason to
         // leave the tab without a timeframe control.
@@ -307,7 +322,9 @@ export default function StrategyChartTab({
   // Read through a ref so the series is created with the current choice
   // without recreating it on every toggle.
   const underlyingOn = useRef(showUnderlying)
-  underlyingOn.current = showUnderlying
+  useInsertionEffect(() => {
+    underlyingOn.current = showUnderlying
+  })
   useEffect(() => {
     if (!widget) {
       overlay.current = null
@@ -396,8 +413,8 @@ export default function StrategyChartTab({
 
   if (activeOptionLegs === 0) {
     return (
-      <div className="rounded-xl border bg-card p-8 text-center shadow-sm">
-        <div className="text-muted-foreground text-sm">
+      <div className="px-4 py-10 text-center">
+        <div className="text-sm text-text-2">
           Add at least one active option leg to see the Strategy Chart.
         </div>
       </div>
@@ -433,21 +450,21 @@ export default function StrategyChartTab({
         chartData ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
             <div>
-              <span className="text-muted-foreground">Spot </span>
-              <span className="font-medium" style={{ color: colors.underlying }}>
+              <span className="text-text-3">Spot </span>
+              <span className="font-mono font-medium" style={{ color: colors.underlying }}>
                 {money(chartData.underlying_ltp)}
               </span>
             </div>
             <div>
-              <span className="text-muted-foreground">Entry {tagLabel} </span>
-              <span className="font-medium" style={{ color: colors.combined }}>
+              <span className="text-text-3">Entry {tagLabel} </span>
+              <span className="font-mono font-medium" style={{ color: colors.combined }}>
                 {money(chartData.entry_abs_premium)}
               </span>
             </div>
             {point ? (
               <div>
-                <span className="text-muted-foreground">Current </span>
-                <span className="font-semibold" style={{ color: colors.combined }}>
+                <span className="text-text-3">Current </span>
+                <span className="font-mono font-semibold" style={{ color: colors.combined }}>
                   {money(livePremium ?? point.combined_premium)}
                 </span>
               </div>
@@ -458,20 +475,20 @@ export default function StrategyChartTab({
       notices={
         <>
           {loadError ? (
-            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-700 dark:text-red-400">
+            <Notice tone="loss" size="compact">
               {loadError}
-            </div>
+            </Notice>
           ) : null}
           {hasFuturesLeg ? (
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+            <Notice tone="warning" size="compact">
               Futures legs are excluded from the combined premium: price levels are not premia.
-            </div>
+            </Notice>
           ) : null}
           {chartData && !chartData.underlying_available ? (
-            <div className="rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 text-[11px] text-blue-700 dark:text-blue-400">
+            <Notice tone="info" size="compact">
               Your broker does not return {interval} candles for the underlying index, so only the
               strategy premium is drawn. Try a coarser interval to see the underlying overlay.
-            </div>
+            </Notice>
           ) : null}
         </>
       }
@@ -520,11 +537,14 @@ function LegendToggle({
       aria-pressed={on}
       title={on ? `Hide ${label}` : `Show ${label}`}
       className={cn(
-        'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors',
-        on ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'
+        'flex min-h-11 items-center gap-1.5 rounded-sm px-2 text-xs transition-colors md:min-h-6',
+        on ? 'bg-raised text-foreground' : 'text-text-3 hover:text-text-2'
       )}
     >
-      <span className="inline-block h-0.5 w-5 rounded" style={{ backgroundColor: color }} />
+      <span
+        className={cn('inline-block h-0.5 w-5', !on && 'opacity-50')}
+        style={{ backgroundColor: color }}
+      />
       {label}
     </button>
   )

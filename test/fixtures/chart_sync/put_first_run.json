@@ -1,0 +1,194 @@
+{
+  "mode": "first_run",
+  "store_id": null,
+  "base_revision": null,
+  "writer": "q2Jx0bE1n9wYxk3a",
+  "library": "2.7.5",
+  "workspace_context": "grid",
+  "workspace": {
+    "layout": {
+      "rows": 1,
+      "columns": 2,
+      "slots": [
+        {
+          "paneId": "p0",
+          "row": 0,
+          "column": 0,
+          "rowSpan": 1,
+          "columnSpan": 1
+        },
+        {
+          "paneId": "p1",
+          "row": 0,
+          "column": 1,
+          "rowSpan": 1,
+          "columnSpan": 1
+        }
+      ],
+      "rowWeights": [
+        1
+      ],
+      "columnWeights": [
+        1,
+        1
+      ]
+    },
+    "panes": [
+      {
+        "id": "p0",
+        "symbol": "NIFTY",
+        "exchange": "NSE_INDEX",
+        "interval": "5m",
+        "chartType": "candlestick",
+        "chart": {
+          "version": 1,
+          "grid": {
+            "vertLines": false,
+            "horzLines": true
+          },
+          "indicators": [
+            {
+              "indicatorId": "ema",
+              "settings": {
+                "length": 20
+              },
+              "paneIndex": 0,
+              "visible": true,
+              "instanceId": "i1"
+            },
+            {
+              "indicatorId": "openscript:rsi_div",
+              "settings": {
+                "length": 14
+              },
+              "paneIndex": 1,
+              "visible": true,
+              "instanceId": "i2"
+            }
+          ]
+        },
+        "settings": {
+          "canvas.grid.vertLines": false
+        },
+        "volume": true,
+        "magnet": "weak",
+        "stay": false,
+        "comparisons": [],
+        "comparisonMode": "price"
+      },
+      {
+        "id": "p1",
+        "symbol": "M&M",
+        "exchange": "NSE",
+        "interval": "15m",
+        "chartType": "candlestick",
+        "chart": {
+          "version": 1,
+          "grid": {
+            "vertLines": false,
+            "horzLines": true
+          },
+          "indicators": [
+            {
+              "indicatorId": "vwap_bands",
+              "settings": {},
+              "paneIndex": 0,
+              "visible": true,
+              "instanceId": "i3"
+            }
+          ]
+        },
+        "settings": {
+          "canvas.grid.vertLines": false
+        },
+        "volume": true,
+        "magnet": "weak",
+        "stay": false,
+        "comparisons": [],
+        "comparisonMode": "price"
+      }
+    ],
+    "activePaneId": "p0",
+    "sync": {
+      "crosshair": true,
+      "viewport": true,
+      "symbol": false,
+      "interval": false
+    }
+  },
+  "preferences": {
+    "timeframes": {
+      "version": 1,
+      "favorites": [
+        "1m",
+        "5m",
+        "15m",
+        "1h",
+        "D"
+      ],
+      "custom": []
+    }
+  },
+  "drawings": {
+    "grid": {
+      "p0": {
+        "NSE_INDEX:NIFTY": {
+          "version": 2,
+          "drawings": [
+            {
+              "id": "d81736000017",
+              "tool": "trendline",
+              "points": [
+                {
+                  "time": 1764300600,
+                  "price": 26120
+                },
+                {
+                  "time": 1764318600,
+                  "price": 26240
+                }
+              ],
+              "style": {
+                "color": "#f23645",
+                "lineWidth": 2
+              },
+              "paneIndex": 0,
+              "zIndex": 1
+            }
+          ]
+        },
+        "NSE:INFY": {
+          "version": 2,
+          "drawings": []
+        }
+      },
+      "p1": {
+        "NSE:M%26M": {
+          "version": 2,
+          "drawings": [
+            {
+              "id": "d81736000018",
+              "tool": "trendline",
+              "points": [
+                {
+                  "time": 1764300600,
+                  "price": 3010.5
+                },
+                {
+                  "time": 1764318600,
+                  "price": 3044
+                }
+              ],
+              "style": {
+                "color": "#f23645",
+                "lineWidth": 2
+              },
+              "paneIndex": 0,
+              "zIndex": 1
+            }
+          ]
+        }
+      }
+    }
+  }
+}

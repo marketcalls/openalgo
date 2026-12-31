@@ -40,7 +40,8 @@ describe('PositionsPanel probability of profit', () => {
   it('renders unavailable probability as a dash', () => {
     renderPanel(null)
 
-    expect(screen.getByText('Prob. of Profit').nextElementSibling).toHaveTextContent('—')
+    // A missing value prints as '--'.
+    expect(screen.getByText('Prob. of Profit').nextElementSibling).toHaveTextContent('--')
   })
 
   it('uses the injected Delta Exchange formatter for currency-denominated metrics', () => {

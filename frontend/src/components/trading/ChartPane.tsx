@@ -11,11 +11,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
+import { buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -104,6 +106,7 @@ import {
   type IndicatorSettingsRequest,
   type OrderTicketRequest,
   type ReplayState,
+  type SetupChange,
   type SymbolView,
   type TerminalCallbacks,
   type TerminalComparisonState,
@@ -137,8 +140,10 @@ import {
   MenuChevron,
   TB_BTN,
   TB_COUNT,
+  TB_FIELD_HIT,
+  TB_HIT,
   TB_ICON,
-  TB_LABEL_2XL,
+  TB_LABEL_MID,
   TB_LABEL_WIDE,
   TB_ON,
   ToolbarDivider,
@@ -171,11 +176,38 @@ const SymbolSearchDialog = lazy(() =>
 )
 
 function ledClass(state: string): string {
-  if (state === 'live' || state === 'open')
-    return 'bg-emerald-500 shadow-[0_0_6px] shadow-emerald-500/70'
-  if (state === 'closed' || state === 'error' || state === 'auth failed') return 'bg-rose-500'
-  return 'bg-amber-500'
+  if (state === 'live' || state === 'open') return 'bg-profit'
+  if (state === 'closed' || state === 'error' || state === 'auth failed') return 'bg-loss'
+  return 'bg-warning'
 }
+
+/** The feed's status dot; ledClass gives its colour. */
+const FEED_DOT = 'mx-1 inline-block h-2 w-2 shrink-0 rounded-full'
+
+/**
+ * The chart credit: quiet words, 44 high on a phone as the row's controls are
+ * to a finger, the row's control height elsewhere.
+ */
+const CREDIT_LINK =
+  'h-[var(--tb-size,1.75rem)] min-h-11 items-center whitespace-nowrap px-1 text-xs text-text-3 transition-colors hover:text-text-2 sm:min-h-0'
+
+/**
+ * The chart's own floating cards (the order confirms, Remove all drawings,
+ * Leave replay): the overlay ground, a hairline and the overlay shadow, as the
+ * app's dialogs wear them. Words in 14 and 12, a 16 gap before the buttons.
+ */
+const CONFIRM_SCRIM =
+  'pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-(--scrim)'
+const CONFIRM_CARD =
+  'flex flex-col gap-2 rounded-lg border border-line bg-overlay p-4 text-foreground shadow-overlay'
+const CONFIRM_TITLE = 'text-sm font-medium'
+const CONFIRM_TEXT = 'text-xs leading-4 text-text-2'
+const CONFIRM_ACTIONS = 'mt-2 flex justify-end gap-2'
+
+/** A menu on the chart: the overlay ground with rows 4 from its edge, as the app's menus. */
+const MENU_SHELL = 'rounded-lg border border-line bg-overlay p-[3px] text-foreground shadow-overlay'
+/** A hairline between groups of rows, running to the menu's edges. */
+const MENU_SEPARATOR = '-mx-[3px] my-1 h-px bg-line'
 
 interface Props {
   /** Undefined keeps the local toolbar; null waits for the shared host. */
@@ -190,7 +222,19 @@ interface Props {
   transitionLocked?: boolean
   onInitialized?(paneId: string, terminal: TradingTerminal): void
   onInitializationError?(paneId: string, error: unknown): void
+  /**
+   * Anything that may have changed what a named workspace saves, including
+   * the view: the terminal's own change notice, and every pointer-up, wheel and
+   * key-up over the chart.
+   */
   onWorkspaceChange?(): void
+  /**
+   * The chart's setup may have changed, and what: only the terminal's own
+   * change notice (a stored preference with its key, a study pane moved or
+   * folded, undo, a history load), never a pan, a zoom or a click, which change
+   * nothing but the view.
+   */
+  onSetupChange?(paneId: string, change: SetupChange): void
   /** A page owner replaces the individual replay transport. */
   onReplayStart?(paneId: string): void
   workspaceReplay?: WorkspaceReplaySnapshot
@@ -280,6 +324,7 @@ export function ChartPane({
   onInitialized,
   onInitializationError,
   onWorkspaceChange,
+  onSetupChange,
   onReplayStart,
   workspaceReplay,
   onBeforeSourceChange,
@@ -313,37 +358,45 @@ export function ChartPane({
    */
   const paneRef = useRef<HTMLElement>(null)
   const terminalRef = useRef<TradingTerminal | null>(null)
-  const workspaceCbRef = useRef(onWorkspaceChange)
-  workspaceCbRef.current = onWorkspaceChange
   const preparedRef = useRef(false)
+  const workspaceCbRef = useRef(onWorkspaceChange)
+  const setupCbRef = useRef(onSetupChange)
   const initializedCbRef = useRef(onInitialized)
-  initializedCbRef.current = onInitialized
   const initializationErrorCbRef = useRef(onInitializationError)
-  initializationErrorCbRef.current = onInitializationError
   const lockedRef = useRef(transitionLocked)
-  lockedRef.current = transitionLocked
   const statsCbRef = useRef(onDrawStats)
-  statsCbRef.current = onDrawStats
   // Held in a ref for the same reason as statsCbRef: the terminal's callbacks
   // are captured once when it boots, so reading the prop directly would pin
   // the first render's closure for the life of the pane.
   const symbolCbRef = useRef(onSymbolChange)
-  symbolCbRef.current = onSymbolChange
   const intervalCbRef = useRef(onIntervalChange)
-  intervalCbRef.current = onIntervalChange
   const terminalCbRef = useRef(onTerminalChange)
-  terminalCbRef.current = onTerminalChange
   const objectsCbRef = useRef(onObjectsChange)
-  objectsCbRef.current = onObjectsChange
   const scriptSourceCbRef = useRef(onOpenScriptSource)
-  scriptSourceCbRef.current = onOpenScriptSource
   const alertsCbRef = useRef({ onAlertsReady, onAlertFired, onAlertsChanged })
-  alertsCbRef.current = { onAlertsReady, onAlertFired, onAlertsChanged }
   // The flag as it stands when the terminal boots; the effect below tracks it
   // from then on. Read through a ref so the boot effect does not re-run and
   // rebuild the terminal on every toggle.
   const armedRef = useRef(armed)
-  armedRef.current = armed
+  // Kept current after each commit rather than during render, where a render
+  // React throws away would leave a callback that never reached the screen.
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    workspaceCbRef.current = onWorkspaceChange
+    setupCbRef.current = onSetupChange
+    initializedCbRef.current = onInitialized
+    initializationErrorCbRef.current = onInitializationError
+    lockedRef.current = transitionLocked
+    statsCbRef.current = onDrawStats
+    symbolCbRef.current = onSymbolChange
+    intervalCbRef.current = onIntervalChange
+    terminalCbRef.current = onTerminalChange
+    objectsCbRef.current = onObjectsChange
+    scriptSourceCbRef.current = onOpenScriptSource
+    alertsCbRef.current = { onAlertsReady, onAlertFired, onAlertsChanged }
+    armedRef.current = armed
+  })
   const { mode, appMode } = useThemeStore()
 
   const [ready, setReady] = useState(false)
@@ -377,7 +430,9 @@ export function ChartPane({
   const [chartType, setChartTypeState] = useState('candlestick')
   // The type on screen now, for a reply that lands after the type has moved on.
   const chartTypeRef = useRef(chartType)
-  chartTypeRef.current = chartType
+  useInsertionEffect(() => {
+    chartTypeRef.current = chartType
+  })
   const [sym, setSym] = useState<SymbolView | null>(null)
   const [branding, setBranding] = useState<BrandingLink | null>(null)
   const [qty, setQty] = useState(1)
@@ -431,9 +486,9 @@ export function ChartPane({
    * scrolling strip can hang below it.
    */
   const [snapOpen, setSnapOpen] = useState(false)
-  useEffect(() => {
-    if (!focused) setSnapOpen(false)
-  }, [focused])
+  // Shut with the pane's focus. Adjusted while rendering, only when it is
+  // open, so it settles in one pass rather than painting open for a frame.
+  if (!focused && snapOpen) setSnapOpen(false)
   const [snapAt, setSnapAt] = useState<{ top: number; right: number } | null>(null)
   const snapBtnRef = useRef<HTMLButtonElement>(null)
 
@@ -516,8 +571,10 @@ export function ChartPane({
           ),
         })
       },
-      onWorkspaceChange: () => {
-        if (current && preparedRef.current) workspaceCbRef.current?.()
+      onWorkspaceChange: (change) => {
+        if (!current || !preparedRef.current) return
+        workspaceCbRef.current?.()
+        if (change) setupCbRef.current?.(paneId, change)
       },
       onReady: ({ intervalGroups: g, interval: iv, chartType: ct }) => {
         if (!current) return
@@ -815,9 +872,15 @@ export function ChartPane({
   // plus the gap, so near the right edge it opens left instead.
   const gridSubLeft = ctx !== null && ctx.x + 224 + 4 + 144 > window.innerWidth
 
-  /** One row of the right-click menu. */
+  /**
+   * One row of the right-click menu: 28 high, 12 / 500, as the dense menus on
+   * the terminal. Keyboard focus is the 2px ring drawn inside the row, so it
+   * shows where a pressed ground alone barely differs from the menu's and
+   * where forced colours drop backgrounds; written as solid because
+   * outline-2 reads the style outline-none sets.
+   */
   const ctxRow =
-    'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground'
+    'flex min-h-7 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-medium outline-none hover:bg-pressed hover:text-foreground focus-visible:bg-pressed focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
   /** Run a menu action and dismiss the menu. */
   const run = (fn: () => void) => {
     fn()
@@ -941,21 +1004,21 @@ export function ChartPane({
       rows.push(
         {
           label: 'Copy',
-          icon: <ChromeIcon id="copy" size={14} />,
+          icon: <ChromeIcon id="copy" size={16} />,
           shortcut: `${MOD_KEY}+C`,
           keys: `${mod}+C`,
           run: () => void t.copyDrawings(id),
         },
         {
           label: 'Cut',
-          icon: <Scissors className="h-3.5 w-3.5" strokeWidth={lineStroke24(14)} />,
+          icon: <Scissors className="h-4 w-4" strokeWidth={lineStroke24(16)} />,
           shortcut: `${MOD_KEY}+X`,
           keys: `${mod}+X`,
           run: () => void t.cutDrawings(id),
         },
         {
           label: 'Delete drawing',
-          icon: <ChromeIcon id="trash" size={14} />,
+          icon: <ChromeIcon id="trash" size={16} />,
           shortcut: 'Del',
           keys: 'Delete',
           run: () => t.removeDrawing(id),
@@ -965,7 +1028,7 @@ export function ChartPane({
       if (d.paste)
         rows.push({
           label: 'Paste',
-          icon: <ChromeIcon id="paste" size={14} />,
+          icon: <ChromeIcon id="paste" size={16} />,
           shortcut: `${MOD_KEY}+V`,
           keys: `${mod}+V`,
           run: () => void t.pasteDrawings(),
@@ -973,7 +1036,7 @@ export function ChartPane({
       if (d.removable > 0)
         rows.push({
           label: `Remove all drawings (${d.removable})`,
-          icon: <ChromeIcon id="trash" size={14} />,
+          icon: <ChromeIcon id="trash" size={16} />,
           danger: true,
           run: () => t.requestRemoveAllDrawings(),
         })
@@ -1060,14 +1123,17 @@ export function ChartPane({
       data-trading-dialog-open={paneDialogOpen ? 'true' : undefined}
       style={style}
       className={cn(
-        'relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card outline-none focus-visible:ring-2 focus-visible:ring-primary',
+        // Edge to edge and square: the grid's hairlines are what separate
+        // panes. Frames are drawn inside the pane, over the canvas, so a
+        // neighbour or the grid's edge never clips them.
+        'relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-surface outline-none',
+        'focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-[16] focus-visible:after:border-2 focus-visible:after:border-ring',
         // The frame says which chart the shared toolbar drives, so it only
-        // speaks when there is more than one chart: the accent edge plus a
-        // soft outer ring, which holds on a near-white accent in dark mode as
-        // well as on the violet. A lone chart keeps its quiet border.
+        // speaks when there is more than one chart: a 1px accent frame inside
+        // the pane. A lone chart has none.
         toolbarHost !== undefined &&
           focused &&
-          '[&:not(:only-child)]:border-primary/80 [&:not(:only-child)]:ring-2 [&:not(:only-child)]:ring-primary/25'
+          '[&:not(:only-child)]:after:pointer-events-none [&:not(:only-child)]:after:absolute [&:not(:only-child)]:after:inset-0 [&:not(:only-child)]:after:z-[16] [&:not(:only-child)]:after:border [&:not(:only-child)]:after:border-brand'
       )}
       onFocusCapture={(event) => {
         if (transitionLocked || (event.target as Element).closest('[data-workspace-control]'))
@@ -1098,10 +1164,13 @@ export function ChartPane({
           inert={transitionLocked ? true : undefined}
           // Borderless controls on one band. In the page's row the band and
           // its hairline belong to the page, which also holds the controls
-          // either side of this one; on its own (full screen) it carries them.
+          // either side of this one; on its own (full screen) it carries them,
+          // as the page's band does: the canvas ground and a hairline that is
+          // dashed in Analyzer.
           className={cn(
             'flex h-10 min-w-0 flex-nowrap items-center gap-0.5 no-scrollbar overflow-x-auto px-1',
-            (toolbarHost === undefined || fullscreen) && 'oa-terminal-band border-b'
+            (toolbarHost === undefined || fullscreen) &&
+              'border-b border-line bg-canvas [--tw-border-style:var(--rule-style)]'
           )}
         >
           {/* Symbol: a search glyph in a soft square, then the instrument in
@@ -1115,20 +1184,28 @@ export function ChartPane({
           >
             <button
               type="button"
-              className={cn(TB_BTN, 'gap-1.5 pl-0.5 pr-1.5 text-foreground')}
+              className={cn(TB_BTN, 'pl-0.5 pr-1.5 text-foreground')}
               onClick={() => {
                 setSearchSeed(null)
                 setSearchOpen(true)
               }}
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-foreground/[0.07] text-muted-foreground">
-                <ChromeIcon id="search" size={14} />
+              <span className="flex size-6 items-center justify-center rounded-sm border border-line bg-surface text-text-2">
+                <ChromeIcon id="search" size={16} />
               </span>
-              <span className="max-w-[10rem] truncate text-sm font-semibold tracking-tight">
+              {/* A symbol is data, in the mono; the prompt before one is words. */}
+              <span
+                className={cn(
+                  'max-w-[10rem] truncate text-sm font-medium',
+                  sym ? 'font-mono' : 'text-text-2'
+                )}
+              >
                 {sym?.symbol ?? 'Search symbol'}
               </span>
+              {/* The exchange code as a neutral tag on the band's ground: the
+                surface with a hairline, as controls on the band are. */}
               {sym && (
-                <span className="rounded bg-foreground/[0.07] px-1 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
+                <span className="rounded-sm border border-line bg-surface px-1.5 py-px font-mono text-xs font-medium text-text-2">
                   {sym.exchange}
                 </span>
               )}
@@ -1172,7 +1249,7 @@ export function ChartPane({
                     <DropdownMenuItem
                       key={d.value}
                       onSelect={() => changeChartType(d.value)}
-                      className={cn('gap-2 text-sm', d.value === chartType && 'text-primary')}
+                      className={cn('gap-2 text-sm', d.value === chartType && 'text-brand')}
                     >
                       <span className="h-4 w-4">{chartTypeIcon(d.iconKey)}</span>
                       {d.label}
@@ -1207,6 +1284,11 @@ export function ChartPane({
                     .then((cs) => {
                       if (cs && chartTypeRef.current === type) setBoxSettings({ type, req: cs })
                     })
+                    .catch(() =>
+                      showToast.error(
+                        `The ${chartTypeDef.label} settings could not open. Refresh the page and try again.`
+                      )
+                    )
                 }}
               >
                 <ChromeIcon id="settings" />
@@ -1225,17 +1307,33 @@ export function ChartPane({
                 type="button"
                 onClick={() => changeProduct(nextProduct)}
                 aria-label={`Product ${sym.product}, click for ${nextProduct}`}
-                className={cn(TB_BTN, TB_ON, 'px-2.5 text-xs font-semibold tracking-wide')}
+                // The code on the pressed ground, which says it is a setting
+                // that is in force; the edge comes in under the pointer.
+                className={cn(
+                  TB_BTN,
+                  'border border-transparent bg-pressed px-[5px] font-mono text-xs font-semibold tracking-[0.04em] text-foreground hover:border-edge hover:bg-pressed hover:text-foreground'
+                )}
               >
                 {sym.product}
               </button>
             </Tip>
           )}
 
-          {/* Quantity: the one field in the row keeps a fill, so it reads as editable. */}
-          <div className="flex shrink-0 items-center gap-1.5 pl-1">
+          {/* Quantity: the one field in the row, outlined so it reads as editable.
+            Its word says what the box counts: lots wherever the instrument
+            trades in them, crypto included, because the order multiplies the
+            box by the lot size. The label carries the pair's hit layer, so on a
+            tablet or a phone a press just above or below the field focuses it.
+            60 wide with 4 of padding is the least that shows a five-digit
+            quantity whole beside the browser's step arrows, at rest, under the
+            pointer and while typing; a wider field would push the row's last
+            actions past a 1366 screen. */}
+          <div className="relative isolate flex shrink-0 items-center gap-1 pl-0.5">
             <label
-              className="whitespace-nowrap text-[11px] font-medium text-muted-foreground"
+              className={cn(
+                'whitespace-nowrap text-xs font-medium uppercase tracking-[0.06em] text-text-3 font-stretch-[90%]',
+                TB_FIELD_HIT
+              )}
               htmlFor={`qty-${paneId}`}
             >
               {sym?.lots ? 'Lots' : 'Qty'}
@@ -1246,7 +1344,7 @@ export function ChartPane({
               min={1}
               value={qty}
               onChange={(e) => changeQty(Number(e.target.value))}
-              className="h-7 w-16 rounded-md border-transparent bg-foreground/[0.06] px-2 text-[13px] font-medium tabular-nums shadow-none hover:bg-foreground/[0.09] focus-visible:border-ring dark:bg-foreground/[0.07]"
+              className="h-7 w-[60px] bg-surface px-1 text-right font-mono md:text-xs"
             />
           </div>
 
@@ -1266,7 +1364,7 @@ export function ChartPane({
               }}
             >
               <IndicatorIcon className="h-4 w-4" />
-              <span className={TB_LABEL_2XL}>Indicators</span>
+              <span className={TB_LABEL_MID}>Indicators</span>
               {indicators.length > 0 && <span className={TB_COUNT}>{indicators.length}</span>}
             </button>
           </Tip>
@@ -1339,7 +1437,7 @@ export function ChartPane({
               }}
             >
               <ChromeIcon id="replay" />
-              <span className={TB_LABEL_2XL}>Replay</span>
+              <span className={TB_LABEL_MID}>Replay</span>
             </button>
           </Tip>
 
@@ -1393,24 +1491,13 @@ export function ChartPane({
             </span>
           </Tip>
 
-          {/* Right side: the feed, then the view actions. */}
-          <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
-            {branding && (
-              <a
-                href={branding.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={branding.label}
-                className="inline-flex min-h-11 items-center whitespace-nowrap px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground sm:min-h-0"
-              >
-                {branding.label}
-              </a>
-            )}
-            <span
-              className={cn('mx-1 inline-block h-2 w-2 shrink-0 rounded-full', ledClass(wsState))}
-              title={`WebSocket ${wsState}`}
-            />
-            <ToolbarDivider />
+          {/* Right side: the view actions, then the chart credit and the
+            feed's dot. The actions come first at every width, so wherever the
+            row is still longer than the screen it is the credit that runs
+            under the fade, never full screen or the snapshot. No padding
+            before the group: where the row is full the bar's own gap is all
+            the room there is, and where it is not the auto margin spaces it. */}
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {/* Full screen chart (additive) */}
             <Tip
               tip={
@@ -1464,26 +1551,26 @@ export function ChartPane({
                   swallow the press that opened it. */}
                   <div className="fixed inset-0 z-40" onClick={() => setSnapOpen(false)} />
                   <div
-                    className="fixed z-50 w-56 rounded-md border bg-popover p-1 shadow-lg"
+                    className={cn('fixed z-50 w-56', MENU_SHELL)}
                     style={{ top: snapAt?.top ?? 0, right: snapAt?.right ?? 0 }}
                   >
-                    <div className="px-2 pb-1 pt-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+                    <div className="px-2 py-1 text-xs font-medium uppercase tracking-[0.06em] text-text-3 font-stretch-[90%]">
                       Chart snapshot
                     </div>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
+                      className={ctxRow}
                       onClick={() => {
                         setSnapOpen(false)
                         void terminalRef.current?.screenshot()
                       }}
                     >
-                      <ChromeIcon id="download" size={14} className="opacity-70" />
+                      <ChromeIcon id="download" size={16} className="text-text-2" />
                       Download image
                     </button>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent disabled:opacity-40"
+                      className={cn(ctxRow, 'disabled:opacity-50')}
                       disabled={
                         workspaceReplay
                           ? workspaceReplay.phase === 'picking' ||
@@ -1504,31 +1591,64 @@ export function ChartPane({
                         if (terminal) setDataExport(terminal.dataExportChoices())
                       }}
                     >
-                      <ChromeIcon id="download" size={14} className="opacity-70" />
+                      <ChromeIcon id="download" size={16} className="text-text-2" />
                       Download CSV
                     </button>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
+                      className={ctxRow}
                       onClick={() => {
                         setSnapOpen(false)
                         void terminalRef.current?.copyScreenshot()
                       }}
                     >
-                      <ChromeIcon id="copy" size={14} className="opacity-70" />
+                      <ChromeIcon id="copy" size={16} className="text-text-2" />
                       Copy image
                     </button>
                   </div>
                 </>
               )}
             </div>
+            {branding ? (
+              <>
+                {/* From 1536 the credit's words are drawn and the hairline
+                  sets them apart from the actions. Below that the credit is
+                  its dot: the dot is drawn inside the link, which keeps its
+                  name and shows its words as a label. */}
+                <ToolbarDivider className="hidden 2xl:block" />
+                {/* The feed's state goes on the label's second line, not on
+                  the dot's own title, which would draw the browser's box over
+                  this label a second later. On a tablet and a phone the link
+                  is as wide as a finger needs and takes the row's hit layer;
+                  the dot stays 8 at its centre, and the row scrolls there. */}
+                <Tip tip={{ title: branding.label, sub: `WebSocket ${wsState}` }}>
+                  <a
+                    href={branding.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={branding.label}
+                    className={cn(
+                      'inline-flex justify-center max-xl:min-w-9 max-md:min-w-11',
+                      CREDIT_LINK,
+                      TB_HIT,
+                      'px-0 2xl:pl-1'
+                    )}
+                  >
+                    <span className="hidden 2xl:inline">{branding.label}</span>
+                    <span className={cn(FEED_DOT, ledClass(wsState))} />
+                  </a>
+                </Tip>
+              </>
+            ) : (
+              <span className={cn(FEED_DOT, ledClass(wsState))} title={`WebSocket ${wsState}`} />
+            )}
           </div>
         </div>
       </ChartToolbar>
 
       {/* Chart area */}
       {/* A size container, so the drawing properties bar fits the pane it is in. */}
-      <div className="@container relative min-h-0 flex-1 bg-card">
+      <div className="@container relative min-h-0 flex-1 bg-surface">
         <DrawingStyleBar
           sel={drawSel}
           onStyle={(patch) => terminalRef.current?.styleSelectedDrawing(patch)}
@@ -1635,10 +1755,28 @@ export function ChartPane({
             />
           </Suspense>
         )}
-        <div className="pointer-events-none absolute left-3 top-1.5 z-10 flex flex-col gap-0.5">
-          <div ref={legendRef} className="text-xs font-medium text-foreground" />
+        {/* From 67rem the box stops 84px short of the chart's right edge, clear
+            of the price scale's 78px column (the width terminal.ts gives the
+            engine), so a readout longer than any measured below wraps inside
+            the plot and never prints over the scale's labels. */}
+        <div className="pointer-events-none absolute left-3 top-1.5 z-10 flex flex-col gap-0.5 @min-[67rem]:right-21">
+          {/* The readout is figures, so it is in the mono, and the
+              PNG export reads the same family off this element. The symbol
+              leads at 14 / 500. The mono is about a quarter wider than the
+              sans. With real prices the longest readout runs to about 985px in
+              it: a six-digit MCX future (1,95,231.20) at 15m with open
+              interest on. A crypto rupee pair (90,24,905.42) runs to about
+              900px and a five-digit index future to about 840px. On a chart
+              narrower than 67rem such a readout would wrap, which puts the lot
+              line and its freeze warning under the on-chart Buy and Sell, or
+              run over the price scale's labels. There the readout takes the
+              narrower sans, its symbol at 12 like the rest. */}
+          <div
+            ref={legendRef}
+            className="font-mono text-xs text-foreground [&_b]:text-sm [&_b]:font-medium @max-[67rem]:font-sans @max-[67rem]:font-medium @max-[67rem]:[&_b]:text-xs"
+          />
           {sym && lotInfoText(sym, qty) && (
-            <span className="text-[10px] text-muted-foreground">{lotInfoText(sym, qty)}</span>
+            <span className="font-mono text-xs text-text-3">{lotInfoText(sym, qty)}</span>
           )}
         </div>
         {/* The armed drawing tool's glyph follows the pointer: the terminal
@@ -1669,16 +1807,16 @@ export function ChartPane({
           start with the next twenty bars readable is choosing on hindsight.
         */}
         {!onReplayStart && (picking || replayLoading) && (
-          <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-popover/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
-            <span>
+          <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex h-[38px] -translate-x-1/2 items-center gap-2 rounded-lg border border-line bg-overlay pl-3 pr-1 text-xs text-foreground shadow-overlay">
+            <span className="whitespace-nowrap">
               <span className="font-medium">
                 {replayLoading ? 'Loading replay history' : 'Select a bar'}
               </span>{' '}
-              {!replayLoading && <span className="text-muted-foreground">to replay from</span>}
+              {!replayLoading && <span className="text-text-2">to replay from</span>}
             </span>
             <button
               type="button"
-              className="rounded border border-border px-2 py-1 hover:bg-accent"
+              className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
               onClick={() => terminalRef.current?.cancelReplayPick()}
             >
               Cancel
@@ -1687,33 +1825,36 @@ export function ChartPane({
         )}
 
         {pendingOrder && pendingText && (
-          <div
-            role="alertdialog"
-            aria-label={pendingText.title}
-            className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/45"
-          >
-            <div className="w-[360px] max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] overflow-y-auto rounded-lg border border-border bg-popover p-4 shadow-xl">
-              <h4 className="mb-2 text-sm font-medium">{pendingText.title}</h4>
+          <div role="alertdialog" aria-label={pendingText.title} className={CONFIRM_SCRIM}>
+            <div
+              className={cn(
+                CONFIRM_CARD,
+                'w-[360px] max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] overflow-y-auto'
+              )}
+            >
+              <h4 className={CONFIRM_TITLE}>{pendingText.title}</h4>
               {pendingText.body.map((line) => (
-                <p key={line} className="mb-2 text-xs leading-relaxed text-muted-foreground">
+                <p key={line} className={CONFIRM_TEXT}>
                   {line}
                 </p>
               ))}
-              <div className="mt-3 flex justify-end gap-2">
+              <div className={CONFIRM_ACTIONS}>
                 <button
                   type="button"
                   // Focus starts on the button that sends nothing, so an Enter
                   // pressed out of habit keeps the position as it is.
                   // biome-ignore lint/a11y/noAutofocus: a confirmation must take focus, and it must be the safe choice.
                   autoFocus
-                  className="rounded border border-border px-3 py-1.5 text-xs hover:bg-accent"
+                  className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
                   onClick={() => setPendingOrder(null)}
                 >
                   {pendingText.keep}
                 </button>
+                {/* The final button of a confirm, so it is solid danger; a
+                    destructive action outside a confirm is outlined. */}
                 <button
                   type="button"
-                  className="rounded bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:opacity-90"
+                  className={cn(buttonVariants({ variant: 'destructive', size: 'sm' }))}
                   onClick={() => {
                     const action = pendingOrder
                     setPendingOrder(null)
@@ -1728,31 +1869,27 @@ export function ChartPane({
         )}
 
         {removeAll && (
-          <div
-            role="alertdialog"
-            aria-label="Remove all drawings"
-            className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/45"
-          >
-            <div className="w-[340px] max-w-[calc(100%-24px)] rounded-lg border border-border bg-popover p-4 shadow-xl">
-              <h4 className="mb-2 text-sm font-medium">
+          <div role="alertdialog" aria-label="Remove all drawings" className={CONFIRM_SCRIM}>
+            <div className={cn(CONFIRM_CARD, 'w-[340px] max-w-[calc(100%-24px)]')}>
+              <h4 className={CONFIRM_TITLE}>
                 Remove all {removeAll.count} {removeAll.count === 1 ? 'drawing' : 'drawings'}
                 {removeAll.symbol ? ` from ${removeAll.symbol}` : ''}?
               </h4>
-              <p className="mb-4 text-xs leading-relaxed text-muted-foreground">
+              <p className={CONFIRM_TEXT}>
                 Every drawing on this chart goes, hidden ones included. Order and position lines
                 stay. Undo ({MOD_KEY} + Z) brings the drawings back.
               </p>
-              <div className="flex justify-end gap-2">
+              <div className={CONFIRM_ACTIONS}>
                 <button
                   type="button"
-                  className="rounded border border-border px-3 py-1.5 text-xs hover:bg-accent"
+                  className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
                   onClick={() => setRemoveAll(null)}
                 >
                   Keep them
                 </button>
                 <button
                   type="button"
-                  className="rounded bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:opacity-90"
+                  className={cn(buttonVariants({ variant: 'destructive', size: 'sm' }))}
                   onClick={() => {
                     setRemoveAll(null)
                     terminalRef.current?.removeDrawings(true)
@@ -1766,23 +1903,23 @@ export function ChartPane({
         )}
 
         {!onReplayStart && confirmLeave && (
-          <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/45">
-            <div className="w-[340px] rounded-lg border border-border bg-popover p-4 shadow-xl">
-              <h4 className="mb-2 text-sm font-medium">Leave replay?</h4>
-              <p className="mb-4 text-xs leading-relaxed text-muted-foreground">
+          <div className={CONFIRM_SCRIM}>
+            <div className={cn(CONFIRM_CARD, 'w-[340px] max-w-[calc(100%-24px)]')}>
+              <h4 className={CONFIRM_TITLE}>Leave replay?</h4>
+              <p className={CONFIRM_TEXT}>
                 The chart goes back to the live session and the playhead is lost.
               </p>
-              <div className="flex justify-end gap-2">
+              <div className={CONFIRM_ACTIONS}>
                 <button
                   type="button"
-                  className="rounded border border-border px-3 py-1.5 text-xs hover:bg-accent"
+                  className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
                   onClick={() => setConfirmLeave(false)}
                 >
                   Stay
                 </button>
                 <button
                   type="button"
-                  className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+                  className={cn(buttonVariants({ size: 'sm' }))}
                   onClick={() => {
                     setConfirmLeave(false)
                     terminalRef.current?.stopReplay()
@@ -1796,10 +1933,10 @@ export function ChartPane({
         )}
 
         {!onReplayStart && replay && (
-          <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover/95 px-2 py-1.5 shadow-lg backdrop-blur">
+          <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex h-[38px] -translate-x-1/2 items-center gap-1 rounded-lg border border-line bg-overlay px-1 text-foreground shadow-overlay">
             <button
               type="button"
-              className="rounded px-2 py-1 text-xs hover:bg-accent"
+              className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }))}
               title={`Step back ${replay.subSteps > 1 ? 'one step of the forming bar' : 'one bar'}`}
               onClick={() => terminalRef.current?.replayStepBack()}
             >
@@ -1807,7 +1944,7 @@ export function ChartPane({
             </button>
             <button
               type="button"
-              className="rounded bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90"
+              className={cn(buttonVariants({ size: 'sm' }))}
               title={replay.playing ? 'Pause' : 'Play'}
               onClick={() =>
                 replay.playing
@@ -1819,7 +1956,7 @@ export function ChartPane({
             </button>
             <button
               type="button"
-              className="rounded px-2 py-1 text-xs hover:bg-accent"
+              className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }))}
               title={`Step forward ${replay.subSteps > 1 ? 'one step of the forming bar' : 'one bar'}`}
               onClick={() => terminalRef.current?.replayStep()}
             >
@@ -1831,24 +1968,24 @@ export function ChartPane({
               min={0}
               max={Math.max(0, replay.total - 1)}
               value={replay.index}
-              className="mx-1 h-1 w-40 cursor-pointer accent-primary"
+              className="mx-2 h-1 w-40 cursor-pointer accent-brand"
               title="Scrub the session"
               onChange={(e) => terminalRef.current?.replaySeek(Number(e.target.value))}
             />
 
-            <span className="tabular-nums text-[11px] text-muted-foreground">
+            <span className="whitespace-nowrap px-1 font-mono text-xs text-text-3">
               {replay.index + 1} / {replay.total}
             </span>
             {/* Only while a bar actually forms over several steps, so a plain
                 whole-bar replay does not carry a permanent "1/1". */}
             {replay.subSteps > 1 && (
-              <span className="tabular-nums text-[11px] text-primary">
+              <span className="whitespace-nowrap pr-1 font-mono text-xs text-brand">
                 {replay.subIndex + 1}/{replay.subSteps}
               </span>
             )}
 
             <select
-              className="rounded border border-border bg-background px-1 py-0.5 text-[11px]"
+              className="h-7 rounded-md border border-edge bg-raised px-1.5 font-mono text-xs text-foreground outline-none focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               value={replay.speed}
               title="Bars per second"
               onChange={(e) => terminalRef.current?.replayPlay(Number(e.target.value))}
@@ -1862,7 +1999,7 @@ export function ChartPane({
 
             <button
               type="button"
-              className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }))}
               title="Leave replay and return to the live chart"
               onClick={() => setConfirmLeave(true)}
             >
@@ -1901,18 +2038,17 @@ export function ChartPane({
         {ctx && !ctx.axis && (
           <div
             ref={ctxRef}
-            className="fixed z-50 w-56 rounded-md border bg-popover p-1 shadow-lg"
+            className={cn('fixed z-50 w-56', MENU_SHELL)}
             style={{ left: ctx.x, top: ctx.y }}
           >
             {ctx.profile && (
               <>
-                <div className="px-2 py-1 text-xs text-muted-foreground">
-                  {ctx.profile.sessionLabel}
-                </div>
+                <div className="px-2 py-1 text-xs text-text-3">{ctx.profile.sessionLabel}</div>
                 <button type="button" className={ctxRow} onClick={() => run(ctx.profile!.run)}>
+                  <span className="w-4 shrink-0" aria-hidden="true" />
                   {ctx.profile.label}
                 </button>
-                <div className="my-1 h-px bg-border" />
+                <div className={MENU_SEPARATOR} />
               </>
             )}
             {ctx.study && (
@@ -1923,7 +2059,7 @@ export function ChartPane({
                       type="button"
                       className={cn(
                         ctxRow,
-                        !ctx.study.study.configurable && 'cursor-not-allowed opacity-40'
+                        !ctx.study.study.configurable && 'cursor-not-allowed opacity-50'
                       )}
                       disabled={!ctx.study.study.configurable}
                       title={
@@ -1934,7 +2070,7 @@ export function ChartPane({
                         if (id) run(() => terminalRef.current?.openIndicatorSettings(id))
                       }}
                     >
-                      <ChromeIcon id="settings" size={14} className="opacity-70" />
+                      <ChromeIcon id="settings" size={16} className="text-text-2" />
                       <span className="truncate">{ctx.study.study.name} settings...</span>
                     </button>
                     <button
@@ -1942,8 +2078,8 @@ export function ChartPane({
                       className={cn(
                         ctxRow,
                         ctx.study.study.removable
-                          ? 'text-destructive hover:text-destructive'
-                          : 'cursor-not-allowed opacity-40'
+                          ? 'text-loss hover:bg-loss-soft hover:text-loss focus-visible:bg-loss-soft'
+                          : 'cursor-not-allowed opacity-50'
                       )}
                       disabled={!ctx.study.study.removable}
                       title={
@@ -1954,7 +2090,11 @@ export function ChartPane({
                         if (id) run(() => terminalRef.current?.removeIndicatorById(id))
                       }}
                     >
-                      <ChromeIcon id="trash" size={14} className="opacity-70" />
+                      <ChromeIcon
+                        id="trash"
+                        size={16}
+                        className={ctx.study.study.removable ? undefined : 'text-text-2'}
+                      />
                       <span className="truncate">Remove {ctx.study.study.name}</span>
                     </button>
                   </>
@@ -1970,7 +2110,7 @@ export function ChartPane({
                       <button
                         type="button"
                         key={label}
-                        className={cn(ctxRow, move.disabled && 'cursor-not-allowed opacity-40')}
+                        className={cn(ctxRow, move.disabled && 'cursor-not-allowed opacity-50')}
                         disabled={move.disabled}
                         title={move.reason}
                         onClick={() => {
@@ -1979,7 +2119,7 @@ export function ChartPane({
                             run(() => terminalRef.current?.moveStudyPane(index, direction))
                         }}
                       >
-                        <span className="w-3.5" aria-hidden="true" />
+                        <span className="w-4" aria-hidden="true" />
                         {label}
                       </button>
                     ))}
@@ -1994,18 +2134,18 @@ export function ChartPane({
                           )
                       }}
                     >
-                      <span className="w-3.5" aria-hidden="true" />
+                      <span className="w-4" aria-hidden="true" />
                       {ctx.study.pane.collapsed ? 'Expand pane' : 'Collapse pane'}
                     </button>
                   </>
                 )}
-                <div className="my-1 h-px bg-border" />
+                <div className={MENU_SEPARATOR} />
               </>
             )}
             {ctx.alert && (
               <button
                 type="button"
-                className={cn(ctxRow, ctx.alert.disabled && 'cursor-not-allowed opacity-40')}
+                className={cn(ctxRow, ctx.alert.disabled && 'cursor-not-allowed opacity-50')}
                 disabled={ctx.alert.disabled}
                 title={ctx.alert.reason}
                 onClick={() => {
@@ -2016,6 +2156,7 @@ export function ChartPane({
                   setCtx(null)
                 }}
               >
+                <ChromeIcon id="bell" size={16} className="shrink-0 text-text-2" />
                 {ctx.alert.label}
               </button>
             )}
@@ -2034,16 +2175,19 @@ export function ChartPane({
                   terminalRef.current?.placeCtx(it.side, it.type)
                   setCtx(null)
                 }}
+                // Sides, not outcomes: Buy is blue and Sell is orange.
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
+                  'flex min-h-7 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-medium outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
                   it.enabled
-                    ? 'hover:bg-accent hover:text-accent-foreground'
-                    : 'cursor-not-allowed opacity-40',
-                  it.side === 'BUY'
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
+                    ? 'hover:bg-pressed focus-visible:bg-pressed'
+                    : 'cursor-not-allowed opacity-50',
+                  it.side === 'BUY' ? 'text-buy' : 'text-sell'
                 )}
               >
+                {/* The engine's side glyphs are filled, and every glyph in the
+                    menu is an outline, so the side keeps an empty slot and its
+                    colour says which it is. */}
+                <span className="w-4 shrink-0" aria-hidden="true" />
                 {it.label}
               </button>
             ))}
@@ -2052,7 +2196,7 @@ export function ChartPane({
                 Only rows with something to act on; each asks first. */}
             {orderRows && (
               <>
-                <div className="my-1 h-px bg-border" />
+                <div className={MENU_SEPARATOR} />
                 {orderRows.working.length > 0 && (
                   <button
                     type="button"
@@ -2068,7 +2212,10 @@ export function ChartPane({
                       )
                     }
                   >
-                    <span className="truncate">
+                    <ChromeIcon id="close" size={16} className="shrink-0 text-text-2" />
+                    {/* Wraps rather than cutting: a long contract name is the
+                        thing this row is about. */}
+                    <span>
                       Cancel orders on {orderRows.symbol} ({orderRows.working.length})
                     </span>
                   </button>
@@ -2084,26 +2231,33 @@ export function ChartPane({
                         className={ctxRow}
                         onClick={() => run(() => setPendingOrder({ kind: 'close', row, lotSize }))}
                       >
+                        <ChromeIcon
+                          id="close-position"
+                          size={16}
+                          className="shrink-0 text-text-2"
+                        />
                         {row.suffix ? `Close ${row.suffix} position` : 'Close position'}
                       </button>
                       <button
                         type="button"
-                        className={cn(ctxRow, row.half === 0 && 'cursor-not-allowed opacity-40')}
+                        className={cn(ctxRow, row.half === 0 && 'cursor-not-allowed opacity-50')}
                         disabled={row.half === 0}
                         title={row.halfReason}
                         onClick={() => run(() => setPendingOrder({ kind: 'half', row, lotSize }))}
                       >
+                        <span className="w-4 shrink-0" aria-hidden="true" />
                         Close half{tag}
                       </button>
                       <button
                         type="button"
-                        className={cn(ctxRow, row.reverseReason && 'cursor-not-allowed opacity-40')}
+                        className={cn(ctxRow, row.reverseReason && 'cursor-not-allowed opacity-50')}
                         disabled={!!row.reverseReason}
                         title={row.reverseReason}
                         onClick={() =>
                           run(() => setPendingOrder({ kind: 'reverse', row, lotSize }))
                         }
                       >
+                        <ChromeIcon id="reverse" size={16} className="shrink-0 text-text-2" />
                         {row.suffix ? `Reverse ${row.suffix} position` : 'Reverse position'}
                       </button>
                     </div>
@@ -2115,33 +2269,39 @@ export function ChartPane({
             {/* Drawing rows, only where they apply: on a drawing, what can be
                 done to it; on empty space, paste and remove all. */}
             {(ctx.items.length > 0 || ctx.alert) && ctxDrawingRows.length > 0 && (
-              <div className="my-1 h-px bg-border" />
+              <div className={MENU_SEPARATOR} />
             )}
             {ctxDrawingRows.map((r) => (
               <button
                 type="button"
                 key={r.label}
-                className={cn(ctxRow, r.danger && 'text-destructive hover:text-destructive')}
+                className={cn(
+                  ctxRow,
+                  r.danger &&
+                    'text-loss hover:bg-loss-soft hover:text-loss focus-visible:bg-loss-soft'
+                )}
                 aria-keyshortcuts={r.keys}
                 onClick={() => run(r.run)}
               >
-                <span className="inline-flex opacity-70">{r.icon}</span>
+                <span className={cn('inline-flex', !r.danger && 'text-text-2')}>{r.icon}</span>
                 <span className="flex-1">{r.label}</span>
-                {r.shortcut && <span className="text-xs text-muted-foreground">{r.shortcut}</span>}
+                {r.shortcut && (
+                  <span className="font-mono text-xs font-normal text-text-3">{r.shortcut}</span>
+                )}
               </button>
             ))}
 
             {/* View actions live here rather than in the toolbar — they are
                 occasional, and the row they used to occupy is chart height. */}
             {(ctx.items.length > 0 || ctxDrawingRows.length > 0) && (
-              <div className="my-1 h-px bg-border" />
+              <div className={MENU_SEPARATOR} />
             )}
             <button
               type="button"
               className={ctxRow}
               onClick={() => run(() => terminalRef.current?.resetScale())}
             >
-              <ChromeIcon id="refresh" size={14} className="opacity-70" />
+              <ChromeIcon id="refresh" size={16} className="text-text-2" />
               Reset chart view
             </button>
             {/* Settings sits on the chart it configures rather than in the
@@ -2156,7 +2316,7 @@ export function ChartPane({
                 })
               }
             >
-              <ChromeIcon id="settings" size={14} className="opacity-70" />
+              <ChromeIcon id="settings" size={16} className="text-text-2" />
               Chart settings...
             </button>
             {/* The alerts list, the same one the toolbar's Alerts opens. */}
@@ -2165,12 +2325,12 @@ export function ChartPane({
               className={ctxRow}
               onClick={() => run(() => void terminalRef.current?.openAlerts())}
             >
-              <ChromeIcon id="bell" size={14} className="opacity-70" />
+              <ChromeIcon id="bell" size={16} className="text-text-2" />
               Alerts...
             </button>
             {onToggleRail && (
               <button type="button" className={ctxRow} onClick={() => run(onToggleRail)}>
-                <ChromeIcon id="brush" size={14} className="opacity-70" />
+                <ChromeIcon id="brush" size={16} className="text-text-2" />
                 {railVisible ? 'Hide drawing tools' : 'Show drawing tools'}
               </button>
             )}
@@ -2186,7 +2346,7 @@ export function ChartPane({
                   })
                 }
               >
-                <ChromeIcon id="chart-column" size={14} className="opacity-70" />
+                <ChromeIcon id="chart-column" size={16} className="text-text-2" />
                 {volumeOn ? 'Hide volume' : 'Show volume'}
               </button>
             )}
@@ -2205,14 +2365,15 @@ export function ChartPane({
                 }}
                 aria-expanded={gridSub}
               >
-                <ChromeIcon id="grid" size={14} className="opacity-70" />
+                <ChromeIcon id="grid" size={16} className="text-text-2" />
                 Grid
-                <ChromeIcon id="chevron-right" size={14} className="ml-auto opacity-60" />
+                <ChromeIcon id="chevron-right" size={16} className="ml-auto text-text-3" />
               </button>
               {gridSub && (
                 <div
                   className={cn(
-                    'absolute top-0 w-36 rounded-md border bg-popover p-1 shadow-lg',
+                    'absolute -top-1 w-36',
+                    MENU_SHELL,
                     gridSubLeft ? 'right-full mr-1' : 'left-full ml-1'
                   )}
                 >
@@ -2233,7 +2394,7 @@ export function ChartPane({
                         run(() => toggleGrid(key))
                       }}
                     >
-                      <span className="w-3.5 text-xs">{active ? '✓' : ''}</span>
+                      <span className="w-4 text-xs">{active ? '✓' : ''}</span>
                       {label}
                     </button>
                   ))}

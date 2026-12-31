@@ -13,9 +13,11 @@ The first test asserts the defect itself, so the second cannot pass vacuously.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import types
+from pathlib import Path
 
 import pytest
 
@@ -96,3 +98,20 @@ def test_module_sleep_refuses_a_module_that_does_not_import_time(module_sleep):
     target = _module_using_time("from time import sleep\n")
     with pytest.raises(AssertionError, match="does not reach sleep"):
         module_sleep(target, lambda seconds: None)
+
+
+SHARED_SLEEP_FAKE = re.compile(r"\btime,\s*[\"']sleep[\"']|[\"'](?:[\w.]+\.)?time\.sleep[\"']")
+#: Its process-wide fake goes with the change that open pull request #2895 makes there.
+NOT_YET = {"test_flattrade_issue_1806.py"}
+
+
+def test_no_other_test_fakes_the_shared_sleep():
+    here = Path(__file__).resolve()
+    found = sorted(
+        str(path.relative_to(here.parent))
+        for path in here.parent.rglob("test_*.py")
+        if path != here
+        and path.name not in NOT_YET
+        and SHARED_SLEEP_FAKE.search(path.read_text(encoding="utf-8"))
+    )
+    assert found == [], f"fake sleep with the module_sleep fixture: {found}"

@@ -1,5 +1,5 @@
 # =============================================================================
-# openalgo-strategy-kit 1.0.0 BEGIN
+# openalgo-strategy-kit 1.0.1 BEGIN
 #
 # The engine that runs the settings and signals above. Every strategy the
 # python-strategy skill builds carries this same block, so change the strategy
@@ -8,8 +8,8 @@
 #
 # Stops, targets, trailing stops and the daily loss and profit limits are
 # decided by OpenAlgo's own risk engine (services/risk), the same one behind
-# the scalping terminal and the strategy module. The skill's backtest.py
-# replays history through these same functions.
+# the /strategy module. The skill's backtest.py replays history through these
+# same functions.
 # =============================================================================
 
 import logging
@@ -29,7 +29,7 @@ import numpy as np  # noqa: F811 (a strategy may import it above too)
 import pandas as pd  # noqa: F811 (a strategy may import it above too)
 from openalgo import api as _OpenAlgoClient
 
-KIT_VERSION = "1.0.0"
+KIT_VERSION = "1.0.1"
 IST = ZoneInfo("Asia/Kolkata")
 SIGNAL_COLUMNS = ("long_entry", "long_exit", "short_entry", "short_exit")
 log = logging.getLogger("strategy")
@@ -81,8 +81,10 @@ def _setup_logging():
 
 # ---------------------------------------------------------------------------
 # Stopping: /python's Stop button and schedule stop send SIGTERM, then kill
-# the process 5 seconds later. Every wait goes through pause() so a stop is
-# noticed at once instead of after a long sleep.
+# the process 5 seconds later, on Linux and macOS. On Windows /python kills the
+# process at once (TerminateProcess), so neither this handler nor the close on
+# stop runs there. Every wait goes through pause() so a stop is noticed at once
+# instead of after a long sleep.
 # ---------------------------------------------------------------------------
 
 
@@ -223,7 +225,7 @@ def _aware(ts):
 
 def calendar_exchange(exchange):
     """The exchange /python should gate this strategy's schedule on."""
-    return {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}.get(exchange, exchange)
+    return {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}.get(exchange, exchange)
 
 
 def _session_close(exchange):
@@ -1039,7 +1041,8 @@ def run_bar_strategy():
             pause(1.0)
     finally:
         if held.side and cfg.close_on_stop:
-            # No waiting for the fill: /python kills the process 5 seconds after Stop.
+            # No waiting for the fill: /python kills the process 5 seconds after Stop
+            # (on Windows it kills at once, so this close never runs there).
             flatten(
                 client,
                 cfg.name,
@@ -1109,6 +1112,6 @@ def main():
         raise SystemExit(1) from None
 
 
-# openalgo-strategy-kit 1.0.0 END
+# openalgo-strategy-kit 1.0.1 END
 if __name__ == "__main__":
     main()

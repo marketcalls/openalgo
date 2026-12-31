@@ -1,4 +1,4 @@
-"""The agent's OpenScript save tool, and the store it shares with the /trading route.
+"""The agent's OpenScript save tool, and the store it shares with the /charts route.
 
 The point of the shared store is that there is one write sequence. These tests
 pin that both callers really go through it, that the tool keeps the store's
@@ -128,7 +128,7 @@ class TestOneStore:
         with pytest.raises(RetryAgentRun, match="compiled") as refused:
             toolkit.save_openscript("range.oscript", edited, replace=replace)
 
-        assert "/trading" in str(refused.value) and "new name" in str(refused.value)
+        assert "/charts" in str(refused.value) and "new name" in str(refused.value)
         assert (folder / "range.oscript.program.json").read_text(encoding="utf-8") == program
         assert (folder / "range.oscript").read_text(encoding="utf-8") == SOURCE
         assert not (folder / "range.oscript.bak").exists()
@@ -156,7 +156,7 @@ class TestSave:
         assert result["compiled"] is False
         assert result["replaced"] is False and result["backup"] is None
         assert result["lines"] == 3
-        assert "/trading" in result["next_step"] and "ema_cross.oscript" in result["next_step"]
+        assert "/charts" in result["next_step"] and "ema_cross.oscript" in result["next_step"]
         assert (folder / "ema_cross.oscript").read_bytes() == SOURCE.encode("utf-8")
         assert not (folder / "ema_cross.oscript.program.json").exists()
         assert [row["phase"] for row in audits] == ["attempt", "result"]
@@ -249,7 +249,8 @@ class TestRegistration:
         [(SURFACE_CHAT, True), (SURFACE_CHART, True), (SURFACE_VOICE, False)],
     )
     def test_offered_on_chat_and_chart_not_voice(self, surface, offered):
-        keys = {spec.key for spec in select_specs(ToolContext(api_key="k", surface=surface))}
+        on = ToolContext(api_key="k", surface=surface, skills=frozenset({"openscript"}))
+        keys = {spec.key for spec in select_specs(on)}
         assert ("openscript_gen" in keys) is offered
         assert ("skills" in keys) is offered
 
@@ -280,7 +281,7 @@ class TestStore:
         assert b'startswith("\ufeff")' in source
 
     def test_the_route_still_replaces_a_compiled_script(self, folder, client):
-        # The flags are the agent's; the /trading editor's save is unchanged.
+        # The flags are the agent's; the /charts editor's save is unchanged.
         program = _program_for(SOURCE)
         client.post("/openscript/kept.oscript", json={"source": SOURCE, "program": program})
         edited = SOURCE.replace("close", "open")

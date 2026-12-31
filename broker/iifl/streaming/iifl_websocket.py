@@ -87,7 +87,11 @@ class IiflWebSocketClient:
 
     def _setup_socketio(self):
         """Setup Socket.IO client with event handlers"""
-        self.sio = socketio.Client(logger=False, engineio_logger=False)
+        # reconnection=False: the adapter reconnects from its close callback.
+        # python-socketio (5.16.4) stops its own reconnect loop only in
+        # shutdown(), not disconnect(), so a client the adapter had released
+        # kept reconnecting with the old token.
+        self.sio = socketio.Client(logger=False, engineio_logger=False, reconnection=False)
 
         # Register event handlers
         self.sio.on("connect", self._on_connect)

@@ -92,6 +92,10 @@ _BROKER_FACTORIES: dict[str, tuple[str, str]] = {
         "broker.sahi.streaming.sahi_order_adapter",
         "create_sahi_order_adapter",
     ),
+    "rmoney": (
+        "broker.rmoney.streaming.rmoney_order_adapter",
+        "create_rmoney_order_adapter",
+    ),
 }
 
 # Brokers with no *usable* push mechanism fall back to REST-orderbook polling.

@@ -127,4 +127,8 @@ def register_all():
     # receives it on its own (subscribers/alert_subscriber.py).
     alert_subscriber.register()
 
+    from services.agent.view_reads import hear_orders
+
+    hear_orders()
+
     logger.debug("EventBus: all subscribers registered")

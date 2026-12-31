@@ -5,7 +5,7 @@
  * narrowed to the exchanges the map can place: cash equity and indices.
  */
 
-import { Plus } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import {
@@ -61,6 +61,8 @@ export function InstrumentSearch({
         const response = await fetch(`/search/api/search?${params}`, {
           credentials: 'include',
         })
+        // A failed search shows no hits, as a network failure does.
+        if (!response.ok) throw new Error('search failed')
         const data = await response.json()
         if (ticket !== latestSearch.current) return
         const hits: SearchHit[] = (data.results || []).filter((r: SearchHit) =>
@@ -85,6 +87,7 @@ export function InstrumentSearch({
     }
     const timer = setTimeout(() => search(query.trim()), 300)
     return () => clearTimeout(timer)
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- search changes only when the exchange does, and searching again for the new exchange is what the effect is for
   }, [query, search])
 
   useEffect(() => {
@@ -105,7 +108,10 @@ export function InstrumentSearch({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select value={exchange} onValueChange={setExchange}>
-        <SelectTrigger className="w-36" aria-label="Search exchange">
+        <SelectTrigger
+          className="w-36 font-mono data-[size=default]:h-11 md:data-[size=default]:h-8"
+          aria-label="Search exchange"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -117,7 +123,12 @@ export function InstrumentSearch({
         </SelectContent>
       </Select>
       <div className="relative min-w-56 flex-1" ref={wrapperRef}>
+        <Search
+          aria-hidden="true"
+          className="text-text-3 pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+        />
         <Input
+          className="h-11 pl-8 md:h-8"
           type="text"
           placeholder={disabled ? 'The map is full' : 'Search a stock or index to add...'}
           value={query}
@@ -129,13 +140,13 @@ export function InstrumentSearch({
         />
         {loading && (
           <div className="absolute top-1/2 right-3 -translate-y-1/2">
-            <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-primary" />
+            <div className="border-text-2 h-4 w-4 animate-spin rounded-full border-b-2" />
           </div>
         )}
         {open && (
-          <div className="absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border bg-background shadow-lg">
+          <div className="bg-overlay border-line shadow-overlay absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border p-[3px]">
             {results.length === 0 ? (
-              <div className="p-3 text-sm text-muted-foreground">
+              <div className="text-text-2 px-2.5 py-2 text-sm">
                 No match on {EXCHANGE_LABELS[exchange] ?? exchange}.
               </div>
             ) : (
@@ -147,20 +158,22 @@ export function InstrumentSearch({
                     key={`${hit.exchange}:${hit.symbol}`}
                     disabled={added}
                     onClick={() => pick(hit)}
-                    className="flex w-full items-center justify-between gap-3 border-b p-3 text-left last:border-b-0 hover:bg-muted disabled:cursor-default disabled:opacity-50"
+                    className="hover:bg-raised flex min-h-11 w-full items-center justify-between gap-3 rounded-sm px-2.5 py-1.5 text-left disabled:cursor-default disabled:opacity-50 md:min-h-9"
                   >
                     <div className="min-w-0">
-                      <div className="font-medium">{hit.symbol}</div>
-                      <div className="truncate text-xs text-muted-foreground">{hit.name}</div>
+                      <div className="text-foreground font-mono text-sm font-medium">
+                        {hit.symbol}
+                      </div>
+                      <div className="text-text-2 text-xs [overflow-wrap:anywhere]">{hit.name}</div>
                     </div>
                     <span className="flex shrink-0 items-center gap-2">
-                      <span className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground">
+                      <span className="border-line text-text-2 rounded-sm border px-1.5 font-mono text-xs">
                         {hit.exchange}
                       </span>
                       {added ? (
-                        <span className="text-xs text-muted-foreground">On map</span>
+                        <span className="text-text-2 text-xs">On map</span>
                       ) : (
-                        <Plus className="size-4 text-muted-foreground" />
+                        <Plus aria-hidden="true" className="text-text-2 size-4" />
                       )}
                     </span>
                   </button>

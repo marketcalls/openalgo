@@ -82,6 +82,7 @@ def adapter(monkeypatch):
     a.subscriptions = {}
     a.subscriptions_5depth = {}
     a.subscriptions_20depth = {}
+    a.subscriptions_200depth = {}
     a.subscription_queue = []
     a.depth_20_accumulator = {}
     a.depth_20_timeouts = {}

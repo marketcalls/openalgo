@@ -14,6 +14,8 @@ from datetime import datetime
 from database.telegram_db import create_or_update_telegram_user, get_telegram_user
 from services.telegram_bot_service import telegram_bot_service
 
+API_KEY = os.environ.get("OPENALGO_API_KEY", "")
+
 
 async def test_chart_generation():
     """Test chart generation directly"""
@@ -27,10 +29,7 @@ async def test_chart_generation():
         create_or_update_telegram_user(
             telegram_id=telegram_id,
             username="test_user",
-            # Use the API key from environment or a test key
-            api_key=os.getenv(
-                "TEST_API_KEY", "56c3dc6ba7d9c9df478e4f19ffc5d3e15e1dd91b5aa11e91c910f202c91eff9d"
-            ),
+            api_key=API_KEY,
         )
 
     print("Testing chart generation...")
@@ -69,4 +68,6 @@ async def test_chart_generation():
 
 
 if __name__ == "__main__":
+    if not API_KEY:
+        sys.exit("OPENALGO_API_KEY is required before running this manual script")
     asyncio.run(test_chart_generation())

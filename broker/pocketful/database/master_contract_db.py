@@ -40,8 +40,8 @@ How they land in symtoken:
                     stored as 0.
     lotsize         lot_size as given. Already the exchange lot in units on
                     every segment, MCX included (CRUDEOIL 100, GOLD 1, GOLDM 100,
-                    MCXBULLDEX 15), the convention broker/zerodha/mapping/
-                    mcx_contract_size.py documents for OpenAlgo.
+                    MCXBULLDEX 15), the convention utils/mcx_contracts.py
+                    documents for OpenAlgo.
     tick_size       tick_size as given. It is in rupees on every segment
                     (RELIANCE 0.10, NFO options 0.05, MCX CRUDEOIL 1.0,
                     NATURALGAS 0.10), so it is not rescaled: Market Price

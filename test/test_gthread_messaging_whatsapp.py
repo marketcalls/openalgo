@@ -18,9 +18,9 @@ queue. Two defects broke that under real threads:
   call the OpenAlgo API over HTTP, so every send waited behind a /closeall's
   broker round trip, and chart alerts timed out.
 
-The fake ``wars`` here enforces the thread confinement the real one does, by
-raising a ``PanicException`` (a BaseException, like pyo3's) on a call from the
-wrong thread.
+The fake ``wars`` (``evals.common.fake_wars``) enforces the thread confinement
+the real one does, by raising a ``PanicException`` (a BaseException, like
+pyo3's) on a call from the wrong thread.
 
 **The session a restart restores.** The bot runs from ``WhatsApp.from_bytes``,
 which copies the stored session into a private file the client keeps writing
@@ -39,110 +39,17 @@ import ast
 import threading
 import time
 import types
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 import services.whatsapp_bot_service as wbs
+from evals.common.fake_wars import FakeWhatsApp, snapshot
 from utils import shared_executors
 
-
-class PanicException(BaseException):
-    """Stands in for pyo3_runtime.PanicException, which is a BaseException."""
-
-
-def snapshot(tag: str, pages: int = 2) -> bytes:
-    """A session export as wars returns one: a SQLite file of 512-byte pages."""
-    header = bytearray(wbs._SQLITE_MAGIC + bytes(84))
-    header[16:18] = (512).to_bytes(2, "big")
-    return bytes(header) + tag.encode().ljust(512 * pages - len(header), b"\0")
-
-
 START = snapshot("paired")
-
-
-class FakeWhatsApp:
-    """A wars client that, like the real one, only works on its creator thread."""
-
-    created: list = []
-    connect_delay = 0.2
-    #: Records wars' own atexit registration (the session file's deletion).
-    atexit_log: list | None = None
-
-    def __init__(self, blob=b""):
-        self.owner = threading.get_ident()
-        self.connected = False
-        self.sent: list = []
-        self.on_message_cb = None
-        self.on_disconnect_cb = None
-        self.on_connected_cb = None
-        self.panics = 0
-        self.fail_sends = False
-        # What export_session returns: the session as the client holds it now.
-        self.session = blob
-        self.logged_in = True
-        self.fail_exports = False
-        self.exports = 0
-        self.export_gate: threading.Event | None = None
-        self.in_export = threading.Event()
-        self.calls: list = []
-
-    @classmethod
-    def from_bytes(cls, blob):
-        time.sleep(cls.connect_delay)  # the window a racing start lands in
-        client = cls(blob)
-        if cls.atexit_log is not None:
-            cls.atexit_log.append(("register", "wars deletes the session file"))
-        cls.created.append(client)
-        return client
-
-    def _confined(self):
-        if threading.get_ident() != self.owner:
-            self.panics += 1
-            raise PanicException("WhatsApp is unsendable, but sent to another thread")
-
-    def on_message(self, fn):
-        self.on_message_cb = fn
-        return fn
-
-    def on_connected(self, fn):
-        self.on_connected_cb = fn
-        return fn
-
-    def on_disconnect(self, fn):
-        self.on_disconnect_cb = fn
-        return fn
-
-    def connect(self, phone=None):
-        self._confined()
-        self.connected = True
-
-    def disconnect(self):
-        self._confined()
-        self.calls.append("disconnect")
-        self.connected = False
-
-    def is_connected(self):
-        self._confined()
-        return self.connected and self.logged_in
-
-    def export_session(self):
-        self._confined()
-        self.in_export.set()
-        if self.export_gate is not None:
-            self.export_gate.wait(10)
-        self.exports += 1
-        self.calls.append("export")
-        if self.fail_exports:
-            raise RuntimeError("flush failed")
-        return self.session
-
-    def send(self, *args, **kwargs):
-        self._confined()
-        if self.fail_sends:
-            raise PanicException("send failed inside Rust")
-        self.sent.append(args)
-        return "msg-id"
+PAIRED_AT = datetime(2026, 12, 14, 4, 0)
 
 
 class FakeStore:
@@ -175,16 +82,36 @@ class FakeStore:
                 return False
             self.blob = None
             self.config["is_paired"] = False
+            self.config["owner_username"] = None
+            self.config["paired_at"] = None
             return True
 
 
 @pytest.fixture
 def store():
-    return FakeStore({"is_paired": True, "owner_username": "admin", "own_jid": None})
+    return FakeStore(
+        {"is_paired": True, "owner_username": "admin", "own_jid": None, "paired_at": PAIRED_AT}
+    )
 
 
 @pytest.fixture
-def make_service(monkeypatch, store):
+def notices(monkeypatch):
+    """What the service asked the logout notice to do."""
+    calls: list = []
+    monkeypatch.setattr(
+        wbs,
+        "logout_notice",
+        types.SimpleNamespace(
+            tell_trader=lambda owner, paired_at: calls.append(("told", owner, paired_at)),
+            paired_again=lambda: calls.append(("paired",)),
+            unlinked=lambda: calls.append(("unlinked",)),
+        ),
+    )
+    return calls
+
+
+@pytest.fixture
+def make_service(monkeypatch, store, notices):
     FakeWhatsApp.created = []
     FakeWhatsApp.connect_delay = 0.2
     FakeWhatsApp.atexit_log = None
@@ -597,6 +524,139 @@ def test_a_logout_of_a_replaced_session_leaves_the_new_pairing_alone(make_servic
     time.sleep(0.2)
     assert store.blob == snapshot("a newer pairing")
     assert svc.unavailable_reason() is None
+
+
+def test_a_logout_tells_the_trader_once(make_service, store, notices):
+    """An unattended server stopped WhatsApp alerts without telling anybody."""
+    svc = make_service(first_save_seconds=60, save_interval_seconds=300)
+    assert svc.start_bot() == (True, "Bot started")
+    client = FakeWhatsApp.created[0]
+
+    client.on_disconnect_cb()
+    client.on_disconnect_cb()
+    assert _wait(lambda: store.blob is None)
+    assert _wait(lambda: len(store.cleared) == 2)
+    time.sleep(0.2)
+
+    assert notices == [("told", "admin", PAIRED_AT)], (
+        "the owner and the pairing are read before the logout clears them"
+    )
+
+
+def test_a_logout_of_a_replaced_session_tells_nobody(make_service, store, notices):
+    svc = make_service(first_save_seconds=60, save_interval_seconds=300)
+    assert svc.start_bot() == (True, "Bot started")
+    store.blob = snapshot("a newer pairing")
+
+    FakeWhatsApp.created[0].on_disconnect_cb()
+    assert _wait(lambda: store.cleared == [START])
+    time.sleep(0.2)
+
+    assert notices == []
+
+
+def test_a_pairing_that_finishes_while_a_logout_is_handled_wins(
+    make_service, store, notices, monkeypatch
+):
+    """A logout told after a newer pairing left a stale Inbox item that hid the next logout."""
+    svc = make_service(first_save_seconds=60, save_interval_seconds=300)
+    assert svc.start_bot() == (True, "Bot started")
+    monkeypatch.setattr(svc, "start_bot", lambda: (True, "Bot started"))
+    monkeypatch.setattr(svc, "_cleanup_pair_temp", lambda: None)
+
+    def save(**fields):
+        store.blob = snapshot("paired again")
+        store.config["is_paired"] = True
+        return True
+
+    clear = store.clear_rejected
+
+    def clear_then_pair(expected):
+        cleared = clear(expected)
+        svc._finalize_pair(FakeWhatsApp(snapshot("pairing")), "pair.db", 1, "admin")
+        return cleared
+
+    monkeypatch.setattr(wbs, "save_session_blob", save)
+    monkeypatch.setattr(wbs, "clear_rejected_session", clear_then_pair)
+
+    FakeWhatsApp.created[0].on_disconnect_cb()
+    assert _wait(lambda: ("paired",) in notices)
+    time.sleep(0.3)
+
+    assert notices == [("paired",)], "the old logout was told after the new pairing"
+    assert svc.unavailable_reason() is None, "the new pairing reads as logged out"
+
+
+def test_a_pairing_saved_while_a_logout_is_told_settles_it_afterwards(
+    make_service, store, notices, monkeypatch
+):
+    """A pairing that settled before the logout's item opened left that item open."""
+    svc = make_service(first_save_seconds=60, save_interval_seconds=300)
+    assert svc.start_bot() == (True, "Bot started")
+    monkeypatch.setattr(svc, "start_bot", lambda: (True, "Bot started"))
+    monkeypatch.setattr(svc, "_cleanup_pair_temp", lambda: None)
+    monkeypatch.setattr(wbs, "save_session_blob", lambda **fields: True)
+    pairing = threading.Thread(
+        target=lambda: svc._finalize_pair(FakeWhatsApp(snapshot("pairing")), "pair.db", 1, "admin")
+    )
+
+    def tell(*_who):
+        pairing.start()
+        pairing.join(0.5)
+        notices.append(("told",))
+
+    monkeypatch.setattr(wbs.logout_notice, "tell_trader", tell)
+
+    FakeWhatsApp.created[0].on_disconnect_cb()
+    assert _wait(lambda: ("paired",) in notices)
+    pairing.join(2)
+
+    assert notices == [("told",), ("paired",)], "the pairing settled before the item opened"
+    assert svc.unavailable_reason() is None, "the new pairing reads as logged out"
+
+
+def test_unlinking_settles_the_logout_notice(make_service, notices, monkeypatch):
+    """An unlink left "Alerts stopped" open in the Inbox for good."""
+    svc = make_service()
+    monkeypatch.setattr(wbs, "clear_session_blob", lambda: True)
+
+    assert svc.unlink() == (True, "Device unlinked")
+
+    assert notices == [("unlinked",)]
+
+
+def test_an_unlink_that_could_not_clear_the_session_settles_nothing(
+    make_service, notices, monkeypatch
+):
+    svc = make_service()
+    monkeypatch.setattr(wbs, "clear_session_blob", lambda: False)
+
+    assert svc.unlink() == (False, "Failed to unlink")
+
+    assert notices == []
+
+
+def test_pairing_again_settles_the_logout_notice(make_service, notices, monkeypatch):
+    svc = make_service()
+    monkeypatch.setattr(wbs, "save_session_blob", lambda **fields: True)
+    monkeypatch.setattr(svc, "start_bot", lambda: (True, "Bot started"))
+    monkeypatch.setattr(svc, "_cleanup_pair_temp", lambda: None)
+
+    svc._finalize_pair(FakeWhatsApp(snapshot("paired again")), "pair.db", 1, "admin")
+
+    assert svc.get_pair_state()["status"] == "paired"
+    assert notices == [("paired",)]
+
+
+def test_a_pairing_that_could_not_be_saved_settles_nothing(make_service, notices, monkeypatch):
+    svc = make_service()
+    monkeypatch.setattr(wbs, "save_session_blob", lambda **fields: False)
+    monkeypatch.setattr(svc, "_cleanup_pair_temp", lambda: None)
+
+    svc._finalize_pair(FakeWhatsApp(snapshot("paired again")), "pair.db", 1, "admin")
+
+    assert svc.get_pair_state()["status"] == "failed"
+    assert notices == []
 
 
 def test_flow_reports_the_logout(make_service, store, monkeypatch):

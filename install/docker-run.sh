@@ -341,6 +341,8 @@ do_start() {
         -e "NUMBA_NUM_THREADS=${THREAD_LIMIT}" \
         -e "STRATEGY_MEMORY_LIMIT_MB=${STRATEGY_MEM_LIMIT}" \
         -e "TZ=Asia/Kolkata" \
+        -e "OPENALGO_CONTAINER=$CONTAINER" \
+        -v openalgo_home:/home/appuser \
         -v "$OPENALGO_DIR/db:/app/db" \
         -v "$OPENALGO_DIR/strategies:/app/strategies" \
         -v "$OPENALGO_DIR/log:/app/log" \

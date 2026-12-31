@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -6,9 +6,18 @@ import {
   type GammaDensityResponse,
   gammaDensityApi,
 } from '@/api/gamma-density'
+import {
+  TOOL_COMBOBOX,
+  TOOL_COMBOBOX_VALUE,
+  TOOL_PRIMARY,
+  TOOL_SELECT,
+  ToolChartState,
+  ToolControlBand,
+  ToolPanel,
+} from '@/components/options-a/ToolControls'
+import { ToolFigure, ToolFigureStrip } from '@/components/options-a/ToolFigures'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -27,7 +36,10 @@ import {
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
+import { PLOT_SANS, plotAxis, plotFrame, plotLook } from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
+import { formatDateTimeIst, formatIndian, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
+import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -44,8 +56,7 @@ function convertExpiryForAPI(expiry: string): string {
 }
 
 function formatNum(n: number | undefined | null, digits = 2): string {
-  if (n == null || !Number.isFinite(n)) return '--'
-  return n.toLocaleString('en-IN', { maximumFractionDigits: digits })
+  return formatIndian(n, digits) || '--'
 }
 
 export default function GammaDensity() {
@@ -55,8 +66,6 @@ export default function GammaDensity() {
     defaultToolsFnoExchange: defaultFnoExchange,
     defaultUnderlyings,
   } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -81,9 +90,12 @@ export default function GammaDensity() {
     )
   }, [defaultFnoExchange, fnoExchanges])
 
-  // Fetch underlyings when exchange changes
+  // Fetch underlyings when exchange changes. The defaults are module constants
+  // per exchange, so this reference changes only with the exchange or the
+  // broker's capabilities.
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -109,7 +121,7 @@ export default function GammaDensity() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -170,6 +182,7 @@ export default function GammaDensity() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: fire only on expiry change to avoid stale mixed-param requests during exchange/underlying switches
   useEffect(() => {
     if (selectedExpiry) fetchData()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires only on an expiry change: fetchData also changes on an exchange or underlying switch, and running it then would send a request mixing the new and the old selection
   }, [selectedExpiry])
 
   useEffect(() => {
@@ -178,27 +191,8 @@ export default function GammaDensity() {
     return () => window.clearInterval(id)
   }, [autoRefresh, selectedExpiry, fetchData])
 
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.08)'
-        : 'rgba(0,0,0,0.08)',
-      density: '#f59e0b', // amber — Γ×OI line
-      densityFill: 'rgba(245,158,11,0.12)',
-      convexity: '#22c55e', // green — convexity bell
-      convexityFill: 'rgba(34,197,94,0.14)',
-      spot: isDark ? '#60a5fa' : '#2563eb',
-      band: isDark ? 'rgba(96,165,250,0.10)' : 'rgba(37,99,235,0.07)',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // The chart's colours, read from the theme tokens of the look that is on.
+  const look = useMemo(() => plotLook(mode, appMode), [mode, appMode])
 
   // Build one Plotly panel (Intraday or To Expiry)
   const buildPanel = useCallback(
@@ -239,9 +233,9 @@ export default function GammaDensity() {
           type: 'scatter' as const,
           mode: 'lines' as const,
           name: 'Convexity Zone',
-          line: { color: themeColors.convexity, width: 2 },
+          line: { color: look.tick, width: 1 },
           fill: 'tozeroy' as const,
-          fillcolor: themeColors.convexityFill,
+          fillcolor: look.quietFill,
           hovertemplate: 'Price %{x:,.0f}<extra>Convexity</extra>',
         },
         {
@@ -250,8 +244,8 @@ export default function GammaDensity() {
           type: 'scatter' as const,
           mode: 'lines+markers' as const,
           name: 'Density (Γ×OI)',
-          line: { color: themeColors.density, width: 2, shape: 'linear' as const },
-          marker: { color: themeColors.density, size: 3 },
+          line: { color: look.ink, width: 1.5, shape: 'linear' as const },
+          marker: { color: look.ink, size: 3 },
           hovertemplate: 'Strike %{x:,.0f}<br>Density %{y:.2f}<extra></extra>',
         },
       ]
@@ -269,7 +263,7 @@ export default function GammaDensity() {
           x1: band.one_sigma_high,
           y0: 0,
           y1: 1,
-          fillcolor: themeColors.band,
+          fillcolor: look.band,
           line: { width: 0 },
           layer: 'below' as const,
         })
@@ -284,7 +278,7 @@ export default function GammaDensity() {
         x1: spot,
         y0: 0,
         y1: 1,
-        line: { color: themeColors.spot, width: 1.5, dash: 'dash' as const },
+        line: { color: look.ink, width: 1, dash: 'dash' as const },
       })
       annotations.push({
         x: spot,
@@ -292,39 +286,36 @@ export default function GammaDensity() {
         yref: 'paper' as const,
         text: 'Spot',
         showarrow: false,
-        font: { color: themeColors.spot, size: 11 },
+        font: { family: PLOT_SANS, color: look.ink, size: 11 },
+        bgcolor: look.band,
+        borderpad: 3,
         yanchor: 'bottom' as const,
+        yshift: 2,
       })
 
       const layout: Partial<PlotlyTypes.Layout> = {
-        paper_bgcolor: themeColors.bg,
-        plot_bgcolor: themeColors.bg,
-        font: { color: themeColors.text, family: 'system-ui, sans-serif' },
+        ...plotFrame(look),
         hovermode: 'x unified' as const,
-        hoverlabel: {
-          bgcolor: themeColors.hoverBg,
-          font: { color: themeColors.hoverFont, size: 12 },
-          bordercolor: themeColors.hoverBorder,
-        },
         showlegend: true,
         legend: {
           orientation: 'h' as const,
           x: 0.5,
           xanchor: 'center' as const,
-          y: 1.08,
-          font: { color: themeColors.text, size: 11 },
+          y: 1,
+          yref: 'container' as const,
+          yanchor: 'top' as const,
+          font: { family: PLOT_SANS, color: look.text, size: 12 },
         },
-        margin: { l: 50, r: 20, t: 30, b: 40 },
+        margin: { l: 48, r: 16, t: 64, b: 48 },
         xaxis: {
+          ...plotAxis(look, 'Strike / Price'),
           range: [minK, maxK],
-          title: { text: 'Strike / Price', font: { color: themeColors.text, size: 11 } },
-          tickfont: { color: themeColors.text, size: 10 },
-          gridcolor: themeColors.grid,
+          tickformat: ',',
+          zeroline: false,
         },
         yaxis: {
+          ...plotAxis(look),
           range: [0, 1.08],
-          tickfont: { color: themeColors.text, size: 10 },
-          gridcolor: themeColors.grid,
         },
         shapes,
         annotations,
@@ -332,7 +323,7 @@ export default function GammaDensity() {
 
       return { data: traces, layout }
     },
-    [data, themeColors]
+    [data, look]
   )
 
   const intradayPanel = useMemo(
@@ -346,6 +337,7 @@ export default function GammaDensity() {
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: false,
       displaylogo: false,
       responsive: true,
@@ -356,149 +348,134 @@ export default function GammaDensity() {
   const hasData = data?.status === 'success' && (data.chain?.length ?? 0) > 0
 
   return (
-    <div className="py-6 space-y-4">
-      {/* Header */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold">Gamma Density</h1>
-            {lastUpdated && (
-              <Badge variant={autoRefresh ? 'default' : 'secondary'} className="uppercase">
-                {autoRefresh ? 'Live' : 'Snapshot'}
-              </Badge>
-            )}
-          </div>
-          <p className="text-muted-foreground text-sm mt-1">
-            Γ×OI density and convexity zones — where hedging pressure concentrates
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Exchange selector */}
-          <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-            <SelectTrigger className="w-[100px]">
-              <SelectValue placeholder="Exchange" />
-            </SelectTrigger>
-            <SelectContent>
-              {fnoExchanges.map((ex) => (
-                <SelectItem key={ex.value} value={ex.value}>
-                  {ex.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {/* Underlying selector */}
-          <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={underlyingOpen}
-                className="w-[160px] justify-between"
-              >
-                {selectedUnderlying || 'Underlying'}
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-48 p-0" align="start">
-              <Command>
-                <CommandInput placeholder="Search underlying..." />
-                <CommandList>
-                  <CommandEmpty>No underlying found</CommandEmpty>
-                  <CommandGroup>
-                    {underlyings.map((u) => (
-                      <CommandItem
-                        key={u}
-                        value={u}
-                        onSelect={() => {
-                          setSelectedUnderlying(u)
-                          setUnderlyingOpen(false)
-                        }}
-                      >
-                        <Check
-                          className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
-                        />
-                        {u}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
-
-          {/* Expiry selector */}
-          <Select
-            value={selectedExpiry}
-            onValueChange={setSelectedExpiry}
-            disabled={expiries.length === 0}
-          >
-            <SelectTrigger className="w-[160px]">
-              <SelectValue placeholder="Expiry" />
-            </SelectTrigger>
-            <SelectContent>
-              {expiries.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {e}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {/* Auto-refresh toggle */}
-          <Button
-            variant={autoRefresh ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setAutoRefresh((v) => !v)}
-            disabled={!selectedExpiry}
-          >
-            Auto: {autoRefresh ? 'ON' : 'OFF'}
-          </Button>
-
-          {/* Refresh */}
-          <Button variant="outline" size="sm" onClick={fetchData} disabled={isLoading}>
-            {isLoading ? 'Loading...' : 'Refresh'}
-          </Button>
-        </div>
+    <div data-page-flush className="flex flex-col">
+      {/* Header: the state tag and the page's own line */}
+      <div className="border-line bg-surface flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1.5 [--tw-border-style:var(--rule-style)] xl:px-4">
+        <h1 className="sr-only">Gamma Density</h1>
+        {lastUpdated && (
+          <Badge variant={autoRefresh ? 'default' : 'secondary'} className="uppercase">
+            {autoRefresh ? 'Live' : 'Snapshot'}
+          </Badge>
+        )}
+        <p className="text-text-2 text-xs leading-4">
+          Γ×OI density and convexity zones — where hedging pressure concentrates
+        </p>
       </div>
 
-      {/* Stat cards */}
+      <ToolControlBand
+        selectors={
+          <>
+            {/* Exchange selector */}
+            <Select value={selectedExchange} onValueChange={setSelectedExchange}>
+              <SelectTrigger className={cn('w-24', TOOL_SELECT)}>
+                <SelectValue placeholder="Exchange" />
+              </SelectTrigger>
+              <SelectContent>
+                {fnoExchanges.map((ex) => (
+                  <SelectItem key={ex.value} value={ex.value}>
+                    {ex.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            {/* Underlying selector */}
+            <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={underlyingOpen}
+                  className={cn('w-38', TOOL_COMBOBOX)}
+                >
+                  <span className={TOOL_COMBOBOX_VALUE}>{selectedUnderlying || 'Underlying'}</span>
+                  <ChevronDown className="text-text-3 size-4 shrink-0" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-48 p-0" align="start">
+                <Command>
+                  <CommandInput placeholder="Search underlying..." />
+                  <CommandList>
+                    <CommandEmpty>No underlying found</CommandEmpty>
+                    <CommandGroup>
+                      {underlyings.map((u) => (
+                        <CommandItem
+                          key={u}
+                          value={u}
+                          onSelect={() => {
+                            setSelectedUnderlying(u)
+                            setUnderlyingOpen(false)
+                          }}
+                        >
+                          <Check
+                            className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
+                          />
+                          {u}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
+
+            {/* Expiry selector */}
+            <Select
+              value={selectedExpiry}
+              onValueChange={setSelectedExpiry}
+              disabled={expiries.length === 0}
+            >
+              <SelectTrigger className={cn('w-38', TOOL_SELECT)}>
+                <SelectValue placeholder="Expiry" />
+              </SelectTrigger>
+              <SelectContent>
+                {expiries.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {e}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        }
+        actions={
+          <Button onClick={fetchData} disabled={isLoading} className={TOOL_PRIMARY}>
+            {isLoading ? 'Loading...' : 'Refresh'}
+          </Button>
+        }
+      >
+        {/* Auto-refresh toggle: raised when on, outline when off */}
+        <Button
+          variant={autoRefresh ? 'secondary' : 'outline'}
+          onClick={() => setAutoRefresh((v) => !v)}
+          disabled={!selectedExpiry}
+          className="max-md:h-11 max-md:px-[15px] md:ml-2"
+        >
+          Auto: {autoRefresh ? 'ON' : 'OFF'}
+        </Button>
+      </ToolControlBand>
+
+      {/* Figures */}
       {hasData && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
-          <StatCard label="Spot" value={formatNum(data?.spot_price, 1)} />
-          <StatCard label="ATM IV" value={`${formatNum(data?.atm_iv)}%`} />
-          <StatCard
+        <ToolFigureStrip>
+          <ToolFigure label="Spot" value={formatNum(data?.spot_price, 2)} />
+          <ToolFigure label="ATM IV" value={`${formatNum(data?.atm_iv)}%`} />
+          <ToolFigure
             label="Sigma Move"
             value={`±${formatNum(data?.sigma_move)}`}
-            sub={`${formatNum(data?.dte_days, 1)}d to expiry`}
+            caption={`${formatNum(data?.dte_days, 1)}d to expiry`}
           />
-          <StatCard
-            label="1σ Low"
-            value={formatNum(data?.one_sigma_low, 0)}
-            valueClass="text-red-500"
-          />
-          <StatCard
-            label="1σ High"
-            value={formatNum(data?.one_sigma_high, 0)}
-            valueClass="text-green-500"
-          />
-          <StatCard
-            label="2σ Lower Tail"
-            value={formatNum(data?.two_sigma_low, 0)}
-            valueClass="text-red-500"
-          />
-          <StatCard
-            label="2σ Upper Tail"
-            value={formatNum(data?.two_sigma_high, 0)}
-            valueClass="text-green-500"
-          />
-          <StatCard label="DTE" value={formatNum(data?.dte_days, 1)} sub="days" />
-        </div>
+          <ToolFigure label="1σ Low" value={formatNum(data?.one_sigma_low, 0)} />
+          <ToolFigure label="1σ High" value={formatNum(data?.one_sigma_high, 0)} />
+          <ToolFigure label="2σ Lower Tail" value={formatNum(data?.two_sigma_low, 0)} />
+          <ToolFigure label="2σ Upper Tail" value={formatNum(data?.two_sigma_high, 0)} />
+          <ToolFigure label="DTE" value={formatNum(data?.dte_days, 1)} caption="days" />
+        </ToolFigureStrip>
       )}
 
-      {/* Charts */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      {/* Charts: two panels side by side on a hairline from 1024 up. The rule's
+          style is set on the panels, which draw the divide's border. */}
+      <div className="divide-line grid grid-cols-1 divide-y *:[--tw-border-style:var(--rule-style)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
         <ChartPanel
           title="Intraday"
           subtitle="1-day hedging pressure"
@@ -519,37 +496,15 @@ export default function GammaDensity() {
         />
       </div>
 
-      <p className="text-xs text-muted-foreground">
+      <p className="border-line text-text-3 border-t px-3 py-2 text-xs leading-4 [--tw-border-style:var(--rule-style)] xl:px-4">
         Shaded band = ±1σ expected range. The density curve marks strikes where dealer Γ×OI is
         concentrated — spot gravitates to (long gamma) or accelerates away from (short gamma) these
         zones. Greeks use the Black-76 model (opengreeks).
         {lastUpdated && (
-          <span className="ml-1">Last updated: {lastUpdated.toLocaleTimeString()}.</span>
+          <span className="ml-1">Last updated: {formatDateTimeIst(lastUpdated)} IST.</span>
         )}
       </p>
     </div>
-  )
-}
-
-function StatCard({
-  label,
-  value,
-  sub,
-  valueClass,
-}: {
-  label: string
-  value: string
-  sub?: string
-  valueClass?: string
-}) {
-  return (
-    <Card>
-      <CardContent className="p-3">
-        <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-        <div className={`text-lg font-bold ${valueClass ?? ''}`}>{value}</div>
-        {sub && <div className="text-[11px] text-muted-foreground">{sub}</div>}
-      </CardContent>
-    </Card>
   )
 }
 
@@ -571,30 +526,22 @@ function ChartPanel({
   emptyText: string
 }) {
   return (
-    <Card>
-      <CardContent className="p-3 sm:p-4">
-        <div className="mb-1">
-          <div className="font-semibold">{title}</div>
-          <div className="text-xs text-muted-foreground">{subtitle}</div>
-        </div>
+    <ToolPanel title={title} meta={subtitle}>
+      <div className="h-[420px] min-w-0 lg:h-[max(360px,calc(100dvh-var(--frame-h)-15.25rem))]">
         {isLoading ? (
-          <div className="flex items-center justify-center h-[420px] text-muted-foreground">
-            Loading…
-          </div>
+          <ToolChartState loading>Loading…</ToolChartState>
         ) : hasData ? (
           <Plot
             data={panel.data}
             layout={panel.layout}
             config={plotConfig}
             useResizeHandler
-            style={{ width: '100%', height: '420px' }}
+            style={{ width: '100%', height: '100%' }}
           />
         ) : (
-          <div className="flex items-center justify-center h-[420px] text-muted-foreground">
-            {emptyText}
-          </div>
+          <ToolChartState>{emptyText}</ToolChartState>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </ToolPanel>
   )
 }

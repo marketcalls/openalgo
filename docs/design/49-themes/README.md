@@ -2,19 +2,21 @@
 
 ## State
 
-`frontend/src/stores/themeStore.ts` is a persisted Zustand store with three related values:
+`frontend/src/stores/themeStore.ts` is a persisted Zustand store with five related values:
 
 | Value | Options | Purpose |
 |---|---|---|
 | `mode` | `light`, `dark` | User preference in live mode |
-| `color` | zinc, slate, stone, gray, neutral, red, rose, orange, green, blue, yellow, violet | Accent theme |
+| `color` | `magenta` (default), `violet`, `ink` | Accent theme |
+| `nav` | `rail` (default), `top` | Side rail or top bar on desktop and tablet; phones always use the bottom bar |
+| `railExpanded` | `null` (default), `true`, `false` | The side rail open or folded as the trader last left it; `null` follows the screen width, and pages that want the width (the agent, Historify charts) start it folded |
 | `appMode` | `live`, `analyzer` | Backend trading mode reflected in UI |
 
-The store persists under `openalgo-theme`. Rehydration applies the `.dark` class, `.analyzer` class, and `data-theme` attribute to the document root.
+The store persists under `openalgo-theme` at version 1. Its migration maps an older accent name to the nearest current one (violet stays violet, the greys become ink, any other becomes magenta) and gives a store saved before navigation styles existed the side rail. Rehydration applies the `.dark` class, `.analyzer` class, and `data-theme` attribute to the document root.
 
 ## Mode Rules
 
-Live mode permits light/dark and accent changes. Analyzer mode applies its dedicated analyzer theme and suppresses user theme/accent mutations until the app returns to live mode. Backend mode is synchronized from `/auth/analyzer-mode`; toggles use a CSRF token and `/auth/analyzer-toggle`.
+Live mode permits light/dark and accent changes. Analyzer mode applies its dedicated analyzer theme and suppresses user theme/accent mutations until the app returns to live mode. The navigation style and the rail's fold are layout, not colour, so they can be changed in either mode. Backend mode is synchronized from `/auth/analyzer-mode`; toggles use a CSRF token and `/auth/analyzer-toggle`.
 
 Mode-change listeners allow data-heavy pages to refetch or reset state when moving between live and analyzer sources.
 
@@ -24,7 +26,7 @@ Mode-change listeners allow data-heavy pages to refetch or reset state when movi
 
 ## Controls
 
-Theme and app-mode controls are rendered by `frontend/src/components/layout/Navbar.tsx`. Lucide icons and accessible labels describe light/dark actions. Accent choices set the store's `color` value rather than loading a separate stylesheet.
+Theme and app-mode controls are rendered by `frontend/src/components/layout/AccountControls.tsx`, which the app's top bar and the charting terminal's toolbar share; on phones the same handlers appear as rows of the menu sheet (`AccountModeActions`). Accent and navigation style are chosen on Profile's Theme tab. Lucide icons and accessible labels describe light/dark actions. Accent choices set the store's `color` value rather than loading a separate stylesheet.
 
 ## Invariants
 
@@ -38,5 +40,7 @@ Theme and app-mode controls are rendered by `frontend/src/components/layout/Navb
 | File | Purpose |
 |---|---|
 | `frontend/src/stores/themeStore.ts` | Persisted state and backend mode sync |
-| `frontend/src/components/layout/Navbar.tsx` | User controls |
+| `frontend/src/components/layout/AccountControls.tsx` | Mode and theme controls |
+| `frontend/src/components/layout/AppChrome.tsx` | Picks the side rail or the top bar from `nav` |
+| `frontend/src/pages/Profile.tsx` | Accent and navigation style choices |
 | `frontend/src/index.css` | Theme, accent, and mode variables |

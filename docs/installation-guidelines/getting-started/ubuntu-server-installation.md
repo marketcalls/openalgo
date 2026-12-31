@@ -70,26 +70,19 @@ ssh user@your_server_ip
 
 ### Installation Steps
 
-#### 1. Download the Installation Script
+#### 1. Run the Server Installer
+
+The server installer is the **Server** command on [openalgo.in](https://openalgo.in). Run it from your SSH session, because it asks questions on the terminal:
 
 ```bash
-mkdir -p ~/openalgo-install
-cd ~/openalgo-install
-
-wget https://raw.githubusercontent.com/marketcalls/openalgo/main/install/install.sh
-chmod +x install.sh
-```
-
-#### 2. Run the Installation Script
-
-```bash
-sudo ./install.sh
+curl -fsSL https://openalgo.in/server.sh | sudo bash
 ```
 
 The script will interactively prompt you for:
 
 * Your domain name (root domains and subdomains both supported)
 * **Enable Remote MCP?** (y/N) — opt-in to expose `/mcp` and `/oauth/*` for hosted AI clients (Claude.ai, ChatGPT) at the same domain. You can also enable this later from the admin UI
+* **Allow AI clients connected through Remote MCP to place, modify and cancel live orders?** (y/N), asked only when you enable Remote MCP. Defaults to No, which keeps Remote MCP read-only. You can turn order placement on later under Admin > Remote MCP
 
 The installer no longer asks for a broker or broker credentials. A new install leaves broker values empty in `.env`; Broker Configuration supplies the fields and callback address for each enabled broker after app sign-in. An existing `.env` is preserved, including any broker configured there. That broker continues to use its `.env` keys first. See [Broker And System Configuration](../../design/51-broker-system-config/README.md).
 
@@ -101,7 +94,7 @@ The installer will:
 * Configure Nginx with HTTPS via Let's Encrypt (Certbot)
 * Set up the OpenAlgo application under `/var/python/openalgo`
 * Create the systemd unit `openalgo.service`
-* Generate timestamped installation logs in `~/openalgo-install/logs/`
+* Write a timestamped installation log to a `logs` folder in the directory you ran the command from, and print its path when it finishes
 
 #### Default Layout (single deployment)
 
@@ -138,7 +131,7 @@ openalgo-<domain-broker>.service
 
 Each deployment gets its own service, configuration, virtual environment, SSL certificate, and log file. The single-deploy `update.sh` and `change-domain.sh` scripts also handle this layout transparently — they detect the simple path first and fall back to scanning `/var/python/openalgo-flask/`.
 
-#### 3. Verify the Installation
+#### 2. Verify the Installation
 
 1. **Check service status**
 
@@ -155,8 +148,8 @@ Each deployment gets its own service, configuration, virtual environment, SSL ce
 4. **View installation log**
 
    ```bash
-   ls -l ~/openalgo-install/logs/
-   cat ~/openalgo-install/logs/install_YYYYMMDD_HHMMSS.log
+   ls -l logs/   # in the directory you ran the installer from
+   cat logs/install_YYYYMMDD_HHMMSS.log
    ```
 
 ### Remote MCP
@@ -166,6 +159,8 @@ Remote MCP exposes `/mcp` and `/oauth/*` so hosted AI clients (claude.ai, chatgp
 You can enable Remote MCP two ways:
 
 1. **At install time** — answer `y` when `install.sh` prompts. The installer sets `MCP_HTTP_ENABLED='True'` and `MCP_PUBLIC_URL='https://yourdomain.com'` in `.env` for you.
+
+   It then asks whether AI clients connected through Remote MCP may place, modify and cancel live orders. The answer defaults to No; only a yes sets `MCP_OAUTH_WRITE_SCOPE_ENABLED='True'`. New connectors wait for your approval either way.
 
 2. **From the admin UI** — visit `https://yourdomain.com/admin/remote-mcp`. The settings card at the top of the page lets you flip Remote MCP on or off, edit the public HTTPS origin, and adjust the OAuth posture toggles. Saving writes the new values to `.env`; a yellow banner then prompts you to restart the service:
 
@@ -180,10 +175,16 @@ You can enable Remote MCP two ways:
 | Toggle | `.env` key | Default |
 |---|---|---|
 | Remote MCP enabled | `MCP_HTTP_ENABLED` | `False` |
-| Auto-approve hosted clients | `MCP_OAUTH_REQUIRE_APPROVAL` | `False` (auto-approve ON) |
-| Allow order placement | `MCP_OAUTH_WRITE_SCOPE_ENABLED` | `True` |
+| Auto-approve hosted clients | `MCP_OAUTH_REQUIRE_APPROVAL` | `True` (auto-approve OFF) |
+| Allow order placement | `MCP_OAUTH_WRITE_SCOPE_ENABLED` | `False` |
+
+A `.env` without these keys behaves as these defaults. Keep auto-approve off: without approval, anyone can register a connector under any name that sends the sign-in to their own site, and one click on **Approve** in a link they send you gives them your account. The admin page shows where each pending connector sends the sign-in, and warns when that is not Claude, ChatGPT, OpenAI or your own computer.
 
 The MCP URL to give your AI client is the same as your dashboard URL with `/mcp` appended — e.g. `https://yourdomain.com/mcp`. The admin page displays it with a copy button when MCP is configured.
+
+### Device Sign-in (Mobile and TV Apps)
+
+OpenAlgo 2.0.3.7 and later let the OpenAlgo mobile and TV apps sign in with a short code that you approve on the web, instead of your API key. It is off on a new install. Turn it on at `https://yourdomain.com/admin/device-sign-in`: the setting is kept in the database and applies at once, with nothing to add to `.env` and no restart. The defaults under **Advanced** (**Trusted proxies** `local`, **Client IP header** `X-Real-IP`) suit this installer's nginx. Give the app `https://yourdomain.com`; its live feed is `wss://yourdomain.com/ws`. See [Device Sign-in](../../userguide/device-sign-in.md).
 
 ### Troubleshooting
 
@@ -230,8 +231,8 @@ The MCP URL to give your AI client is the same as your dashboard URL with `/mcp`
 4. **Installation logs**
 
    ```bash
-   ls -l ~/openalgo-install/logs/
-   cat ~/openalgo-install/logs/$(ls -t ~/openalgo-install/logs/ | head -1)
+   ls -l logs/   # in the directory you ran the installer from
+   cat "logs/$(ls -t logs/ | head -1)"
    ```
 
 5. **`uv` install failed with `externally-managed-environment`**
@@ -239,11 +240,7 @@ The MCP URL to give your AI client is the same as your dashboard URL with `/mcp`
    This is PEP 668 enforcement on Ubuntu 24.04+ / Debian 12+. The current `install.sh` falls through to the Astral standalone installer automatically; if you're on an older copy, refresh the script and re-run:
 
    ```bash
-   cd ~/openalgo-install
-   rm -f install.sh
-   wget https://raw.githubusercontent.com/marketcalls/openalgo/main/install/install.sh
-   chmod +x install.sh
-   sudo ./install.sh
+   curl -fsSL https://openalgo.in/server.sh | sudo bash
    ```
 
 6. **Inspect the install directly**
@@ -281,7 +278,7 @@ ls /var/python/openalgo-flask/
 ### Updating
 
 ```bash
-cd ~/openalgo-install
+mkdir -p ~/openalgo-install && cd ~/openalgo-install
 wget https://raw.githubusercontent.com/marketcalls/openalgo/main/install/update.sh
 chmod +x update.sh
 sudo ./update.sh
@@ -292,7 +289,7 @@ The update script detects both layouts (single-deploy at `/var/python/openalgo` 
 ### Changing the Domain
 
 ```bash
-cd ~/openalgo-install
+mkdir -p ~/openalgo-install && cd ~/openalgo-install
 wget https://raw.githubusercontent.com/marketcalls/openalgo/main/install/change-domain.sh
 chmod +x change-domain.sh
 sudo ./change-domain.sh

@@ -4,7 +4,9 @@ with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 """
 
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import httpx
@@ -36,13 +38,14 @@ UNANSWERED_ORDER_MESSAGE = (
 _RETRYABLE_READ_ERRORS = (httpx.NetworkError, httpx.RemoteProtocolError)
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# Raised before the request left OpenAlgo, so the broker never saw it. Any
-# other transport error on a write means it may have arrived.
+# Raised when no connection to the broker was made, so it never saw the request.
+# Any other error on a write means it may have arrived. LocalProtocolError is
+# not one of these: httpcore 1.x also raises it for an answer it cannot read,
+# such as one that shares a packet with the HTTP/2 GOAWAY before it.
 _NOT_SENT_ERRORS = (
     httpx.ConnectError,
     httpx.ConnectTimeout,
     httpx.PoolTimeout,
-    httpx.LocalProtocolError,
     httpx.UnsupportedProtocol,
     httpx.ProxyError,
 )
@@ -75,6 +78,217 @@ def watch_for_unanswered_writes():
         _watch.lost = previous
 
 
+@dataclass(frozen=True)
+class BrokerAnswer:
+    """What came back for one request to a broker.
+
+    Attributes:
+        is_write: Whether the request could change something at the broker.
+        target: The path and query it was sent to.
+        status: The HTTP status, or None when no whole answer arrived.
+        body: The decoded body. It and the query can hold a token: never log them.
+        was_sent: False when the broker cannot have received the request.
+        is_price_read: Whether it was made inside :func:`price_read`.
+    """
+
+    is_write: bool
+    target: str
+    status: int | None
+    body: bytes = b""
+    was_sent: bool = True
+    is_price_read: bool = False
+
+
+@contextmanager
+def price_read() -> Iterator[None]:
+    """Mark the requests of this thread as reads of a price, whatever their method.
+
+    Many brokers serve quotes over POST. A plugin that reads a price while it
+    places an order does it inside this, so that a price that did not arrive
+    is never taken for an order without an answer.
+    """
+    previous = getattr(_watch, "is_price_read", False)
+    _watch.is_price_read = True
+    try:
+        yield
+    finally:
+        _watch.is_price_read = previous
+
+
+@contextmanager
+def watch_for_answers() -> Iterator[list[BrokerAnswer]]:
+    """Collect what brokers answer to the requests this thread makes.
+
+    A plugin may turn an answer it cannot read into an ordinary error, so its
+    result does not say whether an order was refused or may have been placed.
+    The answer does. Outside a watch no answer is read here.
+
+    Yields:
+        list[BrokerAnswer]: One entry per request. It is there from before the
+            request goes out, without a status until the whole answer is.
+    """
+    previous = getattr(_watch, "answers", None)
+    answers: list[BrokerAnswer] = []
+    _watch.answers = answers
+    try:
+        yield answers
+    finally:
+        _watch.answers = previous
+
+
+#: Where a request keeps its entry of :func:`watch_for_answers`.
+_ENTRY = "openalgo_answer"
+
+
+def _expect_answer(request: httpx.Request) -> None:
+    """Record for a watch in this thread that ``request`` is about to go out."""
+    answers = getattr(_watch, "answers", None)
+    if answers is None:
+        return
+    request.extensions[_ENTRY] = (answers, len(answers))
+    answers.append(
+        BrokerAnswer(
+            is_write=request.method not in _READ_METHODS,
+            target=request.url.raw_path.decode("ascii", "replace"),
+            status=None,
+            is_price_read=getattr(_watch, "is_price_read", False),
+        )
+    )
+
+
+def _update_answer(request: httpx.Request, **known: object) -> None:
+    entry = request.extensions.get(_ENTRY)
+    if entry is not None:
+        answers, index = entry
+        answers[index] = replace(answers[index], **known)
+
+
+def _note_answer(response: httpx.Response) -> None:
+    """Response hook: record the whole answer for a watch in this thread."""
+    if _ENTRY in response.request.extensions:
+        body = response.read()
+        _update_answer(response.request, status=response.status_code, body=body)
+
+
+#: Phrases brokers put in the body when they refuse a token, matched in lower
+#: case. Many answer a dead token with HTTP 200 or 400 and one of these, as the
+#: plugins handle them: Noren "Session Expired :  Invalid Session Key", Dhan
+#: "Invalid_Authentication", the XTS brokers "Invalid Token".
+_REFUSED_TOKEN_PHRASES = (
+    "tokenexception",
+    "invalid_token",
+    "invalid token",
+    "token expired",
+    "session expired",
+    "invalid session",
+    "invalid access token",
+    "invalid_authentication",
+)
+#: HTTP statuses that refuse a token whatever the body says.
+_REFUSED_TOKEN_STATUSES = frozenset({401, 440})
+_REFUSED_TOKEN_BODY_LIMIT = 64 * 1024
+
+
+@contextmanager
+def watch_for_refused_token() -> Iterator[list[str]]:
+    """Collect broker answers in this thread that refuse the token sent.
+
+    For a caller that must tell a token the broker refused from a check that
+    failed for another reason (a timeout, a rate limit, an outage): the broker
+    plugins turn both into the same empty or error result. Only an HTTP 401 or
+    440, or a body naming the token or session as invalid or expired, counts.
+    A 429, a 5xx and a transport error never do. Outside a watch the response
+    hook reads nothing, so every other request is untouched.
+
+    Yields:
+        list[str]: "host: reason" for each refusal seen.
+    """
+    previous = getattr(_watch, "refused", None)
+    refused: list[str] = []
+    _watch.refused = refused
+    try:
+        yield refused
+    finally:
+        _watch.refused = previous
+
+
+class _ReplayStream(httpx.SyncByteStream):
+    """A body whose first chunks were already read: replays them, then the rest."""
+
+    def __init__(
+        self, head: list[bytes], rest: Iterator[bytes], inner: httpx.SyncByteStream
+    ) -> None:
+        self._head = head
+        self._rest = rest
+        self._inner = inner
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._head
+        yield from self._rest
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+def _leading_body(response: httpx.Response) -> bytes | None:
+    """The first bytes of a reply, read without taking them from its caller.
+
+    Only the start of an unencoded body is read, up to the limit, and the
+    response keeps replaying everything that was read, so memory is bounded
+    whatever the length (chunked and HTTP/2 replies declare none) and the
+    plugin still reads the whole body. An encoded body cannot be scanned
+    without decoding all of it, so it is read only when it declares a size
+    within the limit; otherwise it is left alone and is not a refusal.
+    A transport error while reading propagates as it would from send().
+    """
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        try:
+            declared = int(response.headers.get("content-length", ""))
+        except ValueError:
+            return None
+        return response.read() if declared <= _REFUSED_TOKEN_BODY_LIMIT else None
+    stream = response.stream
+    if not isinstance(stream, httpx.SyncByteStream):
+        return None
+    rest = iter(stream)
+    head: list[bytes] = []
+    size = 0
+    for chunk in rest:
+        head.append(chunk)
+        size += len(chunk)
+        if size >= _REFUSED_TOKEN_BODY_LIMIT:
+            break
+    response.stream = _ReplayStream(head, rest, stream)
+    return b"".join(head)[:_REFUSED_TOKEN_BODY_LIMIT]
+
+
+def _refused_token_reason(response: httpx.Response) -> str | None:
+    """Why ``response`` refuses the token it was sent with, or None."""
+    status = response.status_code
+    if status in _REFUSED_TOKEN_STATUSES:
+        return f"status {status}"
+    if status == 429 or status >= 500:
+        return None
+    body = _leading_body(response)
+    if body is None:
+        return None
+    body = body.decode("utf-8", errors="replace").lower()
+    for phrase in _REFUSED_TOKEN_PHRASES:
+        if phrase in body:
+            return phrase
+    return None
+
+
+def _note_refused_token(response: httpx.Response) -> None:
+    """Response hook: record a token refusal for a watch in this thread."""
+    refused = getattr(_watch, "refused", None)
+    if refused is None:
+        return
+    reason = _refused_token_reason(response)
+    if reason is not None:
+        refused.append(f"{response.request.url.host}: {reason}")
+
+
 def request_may_have_been_sent(error: httpx.TransportError) -> bool:
     """Whether a failed write may have reached its remote endpoint."""
     return not isinstance(error, _NOT_SENT_ERRORS)
@@ -84,6 +298,14 @@ class _BrokerTransport(httpx.HTTPTransport):
     """Retries a broken read once, and records a broken write instead."""
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        _expect_answer(request)
+        try:
+            return self._answer(request)
+        except _NOT_SENT_ERRORS:
+            _update_answer(request, was_sent=False)
+            raise
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
         try:
             return super().handle_request(request)
         except _RETRYABLE_READ_ERRORS as e:
@@ -373,7 +595,10 @@ def _create_http_client() -> httpx.Client:
             # Add verify parameter to handle SSL/TLS issues in standalone mode
             verify=True,  # Can be set to False for debugging SSL issues (not recommended for production)
             # Add event hooks for latency tracking
-            event_hooks={"request": [log_request], "response": [log_response]},
+            event_hooks={
+                "request": [log_request],
+                "response": [log_response, _note_refused_token, _note_answer],
+            },
         )
 
         if is_standalone:

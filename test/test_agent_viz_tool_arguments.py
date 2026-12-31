@@ -43,6 +43,7 @@ from services.agent.tools.indicators import (  # noqa: E402
     evaluate_condition,
     parse_condition,
 )
+from services.agent.tools.market import Contract  # noqa: E402
 from services.agent.tools.option_viz import (  # noqa: E402
     OptionVizToolkit,
     leg_entries,
@@ -404,8 +405,8 @@ class TestIndicatorToolkitArguments:
         )
         monkeypatch.setattr(
             indicators_module,
-            "normalise_pair",
-            lambda symbol, exchange: (str(symbol).upper(), str(exchange).upper(), []),
+            "normalise_contract",
+            lambda symbol, exchange: Contract(str(symbol).upper(), str(exchange).upper()),
         )
         kit = IndicatorsToolkit(
             ToolContext(api_key="k", surface="chat", trading_enabled=False, conversation_id=0)

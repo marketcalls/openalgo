@@ -558,3 +558,88 @@ def test_nothing_is_replaced_without_eventlet():
         timeout=180,
     )
     assert "OK" in result.stdout, result.stderr + result.stdout
+
+
+def test_a_chat_turn_is_drained_on_the_hub_after_its_page_left():
+    """The server, not the page, reads a chat turn to its end.
+
+    The drive is a greenlet beside the hub, so the hub keeps running while the
+    model thinks, and a page that left stops nothing.
+    """
+    result = run(
+        """
+        import json
+        from services.agent import live_turns
+        from services.agent import stream as agent_stream
+
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+        agent = BlockingAgent()
+        before = set(_orig_threading.enumerate())
+
+        page = live_turns.start(
+            1,
+            "trader",
+            agent_stream.stream_run(agent, "hi", conversation_id=1, session_id="s"),
+            keep_unwatched=True,
+        )
+        page.close()
+        drives = [t for t in _orig_threading.enumerate()
+                  if t.name.startswith("agent-turn-") and t not in before]
+        assert not drives, f"the drive is a real thread under eventlet: {drives}"
+
+        start_ticks, t0 = len(ticks), time.monotonic()
+        while live_turns.running(1, "trader") is not None and time.monotonic() - t0 < 10:
+            eventlet.sleep(0.02)
+        during = len(ticks) - start_ticks
+        g.kill()
+
+        turn = live_turns.following(1, "trader")
+        assert turn is not None and turn.finished
+        chunks, _finished, _full = turn.frames_after(0)
+        frames = [json.loads(c[6:-2]) for c in chunks]
+        assert frames[0]["type"] == "start" and frames[-1] == {"type": "done", "reason": "stop"}
+        assert "".join(f["delta"] for f in frames if f["type"] == "token") == "hello there"
+        assert agent.cancelled == [] and not agent.iterator_closed
+        assert during > 15, f"the hub only ran {during} times while the turn was drained"
+        print("OK")
+        """
+    )
+    assert "OK" in result.stdout, result.stderr + result.stdout
+
+
+def test_another_surfaces_turn_is_cancelled_when_its_page_leaves():
+    result = run(
+        """
+        from services.agent import live_turns
+        from services.agent import stream as agent_stream
+
+        agent = HangingAgent()
+        page = live_turns.start(
+            2,
+            "trader",
+            agent_stream.stream_run(agent, "hi", conversation_id=2, session_id="s"),
+            keep_unwatched=False,
+        )
+        seen = ""
+        while '"start"' not in seen:
+            seen += next(page)
+
+        page.close()
+        t0 = time.monotonic()
+        while live_turns.running(2, "trader") is not None and time.monotonic() - t0 < 10:
+            eventlet.sleep(0.02)
+
+        assert live_turns.running(2, "trader") is None
+        assert agent.cancelled == ["run-1"], agent.cancelled
+        for _ in range(100):
+            leftover = [t for t in _orig_threading.enumerate()
+                        if t.name.startswith("agent-") and t.is_alive()]
+            if not leftover:
+                break
+            eventlet.sleep(0.02)
+        assert not leftover, f"agent threads outlived the turn: {leftover}"
+        print("OK")
+        """
+    )
+    assert "OK" in result.stdout, result.stderr + result.stdout

@@ -444,7 +444,7 @@ gthread with it and the broker check above passed.
 | upstox | Verified on 29 September 2026: a full trading day on a live instance, the overnight login expiry and recovery, and read-only broker calls passing under parallel load |
 
 All other brokers are not yet verified: aliceblue, angel, arrow,
-compositedge, definedge, deltaexchange, dhan, dhan_sandbox, firstock,
+coindcx, compositedge, definedge, deltaexchange, dhan, dhan_sandbox, firstock,
 fivepaisa, fivepaisaxts, flattrade, fyers, groww, hdfcsecurities, hdfcsky,
 ibulls, iifl, iiflcapital, indmoney, jainamxts, kotak, motilal, mstock, nubra,
 paytm, pocketful, rmoney, samco, shoonya, tradejini, tradesmart, wisdom, zebu

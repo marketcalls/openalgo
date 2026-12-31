@@ -77,6 +77,7 @@ interface AuthSyncProps {
 export function AuthSync({ children }: AuthSyncProps) {
   const [isChecking, setIsChecking] = useState(true)
 
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once when the app mounts (no dependencies, so no stale reply can land) and syncs the session into the stores rather than caching server data
   useEffect(() => {
     const syncSession = async () => {
       const { setUser, logout } = useAuthStore.getState()

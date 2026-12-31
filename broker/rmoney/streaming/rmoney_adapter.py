@@ -46,6 +46,7 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self._stop_event = _real_threading.Event()  # Interruptible sleep for reconnect
         self.subscription_queue = {}
         self.batch_timer = None
+        self._unmapped_logged = set()
 
         # Log the ZMQ port being used
         self.logger.info(f"RMoney XTS adapter initialized with ZMQ port: {self.zmq_port}")
@@ -482,7 +483,7 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
     def unsubscribe(self, symbol: str, exchange: str, mode: int = 2) -> dict[str, Any]:
         """
-        Unsubscribe from market data and disconnect from XTS server
+        Unsubscribe from market data; the connection to the XTS server stays up
 
         Args:
             symbol: Trading symbol
@@ -554,12 +555,13 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         f"Unsubscribe may not be fully acknowledged for {symbol}.{exchange}"
                     )
 
-                # Always disconnect and perform cleanup after unsubscription
-                self.logger.info("Initiating disconnect and cleanup after unsubscription")
-                self.disconnect()
-
+                # The socket stays up. It used to be closed here after every
+                # unsubscribe, which ended the market-data stream for good the
+                # first time any client left: the proxy unsubscribes a departing
+                # client's symbols, then the next client's subscribes were
+                # acknowledged on a dead socket and no tick ever came.
                 return self._create_success_response(
-                    f"Unsubscribed from {symbol}.{exchange} and disconnected from XTS server",
+                    f"Unsubscribed from {symbol}.{exchange}",
                     symbol=symbol,
                     exchange=exchange,
                     mode=mode,
@@ -799,9 +801,14 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         )
 
             if not symbol:
-                self.logger.warning(
-                    f"Could not find symbol for token {exchange_instrument_id} on exchange {exchange}"
-                )
+                # Once per token: a token missing from the master contract
+                # keeps ticking for as long as XTS holds its subscription.
+                unmapped = (exchange, token_str)
+                if unmapped not in self._unmapped_logged:
+                    self._unmapped_logged.add(unmapped)
+                    self.logger.warning(
+                        f"Could not find symbol for token {exchange_instrument_id} on exchange {exchange}"
+                    )
                 return
 
             self.logger.debug(
@@ -857,7 +864,10 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Check if symbol has active subscription(s). Avoid exact correlation-id checks,
             # since mode upgrades and depth-level suffixes can cause false negatives.
             if not active_modes:
-                self.logger.warning(
+                # XTS keeps a token's subscriptions across sockets, so ticks can
+                # arrive for symbols this adapter holds no record of (a client
+                # left, or the adapter was rebuilt). Per tick, so debug only.
+                self.logger.debug(
                     f"No active subscription found for {symbol}.{exchange}, but publishing anyway"
                 )
 

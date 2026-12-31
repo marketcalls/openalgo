@@ -517,6 +517,8 @@ ${BUILD_EXTRA_HOSTS_YAML}    container_name: ${PROJECT_NAME}-web
       - openalgo_strategies:/app/strategies
       - openalgo_keys:/app/keys
       - openalgo_tmp:/app/tmp
+      # appuser's home: the engines installed in the container and their sign-ins.
+      - openalgo_home:/home/appuser
       # Fails instead of creating a folder named .env when the file is missing.
       - type: bind
         source: ./.env
@@ -528,6 +530,7 @@ ${BUILD_EXTRA_HOSTS_YAML}    container_name: ${PROJECT_NAME}-web
       - FLASK_DEBUG=0
       - APP_MODE=standalone
       - TZ=Asia/Kolkata
+      - OPENALGO_CONTAINER=${PROJECT_NAME}-web
       # Resource limits auto-calculated for multi-instance deployment
       # See: https://github.com/marketcalls/openalgo/issues/822
       - OPENBLAS_NUM_THREADS=${THREAD_LIMIT}
@@ -560,6 +563,8 @@ volumes:
     driver: local
   openalgo_tmp:
     driver: local
+  openalgo_home:
+    driver: local
 EOF
 }
 
@@ -578,6 +583,28 @@ verify_worker_started() {
         if echo "$logs" | grep -q "Starting application on port .* with [a-z]*"; then
             return 1
         fi
+        sleep "${VERIFY_POLL_SECONDS:-5}"
+        waited=$((waited + ${VERIFY_POLL_SECONDS:-5}))
+    done
+    return 2
+}
+
+# `up -d` returns once the container is created, before the healthcheck in the
+# compose file has run. Returns 0 when it reports healthy, 1 when unhealthy,
+# 2 when it was still not healthy at the limit (a container restarting in a
+# loop goes back to "starting" on every restart).
+wait_until_healthy() {
+    local instance_dir="$1" limit="${2:-300}" waited=0 id status
+    while [ "$waited" -le "$limit" ]; do
+        id=$(cd "$instance_dir" && docker compose ps -a -q openalgo 2>/dev/null)
+        status=""
+        if [ -n "$id" ]; then
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null)
+        fi
+        case "$status" in
+            healthy) return 0 ;;
+            unhealthy) return 1 ;;
+        esac
         sleep "${VERIFY_POLL_SECONDS:-5}"
         waited=$((waited + ${VERIFY_POLL_SECONDS:-5}))
     done
@@ -622,6 +649,22 @@ apt-get install -y \
     python3-full \
     python3-pip
 check_status "Package installation failed"
+
+# HTTP/2 syntax for the generated vhosts. nginx 1.25.1 replaced the "http2" parameter of
+# "listen" with a separate "http2 on;" directive and warns about the old form on every
+# "nginx -t" (1.25.1+ warns, older releases such as Ubuntu 24.04's 1.24 reject the new
+# directive outright), so the vhosts are written for the nginx version actually installed.
+#   HTTP2_LISTEN     appended to "listen 443 ssl"  (" http2" on old nginx, empty on new)
+#   HTTP2_DIRECTIVE  its own line in the server block ("http2 on;" on new nginx)
+NGINX_VERSION=$(nginx -v 2>&1 | sed -n 's#.*nginx/\([0-9][0-9.]*\).*#\1#p')
+if [ -n "$NGINX_VERSION" ] && [ "$(printf '%s\n' "1.25.1" "$NGINX_VERSION" | sort -V | head -n1)" = "1.25.1" ]; then
+    HTTP2_LISTEN=""
+    HTTP2_DIRECTIVE="http2 on;"
+else
+    HTTP2_LISTEN=" http2"
+    HTTP2_DIRECTIVE="# http2 is set on the listen line (nginx older than 1.25.1)"
+fi
+log "nginx ${NGINX_VERSION:-unknown}: HTTP/2 written as '${HTTP2_DIRECTIVE}'${HTTP2_LISTEN:+ + listen parameter}" "$YELLOW"
 
 # Host Timezone Check
 log "Checking Host Timezone..." "$YELLOW"
@@ -1125,7 +1168,8 @@ server {
 }
 
 server {
-    listen 443 ssl http2;
+    listen 443 ssl${HTTP2_LISTEN};
+    ${HTTP2_DIRECTIVE}
     server_name $PORTAINER_DOMAIN;
 
     ssl_certificate $P_SSL_DIR/fullchain.pem;
@@ -1401,7 +1445,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: suppress URL-secret routes before redirect logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -1409,12 +1453,13 @@ server {
 }
 
 server {
-    listen 443 ssl http2;
+    listen 443 ssl${HTTP2_LISTEN};
+    ${HTTP2_DIRECTIVE}
     server_name $DOMAIN;
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -1540,6 +1585,14 @@ EOF
         continue
     fi
     discard_instance_snapshot "$INSTANCE_DIR" "$DOMAIN"
+
+    log "Waiting for $DOMAIN to pass its health check..." "$YELLOW"
+    if ! wait_until_healthy "$INSTANCE_DIR"; then
+        log "Error: $DOMAIN started but did not pass its health check." "$RED"
+        log "       Check: cd $INSTANCE_DIR && docker compose logs" "$RED"
+        FAILED_DOMAINS+=("$DOMAIN")
+        continue
+    fi
 
     # Confirm the container is on the web server .env asks for. Only when it
     # matters: gthread requested, or the web server just changed.

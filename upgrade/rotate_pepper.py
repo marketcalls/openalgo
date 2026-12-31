@@ -4,7 +4,7 @@ OpenAlgo PEPPER Rotation Migration (DESTRUCTIVE)
 =================================================
 
 This script rotates API_KEY_PEPPER and re-encrypts every field that is
-stored under a PEPPER-derived Fernet key. It is **destructive** in two
+stored under a PEPPER-derived Fernet key. It is **destructive** in three
 specific senses:
 
   1. Existing Argon2 password hashes (users.password_hash, apikeys.api_key_hash)
@@ -14,6 +14,14 @@ specific senses:
          api_key_encrypted column — so external integrations that already
          have the API key value continue to work without action.
   2. The rotation overwrites .env in place with the new PEPPER value.
+  3. It signs out every device signed in to OpenAlgo (the mobile and TV
+     apps). Device sign-in keeps its codes and refresh tokens as digests keyed
+     to the pepper (docs/prd/device-auth.md, "Keyed digests and key trust"),
+     so after the rotation none of them matches: a device cannot refresh its
+     sign-in and has to sign in again and be approved on the web. Its current
+     access token lapses within 15 minutes, and the password reset below signs
+     every device out at once. That is the intended effect of a compromise
+     response.
 
 This script is NOT registered in upgrade/migrate_all.py because of (1).
 It must be run explicitly by the operator at a controlled moment:
@@ -34,6 +42,7 @@ Post-flight:
      password (your TOTP secret survives the rotation; only password
      hashes are invalidated).
   3. Confirm you can log in with the new password.
+  4. Sign each device (the mobile and TV apps) in again from its app.
 
 Columns rotated:
   auth_db Fernet (PBKDF2-SHA256, salt=FERNET_SALT, or b"openalgo_static_salt"
@@ -513,7 +522,13 @@ class Rotator:
 # ---------- Main ----------
 
 def main():
-    parser = argparse.ArgumentParser(description="Rotate API_KEY_PEPPER and re-encrypt all dependent fields")
+    parser = argparse.ArgumentParser(
+        description=(
+            "Rotate API_KEY_PEPPER and re-encrypt all dependent fields. Every password "
+            "must then be reset, and every device signed in to OpenAlgo (the mobile and "
+            "TV apps) is signed out and must sign in again."
+        )
+    )
     parser.add_argument("--yes", action="store_true", help="Skip the interactive confirmation prompt")
     parser.add_argument("--db", help="Path to SQLite DB (defaults to DATABASE_URL from .env)")
     parser.add_argument("--env", help="Path to .env file to update (defaults to project root .env)")
@@ -545,9 +560,12 @@ def main():
     print("    2. Encrypt previously-plaintext credential columns.")
     print("    3. Re-hash apikeys.api_key_hash (Argon2 needs new pepper).")
     print("    4. Replace API_KEY_PEPPER in .env atomically.")
+    print("    5. Sign out every device signed in to OpenAlgo (the mobile and TV")
+    print("       apps): their sign-ins are keyed to the pepper.")
     print()
     print("  After this runs, you must:")
     print("    - Use /auth/reset-password (with TOTP) to set a new password.")
+    print("    - Sign each device in again from its app.")
     print("    - Existing browser sessions remain valid (APP_KEY unchanged).")
     print()
 
@@ -626,6 +644,8 @@ def main():
     print("    2. Open the web UI and go to /auth/reset-password")
     print("    3. Reset your password using your TOTP code")
     print("    4. Log in normally with the new password")
+    print("    5. Every device (the mobile and TV apps) was signed out:")
+    print("       sign in again from each app and approve it on the web.")
     print()
     print("  Your TOTP secret was preserved (re-encrypted, not regenerated).")
     print("  Your broker session is preserved (broker token re-encrypted).")

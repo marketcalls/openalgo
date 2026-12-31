@@ -239,3 +239,43 @@ def test_duplicate_batch_retries_individually():
 
     assert [len(call["instruments"]) for call in client._http_session.calls] == [2, 1, 1]
     assert set(client.subscriptions) == {"A_NSE_2", "B_NSE_2"}
+
+
+def test_unsubscribing_leaves_the_market_data_socket_up(monkeypatch):
+    """The proxy unsubscribes a departing client's symbols. Closing the socket
+    there (as unsubscribe once did) left the next client with a dead stream."""
+    from unittest.mock import MagicMock
+
+    adapter = RMoneyWebSocketAdapter()
+    adapter.connected = True
+    adapter.ws_client = MagicMock()
+    adapter.ws_client.unsubscribe.return_value = True
+    adapter.subscriptions = {"SBIN_NSE_1": {**_subscription(1, 1), "symbol": "SBIN"}}
+    monkeypatch.setattr(
+        adapter_module.SymbolMapper,
+        "get_token_from_symbol",
+        lambda symbol, exchange: {"token": "3045", "brexchange": "NSECM"},
+    )
+    adapter.disconnect = MagicMock()
+
+    result = adapter.unsubscribe("SBIN", "NSE", 1)
+
+    assert result["status"] == "success"
+    adapter.ws_client.unsubscribe.assert_called_once()
+    adapter.disconnect.assert_not_called()
+    assert adapter.connected is True
+
+
+def test_a_token_missing_from_the_master_contract_is_logged_once(monkeypatch):
+    from unittest.mock import MagicMock
+
+    adapter = RMoneyWebSocketAdapter()
+    adapter.logger = MagicMock()
+    monkeypatch.setattr(adapter_module, "get_symbol", lambda token, exchange: None)
+    tick = {"ExchangeSegment": 2, "ExchangeInstrumentID": 99999999, "MessageCode": 1501}
+
+    for _ in range(50):
+        adapter._process_json_data(tick)
+
+    unmapped = [c for c in adapter.logger.warning.call_args_list if "Could not find symbol" in str(c)]
+    assert len(unmapped) == 1

@@ -22,17 +22,39 @@ export type BrokerKeyName =
   | 'api_key_market'
   | 'api_secret_market'
 
+/** One value of a key the broker reads as several, joined (5paisa's User ID). */
+export interface BrokerKeyPart {
+  label: string
+  hint: string
+}
+
 /** One key a broker needs, labelled the way that broker names it. */
 export interface BrokerKeyField {
   key: BrokerKeyName
   label: string
   hint: string
+  /**
+   * The values of a key the broker reads joined, in order: the page asks for
+   * each in its own box and joins them. Absent for a key typed in one box.
+   */
+  parts?: BrokerKeyPart[]
   /** The replacement input hides what is typed. */
   secret: boolean
   /** Needed before the first sign-in. */
   required: boolean
   /** Masked display of the saved value, or null when nothing is saved. */
   saved: string | null
+}
+
+/**
+ * One of a broker's API plans (Fyers: Standard, the default, or Prime).
+ * OpenAlgo paces the broker's requests for the chosen one.
+ */
+export interface RatePlanOption {
+  id: string
+  label: string
+  /** The limits the plan allows, for the trader. */
+  hint: string
 }
 
 /** One broker as the Select Broker and Broker Configuration pages show it. */
@@ -47,6 +69,8 @@ export interface BrokerEntry {
   exchanges: string[]
   /** How this broker's sign-in works, in a sentence or two. */
   banner: string
+  /** The broker's setup page on docs.openalgo.in, or null when it has none. */
+  docs_url: string | null
   fields: BrokerKeyField[]
   /** The redirect URL in use (redirect brokers only). */
   redirect_url: string | null
@@ -58,6 +82,10 @@ export interface BrokerEntry {
   redirect_hint: string | null
   /** Where the keys live: the .env file, OpenAlgo, or nowhere yet. */
   source?: 'env' | 'saved' | null
+  /** The broker's API plans, the default first; empty for most brokers. */
+  rate_plans?: RatePlanOption[]
+  /** The plan requests are paced for now (brokers with plans only). */
+  rate_plan?: string | null
 }
 
 export interface BrokerList {
@@ -94,6 +122,8 @@ export class BrokerConfigError extends Error {
 }
 
 const UNREACHABLE = 'Could not reach OpenAlgo. Try again.'
+const UNREADABLE =
+  'OpenAlgo sent an answer this page could not read. Reload the page and try again.'
 
 export async function csrfToken(): Promise<string> {
   const res = await fetch('/auth/csrf-token', { credentials: 'include' }).catch(() => null)
@@ -104,9 +134,15 @@ export async function csrfToken(): Promise<string> {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  // Asking for JSON makes the server refuse a signed-out request with 401,
+  // which the pages answer by going to sign in. Without it the server sends
+  // the request to its login page, and that arrives here as a 200.
+  const headers = new Headers(init?.headers)
+  headers.set('Accept', 'application/json')
   let res: Response
   try {
-    res = await fetch(url, { credentials: 'include', ...init })
+    // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the body is read only to carry the server message: !res.ok below throws BrokerConfigError before it is returned
+    res = await fetch(url, { credentials: 'include', ...init, headers })
   } catch {
     throw new BrokerConfigError(UNREACHABLE, 0)
   }
@@ -118,6 +154,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
         : 'That did not work. Try again.'
     throw new BrokerConfigError(message, res.status)
   }
+  if (body === null || typeof body !== 'object') throw new BrokerConfigError(UNREADABLE, res.status)
   return body as T
 }
 
@@ -157,6 +194,19 @@ export const brokerConfigApi = {
    * Remove a broker's saved keys. Forgetting the broker that is logged in
    * signs out of it first, and only with `signOut` (the page confirms).
    */
+  /**
+   * Pace the broker's requests for one of its API plans. Applies at once;
+   * the session is not touched. Returns the server's sentence.
+   */
+  async setRatePlan(id: string, plan: string): Promise<string> {
+    const body = await write<{ message?: string }>(
+      `/api/broker/rate-plan/${encodeURIComponent(id)}`,
+      'PUT',
+      { plan }
+    )
+    return body.message ?? 'Saved.'
+  },
+
   async forget(id: string, signOut: boolean): Promise<string> {
     const body = await write<{ message?: string }>(
       `${brokerPath(id)}${signOut ? '?sign_out=true' : ''}`,

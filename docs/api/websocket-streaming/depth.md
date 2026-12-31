@@ -82,6 +82,55 @@ refusal leaves the final local owner registered so the request can be retried.
 Disconnect cleanup does not retain a dead client owner; any unresolved feed is
 reclaimed by the user's last-client adapter teardown.
 
+## Depth levels: 5, 20, 30, 50 and 200
+
+Five levels are the default. More levels need a broker, and often a plan, that
+streams them. The 30 and 200-level feeds came after 2.0.4.4.
+
+| Levels | Broker and plan | Exchanges | Symbols at once | How to ask |
+|---|---|---|---|---|
+| 5 | Every broker that streams depth | As the broker allows | The broker's streaming limit | The default |
+| 20 | Dhan, Data APIs plan | NSE, NFO | 50 | `"depth": 20`, or `TCS:20` |
+| 30 | Upstox, Upstox Plus account | NSE, NFO | 50 per connection | `"depth": 30` |
+| 50 | Fyers | NSE, NFO | Standard: 1. Prime: 5 per connection, 15 in all | `TCS:50` |
+| 200 | Dhan, Data APIs Pro plan | NSE, NFO | 3 | `"depth": 200`, or `TCS:200` |
+
+A 200-level request on Dhan:
+
+```json
+{
+  "action": "subscribe",
+  "mode": "Depth",
+  "depth": 200,
+  "symbols": [
+    {"exchange": "NSE", "symbol": "TCS:200"}
+  ]
+}
+```
+
+- **When the level is not available**, these three brokers usually send fewer
+  levels, not an error. Dhan sends 20 in place of 200 when three symbols
+  already have it, the plan does not include it, or nothing arrives for 30
+  seconds. It sends 5 in place of 20 when nothing arrives for 30 seconds, but
+  refuses a 51st 20-level symbol with an error. Upstox sends 5 past the 50th
+  symbol, and is meant to do the same on an account without Plus, which has not
+  been checked on a real account. Fyers sends 5 past the plan's limit. On other
+  exchanges all three send 5. Another broker may refuse a level it does not
+  have, with an error for that symbol.
+- **Check what you got.** `depth` in the subscribe reply is the level granted
+  at that moment. A later fallback on Dhan or Upstox sends no new reply, so
+  count the levels in `depth.buy` and `depth.sell`.
+- **On Fyers, use the `:50` suffix.** `"depth": 50` on a plain symbol streams 5
+  levels, although the reply repeats 50.
+- **A suffixed symbol is a subscription of its own.** Ticks arrive under
+  `TCS:200`, and you unsubscribe with `TCS:200`. Upstox takes no suffix.
+- **Last price.** Dhan's 20 and 200-level ticks carry no `ltp`. Subscribe the
+  plain symbol in LTP or Quote mode beside them. Upstox 30-level and Fyers
+  50-level ticks can carry it.
+
+To see a feed in the browser, open `/websocket/test/20`, `/30`, `/50` or `/200` on
+your OpenAlgo server.
+
 ## Python SDK Example
 
 ```python
@@ -125,6 +174,19 @@ finally:
     client.disconnect()
 ```
 
+### More than 5 levels from the Python SDK
+
+`subscribe_depth()` has no depth argument, so put the level in the symbol:
+
+```python
+instruments = [{"exchange": "NSE", "symbol": "TCS:200"}]   # Dhan: ":20" or ":200". Fyers: ":50"
+client.subscribe_depth(instruments, on_data_received=on_depth)
+```
+
+Upstox takes no suffix, so its 30 levels need a raw WebSocket client that sends
+`"depth": 30`. See also `examples/python/depth_20_example.py` and
+`depth_50_example.py`.
+
 ## Message Fields
 
 ### Subscribe/Unsubscribe Message
@@ -133,7 +195,7 @@ finally:
 |-------|------|-------------|
 | action | string | "subscribe" or "unsubscribe" |
 | mode | integer or string | `3` or case-insensitive `Depth` |
-| depth | integer | Requested levels, default `5`; broker capability decides the supported maximum |
+| depth | integer | Requested levels, default `5`; see [Depth levels](#depth-levels-5-20-30-50-and-200) |
 | symbols | array | Array of symbol/exchange objects. Singular `symbol` plus `exchange` is a compatibility alias |
 
 ### Market Data Update Message
@@ -182,6 +244,13 @@ finally:
 
 - Depth mode provides the requested number of order-book levels when the
   broker supports it; `5` is the default
+- A symbol can carry the level as a suffix, such as `TCS:200`. This is how the
+  Python SDK asks for more than 5 levels, and it is a subscription of its own, so
+  it streams beside LTP or Quote of the plain `TCS`. Dhan takes `:20` and `:200`,
+  Fyers `:50`. Unsubscribe with the same suffix
+- 200 levels need Dhan's Data APIs Pro plan: NSE and NFO only, 3 symbols at a
+  time. A symbol that cannot get 200 is sent 20, or 5 on other exchanges. Dhan's
+  20 and 200-level frames carry no `ltp`
 - Highest bandwidth consumption among streaming modes
 - Cadence and field availability depend on the broker and instrument; updates are not a guarantee of every exchange order-book change
 - Quote fields, OI, total buy/sell quantities and order counts can be absent in raw Depth frames. Some brokers publish a book before a positive LTP is available

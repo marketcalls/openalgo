@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Info, Loader2, Search, Settings } from 'lucide-react'
+import { BookOpen, Info, Search, Settings } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
@@ -11,11 +11,13 @@ import {
 } from '@/api/broker-config'
 import { BrokerAuthSignOut } from '@/components/auth/BrokerAuthSignOut'
 import { BrokerSwitchConfirm } from '@/components/auth/BrokerSwitchConfirm'
+import { CentredSignInFrame } from '@/components/sign-in/SignInFrame'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/page-loader'
 import {
   BROKER_SETUP_PATH,
   brokerConfigPath,
@@ -23,8 +25,15 @@ import {
   resumeBrokerSession,
   startBrokerLogin,
 } from '@/lib/brokerProfiles'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
+
+/** Page controls: 44 on touch widths, 36 on tablets, 32 from 1280. */
+const CONTROL = 'h-11 md:h-9 xl:h-8'
+
+/** Every card action, full width in its card. */
+const CARD_ACTION = cn(CONTROL, 'w-full')
 
 /**
  * Select Broker, a card per broker, as OpenAlgo Desktop has it.
@@ -76,7 +85,7 @@ function loginErrorMessage(code: string): string {
 
 function StatusBadge({ broker }: { broker: BrokerEntry }) {
   const status = brokerStatus(broker)
-  if (status === 'Active') return <Badge className="bg-green-600 text-white">Active</Badge>
+  if (status === 'Active') return <Badge variant="profit">Active</Badge>
   if (status === 'Configured') return <Badge variant="secondary">Configured</Badge>
   return <Badge variant="outline">Not Configured</Badge>
 }
@@ -93,6 +102,10 @@ export default function BrokerSelect() {
   const [pageError, setPageError] = useState<string | null>(null)
   // A login waiting for the trader to confirm ending the live session.
   const [pendingLogin, setPendingLogin] = useState<{ from: string; to: string } | null>(null)
+  // The broker whose Open Dashboard the server refused: its session ended or
+  // could not be checked, so its card offers a new sign-in even while the
+  // list still marks it active.
+  const [reloginBroker, setReloginBroker] = useState<string | null>(null)
 
   const list = useQuery({
     queryKey: ['broker-list'],
@@ -129,12 +142,21 @@ export default function BrokerSelect() {
   const nameOf = (id: string) => brokers.find((b) => b.id === id)?.name ?? id
 
   // A card error for a broker that is not listed shows at the top instead.
-  useEffect(() => {
-    if (cardError && list.data && !list.data.brokers.some((b) => b.id === cardError.broker)) {
-      setPageError(cardError.message)
-      setCardError(null)
-    }
-  }, [cardError, list.data])
+  // Moved while rendering, so the reason is never missing from the page for a
+  // frame; clearing the card error ends it.
+  if (cardError && list.data && !list.data.brokers.some((b) => b.id === cardError.broker)) {
+    setPageError(cardError.message)
+    setCardError(null)
+  }
+  // Once the list no longer marks that broker active, its card offers the
+  // sign-in on its own; a later session on it must open the dashboard again.
+  if (
+    reloginBroker &&
+    list.data &&
+    !list.data.brokers.some((b) => b.id === reloginBroker && b.active)
+  ) {
+    setReloginBroker(null)
+  }
 
   // Ask the server to start the sign-in; it answers with where it begins.
   const startSignIn = async (broker: BrokerEntry) => {
@@ -145,7 +167,7 @@ export default function BrokerSelect() {
     // about the old session's capabilities still in flight must never be
     // applied after it.
     useBrokerStore.getState().clearCapabilities()
-    const started = await startBrokerLogin(broker.id)
+    const started = await startBrokerLogin(broker.id, reloginBroker === broker.id)
     if (started.error !== undefined) {
       setCardError({ broker: broker.id, message: started.error })
       setStarting(null)
@@ -155,6 +177,7 @@ export default function BrokerSelect() {
       void useBrokerStore.getState().fetchCapabilities()
       return
     }
+    setReloginBroker(null)
     window.location.href = started.url
   }
 
@@ -195,6 +218,7 @@ export default function BrokerSelect() {
     const refusal = await resumeBrokerSession()
     if (refusal) {
       setCardError({ broker: broker.id, message: refusal })
+      setReloginBroker(broker.id)
       setStarting(null)
       await refresh()
       return
@@ -207,43 +231,52 @@ export default function BrokerSelect() {
     await queryClient.invalidateQueries({ queryKey: ['broker-list'] })
   }
 
+  // One primary at a time: Open Dashboard when a broker is logged in; in the
+  // morning, with none logged in, the first configured broker's Login with.
+  const opensDashboard = (broker: BrokerEntry) => broker.active && reloginBroker !== broker.id
+  const primaryLogin = shown.some(opensDashboard)
+    ? null
+    : (shown.find((b) => !opensDashboard(b) && b.configured)?.id ?? null)
+
   if (list.isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin" aria-label="Loading brokers" />
-      </div>
+      <CentredSignInFrame>
+        <Spinner size={32} aria-hidden={false} aria-label="Loading brokers" />
+      </CentredSignInFrame>
     )
   }
 
   return (
-    <div className="min-h-screen bg-background py-8 px-4">
-      <div className="container mx-auto max-w-6xl space-y-6">
+    <CentredSignInFrame place="top">
+      <div className="flex w-full max-w-6xl flex-col gap-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Select Broker</h1>
-            <p className="text-sm text-muted-foreground">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h1 className="text-2xl leading-8 font-semibold tracking-[-0.02em] font-stretch-[112.5%] text-foreground">
+              Select Broker
+            </h1>
+            <p className="text-sm leading-5 text-text-2">
               {user?.username ? (
                 <>
-                  Welcome, <span className="font-medium">{user.username}</span>.{' '}
+                  Welcome, <span className="font-medium text-foreground">{user.username}</span>.{' '}
                 </>
               ) : null}
               Save keys for as many brokers as you like; one broker is logged in at a time.
             </p>
           </div>
-          <div className="flex items-center gap-3 text-sm">
-            <Button asChild variant="outline" size="sm">
+          <div className="grid shrink-0 grid-cols-2 items-center gap-2 md:flex md:gap-3">
+            <Button asChild variant="outline" className={cn(CONTROL, 'col-span-2')}>
               <Link to={BROKER_SETUP_PATH}>
-                <Settings className="mr-2 h-4 w-4" />
+                <Settings />
                 Broker Configuration
               </Link>
             </Button>
-            <Button asChild variant="ghost" size="sm">
+            <Button asChild variant="ghost" className={cn(CONTROL, 'text-text-2')}>
               <a href="https://docs.openalgo.in" target="_blank" rel="noopener noreferrer">
-                <BookOpen className="mr-2 h-4 w-4" />
+                <BookOpen />
                 Documentation
               </a>
             </Button>
-            <BrokerAuthSignOut />
+            <BrokerAuthSignOut className={cn(CONTROL, 'justify-center')} />
           </div>
         </div>
 
@@ -258,46 +291,59 @@ export default function BrokerSelect() {
           </Alert>
         )}
 
-        <div className="relative max-w-sm">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <div className="relative w-full md:max-w-sm">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-text-3"
+          />
           <Input
             aria-label="Search brokers"
             placeholder="Search brokers"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className="pl-9"
+            className={cn(CONTROL, 'pl-9')}
           />
         </div>
 
         {shown.length === 0 && !list.error && (
-          <p className="text-sm text-muted-foreground">No broker matches "{filter}".</p>
+          <p className="text-sm leading-5 text-text-2">No broker matches "{filter}".</p>
         )}
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {shown.map((broker) => {
             const error = cardError?.broker === broker.id ? cardError.message : null
             const note = DATA_SUBSCRIPTION_NOTE[broker.id]
+            // A broker with no keys reads as one compact row on a phone: the
+            // exchanges at the left and Configure beside them.
+            const compact = !broker.configured && !broker.active && !error
             return (
               <Card
                 key={broker.id}
                 data-testid={`broker-card-${broker.id}`}
-                className="flex flex-col transition-shadow hover:shadow-md"
+                className={cn(
+                  'relative min-w-0 gap-3 p-4',
+                  compact &&
+                    'max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-end max-md:gap-x-4',
+                  // The logged-in broker is the current thing: a 2px accent rule at its left.
+                  broker.active &&
+                    'before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-brand'
+                )}
               >
-                <CardHeader>
-                  <div className="flex items-center justify-between gap-2">
-                    <CardTitle className="text-lg">{broker.name}</CardTitle>
-                    <StatusBadge broker={broker} />
+                <div className="flex items-center justify-between gap-2 max-md:col-span-2">
+                  <div className="min-w-0 break-words text-base leading-6 font-semibold text-foreground">
+                    {broker.name}
                   </div>
-                  <CardDescription>
-                    {broker.exchanges.length > 0
-                      ? `Exchanges: ${broker.exchanges.join(', ')}`
-                      : 'Exchanges: not listed'}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="mt-auto space-y-3">
+                  <StatusBadge broker={broker} />
+                </div>
+                <p className="font-mono text-xs leading-4 text-text-2">
+                  {broker.exchanges.length > 0
+                    ? `Exchanges: ${broker.exchanges.join(', ')}`
+                    : 'Exchanges: not listed'}
+                </p>
+                <div className="mt-auto flex flex-col gap-3">
                   {note && (broker.configured || broker.active) && (
-                    <p className="flex gap-2 text-xs text-amber-700 dark:text-amber-400">
-                      <Info className="h-4 w-4 shrink-0" />
+                    <p className="flex gap-2 text-xs leading-4 text-warning">
+                      <Info aria-hidden="true" className="size-4 shrink-0" />
                       {note}
                     </p>
                   )}
@@ -306,15 +352,15 @@ export default function BrokerSelect() {
                       <AlertDescription>{error}</AlertDescription>
                     </Alert>
                   )}
-                  {broker.active ? (
+                  {opensDashboard(broker) ? (
                     <Button
-                      className="w-full"
+                      className={CARD_ACTION}
                       onClick={() => openDashboard(broker)}
                       disabled={starting !== null}
                     >
                       {starting === broker.id ? (
                         <>
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          <Spinner />
                           Opening...
                         </>
                       ) : (
@@ -323,13 +369,14 @@ export default function BrokerSelect() {
                     </Button>
                   ) : broker.configured ? (
                     <Button
-                      className="w-full"
+                      variant={primaryLogin === broker.id ? 'default' : 'secondary'}
+                      className={CARD_ACTION}
                       onClick={() => handleLogin(broker)}
                       disabled={starting !== null}
                     >
                       {starting === broker.id ? (
                         <>
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          <Spinner />
                           Connecting...
                         </>
                       ) : (
@@ -337,22 +384,26 @@ export default function BrokerSelect() {
                       )}
                     </Button>
                   ) : (
-                    <Button asChild variant="outline" className="w-full">
+                    <Button
+                      asChild
+                      variant="outline"
+                      className={cn(CARD_ACTION, compact && 'max-md:w-auto max-md:px-4')}
+                    >
                       <Link to={brokerConfigPath(broker.id)}>Configure</Link>
                     </Button>
                   )}
                   {broker.configured && (
-                    <div className="text-center text-xs">
+                    <div className="text-center text-xs leading-4">
                       <Link
                         to={brokerConfigPath(broker.id)}
-                        className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                        className="inline-flex h-11 items-center rounded-sm text-text-2 underline md:h-6 underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                         aria-label={`Edit ${broker.name} keys`}
                       >
                         Edit keys
                       </Link>
                     </div>
                   )}
-                </CardContent>
+                </div>
               </Card>
             )
           })}
@@ -365,6 +416,6 @@ export default function BrokerSelect() {
         onCancel={() => setPendingLogin(null)}
         onConfirm={confirmLogin}
       />
-    </div>
+    </CentredSignInFrame>
   )
 }

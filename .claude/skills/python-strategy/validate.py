@@ -35,13 +35,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _host  # noqa: E402
 import kit_sync  # noqa: E402
 
-EXCHANGES = {
-    "NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO",
-    "NSE_INDEX", "BSE_INDEX", "GLOBAL_INDEX", "CRYPTO",
-}  # fmt: skip
-PRODUCTS = {"CNC", "NRML", "MIS"}
-PRICE_TYPES = {"MARKET", "LIMIT", "SL", "SL-M"}
-ACTIONS = {"BUY", "SELL"}
+_ORDER_CONSTANTS = _host.order_constants()
+EXCHANGES = _ORDER_CONSTANTS["exchanges"]
+PRODUCTS = _ORDER_CONSTANTS["products"]
+PRICE_TYPES = _ORDER_CONSTANTS["price_types"]
+ACTIONS = _ORDER_CONSTANTS["actions"]
+INDICES = {"NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX"}
+INDEX_CALENDAR = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}
 INTERVALS = {"1m", "3m", "5m", "10m", "15m", "30m", "1h", "60m", "D"}
 FNO = {"NFO", "BFO", "MCX", "CDS", "BCD", "NCDEX", "NCO"}
 CASH = {"NSE", "BSE"}
@@ -327,7 +327,7 @@ def validate(path: Path) -> Report:
     raw = path.read_bytes()
     if len(raw) > 1024 * 1024:
         report.add("FAIL", f"file is {len(raw) // 1024} KB; /python accepts up to 1 MB")
-    text = raw.decode("utf-8", errors="replace")
+    text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
     try:
         tree = ast.parse(text, filename=str(path))
         compile(tree, str(path), "exec")
@@ -427,14 +427,16 @@ def validate(path: Path) -> Report:
     if not sigterm:
         report.add(
             "WARN",
-            "no SIGTERM handler. Stop at /python (and the schedule's stop) sends SIGTERM; "
-            "without a handler the strategy dies mid-step with no chance to log or clean up.",
+            "no SIGTERM handler. Stop at /python (and the schedule's stop) sends SIGTERM on "
+            "Linux and macOS; without a handler the strategy dies mid-step with no chance to "
+            "log or clean up. (On Windows Stop kills at once, handler or not.)",
         )
     if sleeps:
         report.add(
             "WARN",
             "calls time.sleep(). A stop arriving during the sleep is not noticed until it "
-            "ends, and /python kills the strategy 5 seconds after Stop. Wait with "
+            "ends, and /python kills the strategy 5 seconds after Stop (on Windows, at "
+            "once). Wait with "
             "pause(seconds) (kit) or a threading.Event's wait() instead.",
         )
     if writes:
@@ -493,7 +495,7 @@ def check_kit_strategy(tree, strategy_part, block, report: Report) -> None:
         report.add("FAIL", f"PRODUCT CNC is for NSE/BSE delivery; {exchange} uses NRML or MIS.")
     if product == "NRML" and exchange in CASH:
         report.add("FAIL", f"PRODUCT NRML is for F&O; {exchange} equity uses CNC or MIS.")
-    if exchange in ("NSE_INDEX", "BSE_INDEX") and not custom:
+    if exchange in INDICES and not custom:
         report.add(
             "FAIL",
             f"{exchange} is an index: it has prices but cannot be traded. Trade its futures "
@@ -537,9 +539,14 @@ def check_kit_strategy(tree, strategy_part, block, report: Report) -> None:
                     f"line {node.lineno}: signals() indexes with .iloc. It must return a flag "
                     "for every bar, computed from that bar and earlier ones, not one value.",
                 )
-    calendar = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}.get(exchange, exchange)
+    calendar = calendar_of(exchange)
     if calendar not in _host.host_exchanges():
         report.add("WARN", f"/python cannot schedule on {calendar}; pick the closest exchange.")
+
+
+def calendar_of(exchange: str) -> str:
+    """The exchange whose market calendar an index's strategy is scheduled on."""
+    return INDEX_CALENDAR.get(exchange, exchange)
 
 
 def upload_hint(path: Path) -> str | None:
@@ -551,7 +558,7 @@ def upload_hint(path: Path) -> str | None:
     exchange = str(found.get("EXCHANGE") or "")
     if not exchange:
         return None
-    calendar = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}.get(exchange, exchange)
+    calendar = calendar_of(exchange)
     return f"At /python, upload with exchange {calendar}."
 
 

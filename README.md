@@ -23,7 +23,7 @@ OpenAlgo is no longer just "an API layer in front of your broker." Today it comb
 | **Unified Broker API** | `/api/v1/` | External platforms: TradingView, Amibroker, ChartInk, Excel, Google Sheets, Python, Java, Go, .NET, Node.js, MetaTrader, GoCharting, N8N. One contract across 39 plugins, with optional operations varying by adapter. |
 | **Python Strategy Host** | `/python` | Traders who code: paste any Python script into the in-browser CodeMirror editor, schedule it on IST start/stop times, run multiple strategies in parallel with process isolation, watch real-time logs. No external server, no Docker, no cron. |
 | **Flow: No-Code Strategy Builder** | `/flow` | Traders who don't code: drag-and-drop nodes for market data, indicators, conditions, order execution, and notifications. Webhook triggers for TradingView and external signals built in. JSON import/export for sharing strategies. |
-| **AI Agent** | `/agent` | Traders who would rather ask: a chat that reads your own market data through OpenAlgo's services, draws charts and payoff diagrams, computes indicators, marks up the `/trading` chart from a right-side panel, and can place orders only with your explicit approval on every single one. Bring your own model from any LiteLLM provider, or a ChatGPT Plus or Pro subscription, or run it locally against Ollama. |
+| **AI Agent** | `/agent` | Traders who would rather ask: a chat that reads your own market data through OpenAlgo's services, draws charts and payoff diagrams, computes indicators, marks up the `/charts` chart from a right-side panel, and can place orders only with your explicit approval on every single one. Bring your own model from any LiteLLM provider, or a ChatGPT Plus or Pro subscription, or run it locally against Ollama. |
 | **Options & Portfolio Suite** | `/tools` | Options traders and investors: twenty built-in analytical tools. Options analytics (Strategy Builder with payoff diagrams & live Greeks, Option Chain, Option Greeks history, OI Tracker, OI Range, Max Pain, Straddle Chart, Straddle PnL simulator, Vol Surface, GEX dashboard, Strike Profile, Gamma Density, IV Smile, OI Profile, futures calendar-spread Arbitrage) plus portfolio and investment tools (Strategy Portfolio, Portfolio Backtester, SIP Backtester, Portfolio Analyzer, Sector Rotation). Live tools stream from your connected broker. |
 
 Order workflows from the REST API, hosted strategies, and Flow can use Analyzer Mode before live execution. Analytics pages, dashboards, PnL tracking, latency monitoring, notifications, and MCP reuse the same application services where their specific capabilities apply.
@@ -182,7 +182,7 @@ Direct webhook integration for scanner alerts:
 - Real-time strategy monitoring
 
 ### AI Agent (`/agent`)
-A built-in LLM agent, on the full page and as a right-side panel on the `/trading` chart:
+A built-in LLM agent, on the full page and as a right-side panel on the `/charts` chart:
 - Reads quotes, depth, history, option chains and Greeks through OpenAlgo's own services, never a third-party data feed
 - Draws candles with the charting library, option analytics with Plotly, and marks levels, trendlines and zones onto your chart
 - Computes 128 indicators with the Rust-backed `openalgo.ta`, and generates Python strategies using the OpenAlgo SDK
@@ -243,7 +243,9 @@ Real-time notifications and command execution:
 - **CodeMirror** for Python and JSON editing with syntax highlighting and themes
 - **xyflow/React Flow** for visual Flow strategy builder
 - **OpenAlgo Charts** for every chart: the trading terminal, scalping, P&L and market data visualization
-- Light and Dark themes with 8 accent colors
+- Live light and Live dark looks with a Magenta, Violet or Ink accent, and a distinct Analyzer look so sandbox orders are never mistaken for live ones
+- Navigation in a side rail or a top bar
+- Mona Sans and Geist Mono shipped with the app
 - Mobile-friendly responsive design
 
 ## Supported Platforms
@@ -335,7 +337,7 @@ OpenAlgo is part of a larger open-source trading ecosystem:
 - **Disk**: 1GB
 - **CPU**: 1 vCPU
 - **Python**: 3.12 or newer
-- **Node.js**: 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (for frontend development; see `frontend/package.json`)
+- **Node.js**: 22.24.0+ (22.x), 24.24.0+ (24.x), or 26.15.1+ (for frontend development; see `frontend/package.json`)
 
 ### Quick Start with UV
 
@@ -416,6 +418,18 @@ We welcome contributions! To contribute:
 - **YouTube**: [@openalgo](https://www.youtube.com/@openalgo)
 - **GitHub Issues**: [Report bugs or request features](https://github.com/marketcalls/openalgo/issues)
 
+## Sponsors
+
+![Exa logo](https://exa.imgix.net/site/brand/exa-mark-email.png)
+
+Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_3b5967340abb78a5f13d5fc83dad3d5a>)
+
+## Openflare Technologies Ecosystem
+
+This project is part of the **Openflare Technologies Ecosystem**, created by **Rajandran R** and developed and maintained by **Openflare Technologies**.
+
+Website: [openflare.in](https://openflare.in)
+
 ## License
 
 OpenAlgo is released under the **AGPL V3.0 License**. See [License.md](License.md) for details.
@@ -440,6 +454,8 @@ The AI Agent at `/agent` is deliberately LLM-agnostic. The agent loop and the pr
 - **[Radix UI](https://www.radix-ui.com)** - MIT License - Unstyled, accessible UI components
 - **[Tailwind CSS](https://tailwindcss.com)** - MIT License - Utility-first CSS framework
 - **[Lucide](https://lucide.dev)** - ISC License - Beautiful & consistent icon library
+- **[Mona Sans](https://github.com/github/mona-sans)** - SIL Open Font License 1.1 - The typeface for words
+- **[Geist Mono](https://github.com/vercel/geist-font)** - SIL Open Font License 1.1 - The typeface for figures, symbols and IDs
 
 ### Data Visualization
 - **[OpenAlgo Charts](https://github.com/marketcalls/openalgo-charts)** - Apache 2.0 - Financial charting engine behind every chart in the app

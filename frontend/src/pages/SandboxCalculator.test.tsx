@@ -67,7 +67,7 @@ describe('SandboxCalculator', () => {
     expect(intraday.getByText('Stamp duty').nextSibling).toHaveTextContent('12.00')
     expect(intraday.getByText('Points to breakeven').nextSibling).toHaveTextContent('0.5')
     expect(screen.getByTestId('calc-equity_intraday-net')).toHaveTextContent('39,799.38')
-    expect(screen.getByTestId('calc-equity_intraday-net')).toHaveClass('text-green-500')
+    expect(screen.getByTestId('calc-equity_intraday-net')).toHaveClass('text-profit')
   })
 
   it('prices under the saved plan and says which plan that is', async () => {
@@ -140,7 +140,7 @@ describe('SandboxCalculator', () => {
     renderWithQuery(<SandboxCalculator />)
 
     await waitFor(() =>
-      expect(screen.getByTestId('calc-equity_intraday-net')).toHaveClass('text-red-500')
+      expect(screen.getByTestId('calc-equity_intraday-net')).toHaveClass('text-loss')
     )
   })
 

@@ -263,7 +263,10 @@ class FyersAdapter:
                 )
 
                 if invalid_symbols:
-                    self.logger.warning(f"Invalid symbols: {invalid_symbols}")
+                    self.logger.warning(
+                        f"{len(invalid_symbols)} of {len(valid_symbols)} symbols failed HSM "
+                        f"conversion and will not stream: {invalid_symbols}"
+                    )
 
                 if not hsm_tokens:
                     self.logger.error("No valid HSM tokens generated")

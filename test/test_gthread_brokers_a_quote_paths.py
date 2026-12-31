@@ -169,20 +169,42 @@ def _quote_payload(request: httpx.Request) -> httpx.Response:
 
 
 class _Recorder:
-    """An httpx transport that records each request's time and host."""
+    """An httpx transport that records each request's time, read from ``clock``, and host."""
 
-    def __init__(self, first_status: int | None = None):
+    def __init__(self, first_status: int | None = None, clock=time.monotonic):
         self.calls: list[tuple[float, str]] = []
         self.lock = threading.Lock()
         self.first_status = first_status
+        self.clock = clock
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         with self.lock:
-            self.calls.append((time.monotonic(), request.url.host))
+            self.calls.append((self.clock(), request.url.host))
             first = len(self.calls) == 1
         if first and self.first_status is not None:
             return httpx.Response(self.first_status, headers={"Retry-After": "0.05"})
         return _quote_payload(request)
+
+
+class _StoppedClock:
+    """Stands in for ``time`` in Definedge's rate limiter: the clock stands still and a
+    sleep returns at once, so a request is stamped with the instant the limiter let it go
+    rather than the moment a busy runner got round to sending it."""
+
+    def __init__(self, now: float = 1_000_000.0):
+        self.now = now
+        self._thread = threading.local()
+
+    def time(self) -> float:
+        self._thread.released = self.now
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self._thread.released += seconds
+
+    def released(self) -> float:
+        """When the limiter let this thread's request go; now for one it never paced."""
+        return self._thread.__dict__.pop("released", self.now)
 
 
 @pytest.fixture
@@ -248,7 +270,11 @@ def test_under_gthread_definedge_quotes_run_on_one_shared_pool(definedge, monkey
 
 def test_definedge_concurrent_chains_stay_inside_the_per_host_pace(definedge, monkeypatch):
     """Two multiquote batches at once still share one clock per host."""
-    recorder = _Recorder()
+    from broker.definedge.api import rate_limiter
+
+    clock = _StoppedClock()
+    monkeypatch.setattr(rate_limiter, "time", clock)
+    recorder = _Recorder(clock=clock.released)
     _patch_client(monkeypatch, recorder)
     barrier = threading.Barrier(2)
     errors = []

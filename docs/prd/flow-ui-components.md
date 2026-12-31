@@ -105,11 +105,16 @@ export function FlowEditor() {
 
 **File:** `frontend/src/components/flow/nodes/BaseNode.tsx`
 
-Provides consistent styling and handles for all nodes.
+Provides consistent structure and handles for all nodes. Its look (frame,
+width, selected outline, icon tile and handles) comes from
+`components/flow/flowCanvas.css`, scoped to `.flow-canvas`. Nodes carry no
+category colour, because blue, orange, green and red mean buy, sell, profit
+and loss; the category is written to `data-category` only.
 
 ```typescript
 interface BaseNodeProps {
   category: 'trigger' | 'action' | 'condition' | 'data' | 'utility'
+  selected?: boolean
   icon: ReactNode
   title: string
   subtitle?: string
@@ -117,134 +122,107 @@ interface BaseNodeProps {
   hasOutput?: boolean
   hasConditionalOutputs?: boolean
   children?: ReactNode
+  className?: string
+  minWidth?: number
 }
 
-export function BaseNode({
+export const BaseNode = memo(function BaseNode({
   category,
+  selected,
   icon,
   title,
   subtitle,
-  hasInput = true,
+  hasInput = false,
   hasOutput = true,
   hasConditionalOutputs = false,
   children,
+  className,
+  minWidth = 120,
 }: BaseNodeProps) {
-  // Category-based colors
-  const categoryColors = {
-    trigger: 'bg-green-500/10 text-green-500 border-green-500/20',
-    action: 'bg-blue-500/10 text-blue-500 border-blue-500/20',
-    condition: 'bg-amber-500/10 text-amber-500 border-amber-500/20',
-    data: 'bg-purple-500/10 text-purple-500 border-purple-500/20',
-    utility: 'bg-gray-500/10 text-gray-500 border-gray-500/20',
-  }
-
   return (
-    <div className={`workflow-node ${categoryColors[category]}`}>
-      {/* Input Handle */}
+    <div
+      data-category={category}
+      className={cn('workflow-node', selected && 'selected', className)}
+      style={{ minWidth }}
+    >
+      {/* Handles take only their placement; flowCanvas.css draws them */}
       {hasInput && (
-        <Handle
-          type="target"
-          position={Position.Top}
-          className="!bg-primary !w-2 !h-2"
-        />
+        <Handle type="target" position={Position.Top} className="!top-0 !-translate-y-1/2" />
       )}
 
-      {/* Node Content */}
-      <div className="p-2 min-w-[140px]">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="node-icon">{icon}</div>
-          <div>
-            <div className="text-xs font-medium">{title}</div>
-            {subtitle && (
-              <div className="text-[9px] text-muted-foreground">{subtitle}</div>
-            )}
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">{icon}</div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm leading-5 font-medium">{title}</div>
+            {subtitle && <div className="text-text-3 truncate text-xs">{subtitle}</div>}
           </div>
         </div>
-        {children}
+        {children && <div className="space-y-1">{children}</div>}
       </div>
 
-      {/* Output Handle(s) */}
-      {hasOutput && !hasConditionalOutputs && (
-        <Handle
-          type="source"
-          position={Position.Bottom}
-          className="!bg-primary !w-2 !h-2"
-        />
-      )}
-
-      {/* Conditional Outputs (True/False) */}
-      {hasConditionalOutputs && (
+      {hasConditionalOutputs ? (
         <>
+          {/* True output (left): a filled disc */}
           <Handle
             type="source"
             position={Position.Bottom}
             id="true"
-            className="!bg-green-500 !w-2 !h-2"
-            style={{ left: '30%' }}
+            className="!bottom-0 !left-1/4 !translate-y-1/2"
           />
+          {/* False output (right): a hollow ring */}
           <Handle
             type="source"
             position={Position.Bottom}
             id="false"
-            className="!bg-red-500 !w-2 !h-2"
-            style={{ left: '70%' }}
+            className="!bottom-0 !left-3/4 !translate-y-1/2 !bg-surface !border-edge"
           />
         </>
-      )}
+      ) : hasOutput ? (
+        <Handle type="source" position={Position.Bottom} className="!bottom-0 !translate-y-1/2" />
+      ) : null}
     </div>
   )
-}
+})
 ```
 
 ### Helper Components
 
 ```typescript
-// Display key-value data row
-export function NodeDataRow({
-  label,
-  value,
-  mono = false,
-}: {
-  label: string
-  value: string | number
-  mono?: boolean
-}) {
+// Display key-value data row; a value the node does not have reads '--'
+export function NodeDataRow({ label, value, mono = true }: NodeDataRowProps) {
   return (
-    <div className="flex justify-between text-[10px]">
-      <span className="text-muted-foreground">{label}</span>
-      <span className={mono ? 'font-mono' : ''}>{value}</span>
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-text-2 text-xs">{label}</span>
+      <span className={cn('text-xs font-medium', mono && 'font-mono')}>{value ?? '--'}</span>
     </div>
   )
 }
 
-// Badge for buy/sell actions
-export function NodeBadge({
-  variant = 'default',
-  children,
-}: {
-  variant?: 'buy' | 'sell' | 'default'
-  children: ReactNode
-}) {
-  const colors = {
-    buy: 'bg-green-500/10 text-green-500',
-    sell: 'bg-red-500/10 text-red-500',
-    default: 'bg-gray-500/10 text-gray-500',
-  }
-
+// Tag for the order side: buy in the buy tone (blue), sell in the sell tone (orange)
+export function NodeBadge({ variant, children }: NodeBadgeProps) {
   return (
-    <span className={`px-1.5 py-0.5 rounded text-[9px] ${colors[variant]}`}>
+    <span
+      className={cn(
+        'rounded-sm px-1.5 py-px font-mono text-xs font-medium',
+        variant === 'buy' && 'bg-buy-soft text-buy',
+        variant === 'sell' && 'bg-sell-soft text-sell',
+        variant === 'default' && 'bg-pressed text-text-2'
+      )}
+    >
       {children}
     </span>
   )
 }
 
 // Info row with multiple items
-export function NodeInfoRow({ items }: { items: Array<{ label: string; value: string }> }) {
+export function NodeInfoRow({ items }: NodeInfoRowProps) {
   return (
-    <div className="flex gap-2 text-[9px]">
+    <div className="text-text-2 flex items-center justify-between text-xs">
       {items.map((item, i) => (
-        <span key={i} className="text-muted-foreground">
-          {item.label}: <span className="text-foreground">{item.value}</span>
+        <span key={i}>
+          {item.label && `${item.label}: `}
+          {item.value ?? '--'}
         </span>
       ))}
     </div>
@@ -500,8 +478,8 @@ export function ExecutionLogPanel({ logs }: { logs: LogEntry[] }) {
               key={i}
               className={cn(
                 'flex gap-2',
-                log.level === 'error' && 'text-red-500',
-                log.level === 'warn' && 'text-amber-500'
+                log.level === 'error' && 'text-loss',
+                log.level === 'warn' && 'text-warning'
               )}
             >
               <span className="text-muted-foreground">[{log.time}]</span>
@@ -519,81 +497,34 @@ export function ExecutionLogPanel({ logs }: { logs: LogEntry[] }) {
 
 **File:** `frontend/src/components/flow/edges/InsertableEdge.tsx`
 
-Custom edge that allows inserting nodes mid-connection.
+Custom edge that allows inserting nodes mid-connection. It draws a smooth-step
+path, quiet at rest and in the accent when hovered or selected. A condition's
+true and false branches are told apart by their handles (a filled disc and a
+hollow ring), not by the edge's colour. Hovering an edge shows a `+` disc at
+its midpoint, whose menu inserts a node between the two ends.
 
 ```typescript
-import { BaseEdge, EdgeProps, getBezierPath } from '@xyflow/react'
-
-export function InsertableEdge({
-  id,
+const [edgePath, labelX, labelY] = getSmoothStepPath({
   sourceX,
   sourceY,
+  sourcePosition,
   targetX,
   targetY,
-  sourcePosition,
   targetPosition,
-  sourceHandleId,
-  style = {},
-  markerEnd,
-}: EdgeProps) {
-  const [edgePath, labelX, labelY] = getBezierPath({
-    sourceX,
-    sourceY,
-    sourcePosition,
-    targetX,
-    targetY,
-    targetPosition,
-  })
+})
 
-  // Color based on condition handle
-  const edgeColor = sourceHandleId === 'true'
-    ? '#22c55e'  // green
-    : sourceHandleId === 'false'
-    ? '#ef4444'  // red
-    : '#6b7280'  // gray
-
-  return (
-    <>
-      <BaseEdge
-        path={edgePath}
-        markerEnd={markerEnd}
-        style={{ ...style, stroke: edgeColor }}
-      />
-
-      {/* Insert button */}
-      <foreignObject
-        width={20}
-        height={20}
-        x={labelX - 10}
-        y={labelY - 10}
-        className="edge-insert-button"
-      >
-        <button
-          className="w-5 h-5 rounded-full bg-primary text-white flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity"
-          onClick={() => {/* Insert node logic */}}
-        >
-          +
-        </button>
-      </foreignObject>
-
-      {/* Condition label */}
-      {sourceHandleId && (
-        <text
-          x={labelX}
-          y={labelY - 15}
-          className="text-[10px] fill-muted-foreground"
-          textAnchor="middle"
-        >
-          {sourceHandleId}
-        </text>
-      )}
-    </>
-  )
-}
-
-export const edgeTypes = {
-  insertable: InsertableEdge,
-}
+// The colours sit in the inline style, because index.css paints
+// .react-flow__edge-path and outranks presentation attributes.
+<path
+  d={edgePath}
+  fill="none"
+  style={{
+    stroke: isHovered || selected ? 'var(--brand)' : 'var(--text-3)',
+    strokeWidth: isHovered || selected ? 3 : 2,
+  }}
+  className="react-flow__edge-path"
+  markerEnd={markerEnd}
+/>
 ```
 
 ## State Management
@@ -766,38 +697,21 @@ Flow uses **shadcn/ui** components:
 
 ## Styling
 
-### Node Styles
+Node, handle, edge and canvas styling lives in
+`frontend/src/components/flow/flowCanvas.css`, scoped to `.flow-canvas`, and
+in `BaseNode`. Colours come from the theme tokens only, so the same rules
+serve Live light, Live dark and Analyzer:
 
-```css
-/* workflow-node base styles */
-.workflow-node {
-  @apply bg-background border rounded-lg shadow-sm;
-  @apply transition-all duration-200;
-}
-
-.workflow-node.selected {
-  @apply ring-2 ring-primary;
-}
-
-.workflow-node:hover {
-  @apply shadow-md;
-}
-
-/* Category colors */
-.node-trigger { @apply border-green-500/30; }
-.node-action { @apply border-blue-500/30; }
-.node-condition { @apply border-amber-500/30; }
-.node-data { @apply border-purple-500/30; }
-.node-utility { @apply border-gray-500/30; }
-```
-
-### Icon Styles
-
-```css
-.node-icon {
-  @apply w-6 h-6 rounded flex items-center justify-center;
-}
-```
+- **Nodes** are neutral: a raised ground with one hairline, which firms on
+  hover; the selected node takes the accent (`brand`). The icon tile carries no
+  colour. No category takes a hue, because blue, orange, green and red mean
+  buy, sell, profit and loss.
+- **Sides** use `bg-buy-soft text-buy` and `bg-sell-soft text-sell`.
+- **Handles** are a disc in the text colour on a surface ring; a condition's
+  false output is a hollow ring.
+- **Edges** are `text-3`, and `brand` when hovered or selected.
+- **The canvas** is the surface ground with a dot grid, which takes the grid
+  tone in Analyzer.
 
 ## Dependencies
 

@@ -37,6 +37,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SLACK_URL = "https://hooks.slack.com/services/TFAKE/BFAKE/notarealslacktoken"
 DISCORD_URL = "https://discord.com/api/webhooks/1234/not-a-real-discord-token"
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 
 @pytest.fixture(autouse=True)
 def _limiter_left_as_found():

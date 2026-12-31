@@ -82,6 +82,7 @@ sudo ./install.sh
 The script will interactively prompt you for:
 - Your domain name (supports both root domains and subdomains)
 - Whether to enable Remote MCP (optional)
+- Whether AI clients connected through Remote MCP may place, modify and cancel live orders (asked only when you enable it; defaults to No)
 - Whether to set up fail2ban (optional, default No; see Security Notes)
 
 It does not ask for your broker. If OpenAlgo is already installed, the script

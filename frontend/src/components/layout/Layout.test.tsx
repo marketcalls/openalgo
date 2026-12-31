@@ -9,9 +9,10 @@ import { Layout } from './Layout'
 vi.mock('@/components/socket/SocketProvider', () => ({
   SocketProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
-vi.mock('./Navbar', () => ({ Navbar: () => null }))
-vi.mock('./Footer', () => ({ Footer: () => null }))
-vi.mock('./MobileBottomNav', () => ({ MobileBottomNav: () => null }))
+vi.mock('@/components/agent/AgentEvents', () => ({ AgentEvents: () => null }))
+vi.mock('./AppChrome', () => ({
+  AppChrome: ({ children }: { children: ReactNode }) => <>{children}</>,
+}))
 
 function signIn(broker: string | null) {
   useAuthStore.setState({

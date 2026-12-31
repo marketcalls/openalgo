@@ -106,7 +106,7 @@ OpenAlgo uses a **Python Flask** backend with a **React 19** single-page applica
 Before you begin, make sure you have the following installed:
 
 - **Python 3.12+** - [Download Python](https://www.python.org/downloads/)
-- **Node.js (frontend contributors only)** - [Download Node.js](https://nodejs.org/). The `engines` field in `frontend/package.json` is the source of truth: `^22.23.4 || ^24.22.1 || >=26.12.1`. Use a version in one of those supported ranges. Skip this if you are working on the backend or documentation.
+- **Node.js (frontend contributors only)** - [Download Node.js](https://nodejs.org/). The `engines` field in `frontend/package.json` is the source of truth: `^22.24.0 || ^24.24.0 || >=26.15.1`. Use a version in one of those supported ranges. Skip this if you are working on the backend or documentation.
 - **Git** - [Download Git](https://git-scm.com/downloads)
 - **Code Editor** - VS Code recommended with extensions:
   - Python
@@ -119,7 +119,7 @@ Before you begin, make sure you have the following installed:
 
 ```bash
 # Clone the repository
-git clone https://github.com/marketcalls/openalgo.git
+git clone --filter=blob:none https://github.com/marketcalls/openalgo.git
 cd openalgo
 
 # Install uv package manager (if not already installed)
@@ -133,10 +133,12 @@ uv sync
 
 # Only if you are changing frontend code:
 cd frontend
-npm install
+OPENUI_TELEMETRY_DISABLED=1 npm install
 npm run build
 cd ..
 ```
+
+`OPENUI_TELEMETRY_DISABLED=1` stops `@openuidev/lang-core` from sending installation telemetry from its postinstall script. In PowerShell, run `$env:OPENUI_TELEMETRY_DISABLED = "1"` first instead.
 
 > [!IMPORTANT]
 > **Always use `uv run` to run Python commands.** Never use global Python or manually manage virtual environments. The `uv` tool automatically creates and manages a `.venv` for the project.
@@ -296,7 +298,7 @@ openalgo/
 ```bash
 # Fork the repository on GitHub (click Fork button)
 # Clone your fork
-git clone https://github.com/YOUR_USERNAME/openalgo.git
+git clone --filter=blob:none https://github.com/YOUR_USERNAME/openalgo.git
 cd openalgo
 
 # Add upstream remote
@@ -329,7 +331,7 @@ upgrade path for a deployment.
 **For contributors:**
 - **Do not commit `frontend/dist/` yourself.** CI owns that directory. The `.gitignore` entry does not protect you here, because those files are already tracked: a local `npm run build` modifies them and `git add .` stages the result. Check `git status` and run `git restore frontend/dist` before committing. A hand-built `dist/` in a pull request is review noise that conflicts on merge.
 - **Backend and documentation contributors:** nothing to do here. The UI in your clone is already built.
-- **Frontend contributors:** run `cd frontend && npm install && npm run build` (or `npm run dev`) to see your changes locally, and commit only your `frontend/src/` sources.
+- **Frontend contributors:** run `cd frontend && OPENUI_TELEMETRY_DISABLED=1 npm install && npm run build` (or `npm run dev`) to see your changes locally, and commit only your `frontend/src/` sources.
 - **Feature branches CI has not built** may carry a stale or missing `dist/`. Rebase onto recent `main`, or build locally.
 
 ### 3. Create a Feature Branch
@@ -1129,14 +1131,14 @@ tests not run (Markdown-only change)" when applicable.
 #### Frontend Build Errors
 
 ```bash
-# Ensure Node.js matches frontend/package.json: ^22.23.4 || ^24.22.1 || >=26.12.1
+# Ensure Node.js matches frontend/package.json: ^22.24.0 || ^24.24.0 || >=26.15.1
 # (the engines field in frontend/package.json is the source of truth)
 node --version
 
 # Clean install
 cd frontend
 rm -rf node_modules
-npm install
+OPENUI_TELEMETRY_DISABLED=1 npm install
 npm run build
 
 # Check for TypeScript errors

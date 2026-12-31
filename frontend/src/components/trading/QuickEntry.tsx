@@ -2,7 +2,7 @@
  * Quick entry on a chart: type a letter for the symbol search, a digit for the
  * interval box. See `lib/trading/quickEntry.ts` for which keys count.
  */
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useInsertionEffect, useRef, useState } from 'react'
 import {
   parseQuickInterval,
   type QuickEntryKind,
@@ -25,7 +25,11 @@ interface QuickEntryOptions {
  */
 export function useQuickEntry({ enabled, onStart }: QuickEntryOptions): void {
   const start = useRef(onStart)
-  start.current = onStart
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    start.current = onStart
+  })
   useEffect(() => {
     if (!enabled) return
     const onKey = (e: KeyboardEvent) => {
@@ -56,9 +60,11 @@ export function useSeedBuffer(
   onSettled: () => void
 ) {
   const type = useRef(onType)
-  type.current = onType
   const settled = useRef(onSettled)
-  settled.current = onSettled
+  useInsertionEffect(() => {
+    type.current = onType
+    settled.current = onSettled
+  })
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
@@ -125,9 +131,9 @@ export function QuickIntervalBox({
     <div
       role="dialog"
       aria-label="Change interval"
-      className="pointer-events-auto absolute left-1/2 top-1/3 z-40 w-60 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-lg border bg-popover p-3 shadow-xl"
+      className="pointer-events-auto absolute left-1/2 top-1/3 z-40 w-60 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-lg border border-line bg-overlay p-3 text-foreground shadow-overlay"
     >
-      <label htmlFor={id} className="mb-1.5 block text-xs font-medium text-muted-foreground">
+      <label htmlFor={id} className="mb-2 block text-xs font-medium text-text-2">
         Interval
       </label>
       <input
@@ -156,14 +162,15 @@ export function QuickIntervalBox({
           if (result.code === undefined) setError(result.error)
           else onApply(result.code)
         }}
-        className="h-8 w-full rounded border border-border bg-background px-2 text-sm tabular-nums outline-none focus:border-primary"
+        // An interval code is data, so the mono; the accent edge and the 2px
+        // ring outside it say where the keys go, as the app's fields do, and a
+        // refused code turns the edge to the loss tone.
+        className="h-8 w-full rounded-md border border-edge bg-raised px-[9px] font-mono text-sm text-foreground outline-none focus:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-invalid:border-loss"
       />
       <p
         id={`${id}-hint`}
         role={error ? 'alert' : undefined}
-        className={
-          error ? 'mt-1.5 text-xs text-destructive' : 'mt-1.5 text-xs text-muted-foreground'
-        }
+        className={error ? 'mt-2 text-xs text-loss' : 'mt-2 text-xs text-text-3'}
       >
         {error || 'Enter to apply: 5 is 5 minutes, or type 1h, D, W'}
       </p>

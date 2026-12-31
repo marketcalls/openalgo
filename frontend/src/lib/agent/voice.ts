@@ -713,6 +713,7 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
    */
   async function mint(offer: string): Promise<string> {
     const csrfToken = await fetchCSRFToken()
+    // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the body is read as text for both outcomes, then used as SDP only when response.ok; a failed status throws with the server's message
     const response = await fetch(`${API_BASE_URL}${AGENT_API_BASE}/voice/session`, {
       method: 'POST',
       credentials: 'include',
@@ -814,6 +815,7 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
         setState('listening')
         touchIdle()
       })
+      // react-doctor-disable-next-line react-doctor/postmessage-origin-risk -- this is the RTCDataChannel this code negotiated with the voice server, not a window message, so there is no other frame or origin to check
       events.addEventListener('message', (message: MessageEvent) => {
         if (typeof message.data === 'string') handleEvent(message.data)
       })

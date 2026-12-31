@@ -20,7 +20,7 @@
  */
 
 import { Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -64,16 +64,14 @@ import {
   titleFor,
   toAlertInput,
 } from '@/lib/trading/alertsModel'
+import { lineStroke24 } from '@/lib/trading/glyphs'
 import type { AlertsHandle } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
+import { FOCUS, HELP, MICRO } from './panels/panelStyles'
 
 /** A section heading. The four of them are what makes this read as a sentence. */
 function Section({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-      {children}
-    </div>
-  )
+  return <div className={MICRO}>{children}</div>
 }
 
 /** Every select in this dialog, so none of them can drift from the others. */
@@ -92,12 +90,12 @@ function Choice({
 }) {
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger className="h-9 w-full text-sm" aria-label={label}>
+      <SelectTrigger className="w-full" aria-label={label}>
         <SelectValue placeholder={label} />
       </SelectTrigger>
       <SelectContent>
         {options.length === 0 && (
-          <div className="px-2 py-1.5 text-xs text-muted-foreground">Nothing to choose yet.</div>
+          <div className="px-2 py-1.5 text-xs text-text-3">Nothing to choose yet.</div>
         )}
         {options.map((one) => (
           <SelectItem key={one.value} value={one.value} className="text-sm">
@@ -142,7 +140,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
     (alertId?: string): AlertDraft => {
       const existing = alertId ? handle?.alerts.list().find((one) => one.id === alertId) : undefined
       if (!handle) {
-        // No chart yet. The effect below only runs with a handle, so this is
+        // No chart yet. The seeding below only runs with a handle, so this is
         // unreachable in practice and typed rather than asserted.
         return draftFor({
           chart: { indicators: () => [], primaryBars: () => [], timezone: () => zone },
@@ -168,12 +166,22 @@ export function AlertsDialog({ handle, onClose }: Props) {
    * A new handle is a new opening, whether it came from the toolbar, from a
    * right-click on a study's plot, or from a row in the rail's list. The three
    * differ only in what the draft starts as, which `seed` already knows.
+   *
+   * Seeded while rendering, when the handle or `seed` differs from the last
+   * render's, rather than in an effect, which would first paint the previous
+   * opening's draft for a frame. `seed` only reads the chart.
    */
-  useEffect(() => {
-    if (!handle) return
-    setDraft(seed(handle.editAlertId))
-    setProblem(null)
-  }, [handle, seed])
+  const [seededFor, setSeededFor] = useState<{
+    handle: AlertsHandle | null
+    seed: typeof seed
+  } | null>(null)
+  if (seededFor === null || seededFor.handle !== handle || seededFor.seed !== seed) {
+    setSeededFor({ handle, seed })
+    if (handle) {
+      setDraft(seed(handle.editAlertId))
+      setProblem(null)
+    }
+  }
 
   const patch = (next: Partial<AlertDraft>) =>
     setDraft((previous) => (previous === null ? previous : { ...previous, ...next }))
@@ -219,14 +227,14 @@ export function AlertsDialog({ handle, onClose }: Props) {
       <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="text-base">{editing ? 'Edit alert' : 'Create alert'}</DialogTitle>
-          <DialogDescription className="text-xs">
+          <DialogDescription className="text-xs text-text-3">
             {handle?.symbol ? `${handle.symbol} on this chart` : 'This chart'}
           </DialogDescription>
         </DialogHeader>
 
         {draft === null ? (
           <div className="flex justify-center py-8">
-            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" strokeWidth={1.5} />
+            <Loader2 className="size-4 animate-spin text-text-3" strokeWidth={lineStroke24(16)} />
           </div>
         ) : (
           <div className="space-y-4">
@@ -322,7 +330,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
                     onChange={(event) => patch({ value: event.target.value })}
                     aria-label={isRangeCondition(draft.condition) ? 'Lower bound' : 'Value'}
                     placeholder={isRangeCondition(draft.condition) ? 'Lower' : 'Value'}
-                    className="h-9 text-sm"
+                    className="font-mono text-sm"
                   />
                   {isRangeCondition(draft.condition) && (
                     <Input
@@ -331,7 +339,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
                       onChange={(event) => patch({ upperValue: event.target.value })}
                       aria-label="Upper bound"
                       placeholder="Upper"
-                      className="h-9 text-sm"
+                      className="font-mono text-sm"
                     />
                   )}
                 </div>
@@ -362,7 +370,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
                   onChange={(policy) => patch({ policy: policy as AlertDraft['policy'] })}
                 />
               </div>
-              <p className="text-[11px] leading-snug text-muted-foreground">
+              <p className={HELP}>
                 {draft.policy === 'onBarClose'
                   ? 'Fires on a confirmed bar. A wick that is later revised will not fire it.'
                   : 'Fires the moment price touches, including on a wick that final history may not keep.'}
@@ -381,7 +389,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
                     patch({ expiresAt: checked === true ? defaultExpiry(zone) : '' })
                   }
                 />
-                <Label htmlFor="alert-expires" className="text-xs font-normal">
+                <Label htmlFor="alert-expires" className="text-xs font-normal text-foreground">
                   Expires
                 </Label>
                 <Input
@@ -391,10 +399,10 @@ export function AlertsDialog({ handle, onClose }: Props) {
                   disabled={draft.expiresAt === ''}
                   onChange={(event) => patch({ expiresAt: event.target.value })}
                   aria-label={`Expiry, ${zone}`}
-                  className="h-9 flex-1 text-sm"
+                  className="flex-1 font-mono text-sm"
                 />
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className={HELP}>
                 {draft.expiresAt === ''
                   ? 'Open-ended: this alert keeps watching until you remove it.'
                   : `Times are ${zone}, the same clock as the chart's axis.`}
@@ -410,16 +418,16 @@ export function AlertsDialog({ handle, onClose }: Props) {
                 onChange={(event) => patch({ title: event.target.value })}
                 placeholder={handle ? titleFor(draft, handle.chart, handle.symbol, handle.at) : ''}
                 aria-label="Alert name"
-                className="h-9 text-sm"
+                className="text-sm"
               />
               <Input
                 value={draft.message}
                 onChange={(event) => patch({ message: event.target.value })}
                 placeholder="Message (optional)"
                 aria-label="Message"
-                className="h-9 text-sm"
+                className="text-sm"
               />
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
+              <p className={HELP}>
                 A message can carry values filled in when it fires:{' '}
                 {ALERT_PLACEHOLDERS.slice(0, 5).map((one, index) => (
                   <span key={one.name}>
@@ -428,7 +436,10 @@ export function AlertsDialog({ handle, onClose }: Props) {
                       type="button"
                       title={one.means}
                       onClick={() => patch({ message: `${draft.message}{{${one.name}}}` })}
-                      className="rounded bg-muted px-1 font-mono text-[10px] hover:bg-accent hover:text-foreground"
+                      className={cn(
+                        'rounded-sm bg-raised px-1 font-mono text-xs text-text-2 transition-colors hover:bg-pressed hover:text-foreground',
+                        FOCUS
+                      )}
                     >
                       {`{{${one.name}}}`}
                     </button>
@@ -444,7 +455,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
                   checked={draft.enabled}
                   onCheckedChange={(checked) => patch({ enabled: checked === true })}
                 />
-                <Label htmlFor="alert-enabled" className="text-xs font-normal">
+                <Label htmlFor="alert-enabled" className="text-xs font-normal text-foreground">
                   Active as soon as it is saved
                 </Label>
               </div>
@@ -466,7 +477,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
                     />
                     <Label
                       htmlFor={`alert-deliver-${choice.key}`}
-                      className="text-xs font-normal"
+                      className="text-xs font-normal text-foreground"
                       title={choice.means}
                     >
                       {choice.label}
@@ -474,7 +485,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
                   </div>
                 ))}
               </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
+              <p className={HELP}>
                 Sound and the desktop notification reach you with the tab behind another window and
                 never leave this machine. Telegram, WhatsApp, Slack and Discord send the message
                 out, and each needs to be set up on its own page first.
@@ -482,7 +493,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
             </div>
 
             {problem !== null && (
-              <p role="alert" className="text-xs text-destructive">
+              <p role="alert" className="text-xs text-loss">
                 {problem}
               </p>
             )}

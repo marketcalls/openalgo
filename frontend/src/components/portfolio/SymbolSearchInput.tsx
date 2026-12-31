@@ -6,8 +6,9 @@
  * queries the instrument master as they type and returns a symbol that is
  * known to exist on the exchange they picked.
  */
-import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Search } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { chartinkApi } from '@/api/chartink'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -32,7 +33,13 @@ export function SymbolSearchInput({
   const box = useRef<HTMLDivElement>(null)
 
   // Follow the value when the parent changes it (Distribute Equally, presets).
-  useEffect(() => setQuery(value), [value])
+  // Adjusted during render rather than in an effect, so the box never shows
+  // the old text for a frame first.
+  const [followed, setFollowed] = useState(value)
+  if (value !== followed) {
+    setFollowed(value)
+    setQuery(value)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -60,7 +67,12 @@ export function SymbolSearchInput({
 
   return (
     <div ref={box} className={cn('relative', className)}>
+      <Search
+        aria-hidden="true"
+        className="text-text-3 pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+      />
       <Input
+        className="h-11 pl-8 font-mono md:h-9"
         value={query}
         placeholder={placeholder}
         onChange={(e) => {
@@ -80,12 +92,12 @@ export function SymbolSearchInput({
         onBlur={() => onSelect(query.trim().toUpperCase())}
       />
       {open && query.trim().length >= 2 && (
-        <div className="absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover shadow-lg">
+        <div className="bg-overlay border-line shadow-overlay absolute z-50 mt-1 max-h-64 w-full min-w-72 overflow-y-auto rounded-lg border p-[3px]">
           {isFetching && results.length === 0 && (
-            <div className="px-3 py-2 text-xs text-muted-foreground">Searching…</div>
+            <div className="text-text-2 px-2.5 py-2 text-xs">Searching…</div>
           )}
           {!isFetching && results.length === 0 && (
-            <div className="px-3 py-2 text-xs text-muted-foreground">
+            <div className="text-text-2 px-2.5 py-2 text-xs">
               Nothing on {exchange} matching “{query}”
             </div>
           )}
@@ -99,11 +111,11 @@ export function SymbolSearchInput({
                 e.preventDefault()
                 choose(r.symbol)
               }}
-              className="flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
+              className="hover:bg-raised flex min-h-11 w-full items-center gap-2 rounded-sm px-2.5 text-left text-sm md:min-h-9"
             >
-              <span className="font-medium">{r.symbol}</span>
-              <span className="truncate text-xs text-muted-foreground">{r.name}</span>
-              <span className="ml-auto text-[10px] text-muted-foreground">
+              <span className="text-foreground font-mono font-medium">{r.symbol}</span>
+              <span className="text-text-2 min-w-0 text-xs [overflow-wrap:anywhere]">{r.name}</span>
+              <span className="border-line text-text-2 ml-auto rounded-sm border px-1.5 font-mono text-xs">
                 {r.exchange}
               </span>
             </button>

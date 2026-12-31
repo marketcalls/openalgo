@@ -22,7 +22,10 @@ A "lock" is any ``with`` whose context expression mentions ``lock``
 
 Scanned: the code request threads run. Not scanned: ``websocket_proxy/`` and
 ``broker/*/streaming/``, which run in their own process or on their own
-thread (CLAUDE.md), plus ``test/`` and ``scripts/``.
+thread (CLAUDE.md), plus ``test/`` and ``scripts/``. Paths given on the
+command line that sit inside the repository are held to the same scope, so a
+run on the files a change touches agrees with the run on the whole tree; a
+path outside the repository is scanned as given.
 
 **Reviewed sites** live in ``scripts/gthread_check_then_act_reviewed.txt`` as
 ``path::qualname::target  # reason``, keyed by function rather than line
@@ -31,17 +34,21 @@ reported and never fails the gate. Two kinds are recorded: ``benign`` (safe
 as written, with the reason) and ``pending`` (a real hazard whose fix belongs
 to the named owner). An entry that no longer matches anything is reported
 as stale so it can be removed; ``--strict`` makes stale entries fail too.
+With paths, an entry is checked when it names a scanned file or a file that no
+longer exists. ``--stale`` scans only the files the reviewed list names.
 
 Exit status 1 when an unreviewed site is found, 0 otherwise.
 
 Usage:
-    uv run python scripts/gthread_check_then_act.py [--strict] [paths...]
+    uv run python scripts/gthread_check_then_act.py [--strict] [--quiet] [paths...]
+    uv run python scripts/gthread_check_then_act.py --stale
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import fnmatch
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,6 +81,22 @@ EXEMPT_TOP = {"websocket_proxy", "test", "scripts"}
 EXEMPT_ANY = {"streaming", "__pycache__"}
 
 CONTAINER_CALLS = {"dict", "set", "defaultdict", "OrderedDict", "WeakValueDictionary"}
+
+ADVICE = {
+    "lazy-global": (
+        "two threads can both see it unset and both build it. Build it once with "
+        "utils.lazy.LazyInit, or check again inside `with <lock>:` before assigning."
+    ),
+    "container": (
+        "two threads can both miss and both write. Use LockedTTLCache.get_or_load for a "
+        "cache, dict.setdefault for insert-if-absent, KeyedLocks for per-key work, or hold "
+        "one lock across the check and the write."
+    ),
+    "guard-augassign": (
+        "two threads can both pass the check and both change the value (a double debit). "
+        "Hold one lock across the check and the change, as a compare-and-set."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -320,6 +343,26 @@ class _Scanner(ast.NodeVisitor):
             )
 
 
+def in_scope(rel: str) -> bool:
+    """Whether the tree scan covers ``rel``, a repository-relative posix path."""
+    parts = rel.split("/")
+    if not rel.endswith(".py") or parts[0] in EXEMPT_TOP or EXEMPT_ANY & set(parts[:-1]):
+        return False
+    for root in DEFAULT_ROOTS:
+        depth = root.count("/") + 1
+        head = "/".join(parts[:depth])
+        if fnmatch.fnmatchcase(head, root) and (len(parts) > depth or rel == root):
+            return True
+    return False
+
+
+def _relative(path: Path) -> str | None:
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return None
+
+
 def _files(roots: list[str]) -> list[Path]:
     files: list[Path] = []
     for root in roots:
@@ -328,16 +371,45 @@ def _files(roots: list[str]) -> list[Path]:
                 files.append(match)
             elif match.is_dir():
                 files.extend(sorted(match.rglob("*.py")))
-    unique = []
-    seen = set()
+    unique: dict[str, Path] = {}
     for path in files:
         rel = path.relative_to(ROOT).as_posix()
-        parts = rel.split("/")
-        if rel in seen or parts[0] in EXEMPT_TOP or EXEMPT_ANY & set(parts[:-1]):
-            continue
-        seen.add(rel)
-        unique.append(path)
-    return unique
+        if in_scope(rel):
+            unique.setdefault(rel, path)
+    return list(unique.values())
+
+
+def files_for(paths: list[str]) -> list[Path]:
+    """The files to scan for ``paths``: in-scope ones inside the repo, all outside it."""
+    files: list[Path] = []
+    for raw in paths:
+        path = Path(raw).resolve()
+        if path.is_dir():
+            candidates = sorted(path.rglob("*.py"))
+        elif path.is_file() and path.suffix == ".py":
+            candidates = [path]
+        else:
+            candidates = []
+        for candidate in candidates:
+            rel = _relative(candidate)
+            if rel is None or in_scope(rel):
+                files.append(candidate)
+    return list(dict.fromkeys(files))
+
+
+def listed_files(allowlist: dict[str, str]) -> list[Path]:
+    """The existing files the reviewed list names that the tree scan would read.
+
+    An entry for a file outside the scope matches nothing in the tree scan, so
+    it is stale here too.
+    """
+    named = dict.fromkeys(ROOT / key.split("::", 1)[0] for key in allowlist)
+    files = []
+    for path in named:
+        rel = _relative(path)
+        if path.is_file() and (rel is None or in_scope(rel)):
+            files.append(path)
+    return files
 
 
 def scan_file(path: Path, display: str | None = None) -> list[Hit]:
@@ -364,53 +436,95 @@ def load_allowlist(path: Path) -> dict[str, str]:
     return entries
 
 
+def stale_entries(
+    allowlist: dict[str, str], hits: list[Hit], scanned: set[str], whole_tree: bool
+) -> list[str]:
+    """Entries that match no site, among those this run can judge.
+
+    A run over the whole tree judges every entry. A run over some files judges
+    the entries that name one of them, and any entry whose file is gone.
+    """
+    matched = {hit.key for hit in hits}
+    stale = []
+    for key in allowlist:
+        path = key.split("::", 1)[0]
+        judged = whole_tree or path in scanned or not (ROOT / path).is_file()
+        if judged and key not in matched:
+            stale.append(key)
+    return sorted(stale)
+
+
+def _report_unreviewed(unreviewed: list[Hit], allowlist_name: str) -> None:
+    print(f"\nFAIL: {len(unreviewed)} unreviewed check-then-act site(s).")
+    for hit in sorted(unreviewed, key=lambda h: (h.path, h.line)):
+        print(f"\n  {hit.path}:{hit.line}  {hit.qualname}  {hit.rule} {hit.target}")
+        print(f"    Why: {ADVICE[hit.rule]}")
+        print(
+            f"    Safe as written? Add this line to scripts/{allowlist_name}, with the reason:\n"
+            f"      {hit.key}  # benign: <why no two threads can interleave here>"
+        )
+    print("\nThe gthread skill (.claude/skills/gthread/SKILL.md) shows each fix and how to review.")
+
+
+def _report_stale(stale: list[str], allowlist_name: str) -> None:
+    print(f"\n{len(stale)} allowlist entr{'y' if len(stale) == 1 else 'ies'} no longer match:")
+    for key in stale:
+        print(f"  STALE {key}")
+    print(f"Remove each from scripts/{allowlist_name}, or re-key it to the function it moved to.")
+
+
+def _targets(args: argparse.Namespace, allowlist: dict[str, str]) -> list[Path]:
+    if args.stale:
+        return listed_files(allowlist)
+    if args.paths:
+        return files_for(args.paths)
+    return _files(list(DEFAULT_ROOTS))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("paths", nargs="*", help="files or folders (default: request-path code)")
     parser.add_argument("--allowlist", default=str(ALLOWLIST))
     parser.add_argument("--strict", action="store_true", help="fail on stale allowlist entries")
+    parser.add_argument("--quiet", action="store_true", help="print only what fails")
+    parser.add_argument(
+        "--stale", action="store_true", help="only check the reviewed list for stale entries"
+    )
     args = parser.parse_args(argv)
-
-    if args.paths:
-        files = []
-        for raw in args.paths:
-            path = Path(raw).resolve()
-            files.extend([path] if path.is_file() else sorted(path.rglob("*.py")))
-    else:
-        files = _files(list(DEFAULT_ROOTS))
-
-    hits: list[Hit] = []
-    for path in files:
-        try:
-            display = path.relative_to(ROOT).as_posix()
-        except ValueError:
-            display = path.as_posix()
-        hits.extend(scan_file(path, display))
+    allowlist_name = Path(args.allowlist).name
 
     allowlist = load_allowlist(Path(args.allowlist))
-    matched = {hit.key for hit in hits}
-    unreviewed = [hit for hit in hits if hit.key not in allowlist]
-    stale = sorted(key for key in allowlist if key not in matched)
+    files = _targets(args, allowlist)
+    hits: list[Hit] = []
+    scanned: set[str] = set()
+    for path in files:
+        display = _relative(path) or path.as_posix()
+        scanned.add(display)
+        hits.extend(scan_file(path, display))
+    stale = stale_entries(allowlist, hits, scanned, whole_tree=args.stale or not args.paths)
 
+    if args.stale:
+        print(f"check-then-act reviewed list: {len(allowlist)} entries, {len(stale)} stale")
+        if stale:
+            _report_stale(stale, allowlist_name)
+        return 1 if stale else 0
+
+    unreviewed = [hit for hit in hits if hit.key not in allowlist]
     print(
         f"check-then-act: {len(files)} files, {len(hits)} sites, "
         f"{len(hits) - len(unreviewed)} reviewed, {len(unreviewed)} unreviewed"
     )
-    for hit in sorted(hits, key=lambda h: (h.path, h.line)):
-        note = allowlist.get(hit.key)
-        state = "REVIEWED  " if note is not None else "UNREVIEWED"
-        print(f"  {state} {hit.path}:{hit.line}  {hit.qualname}  {hit.rule} {hit.target}")
-        if note:
-            print(f"             {note}")
+    if not args.quiet:
+        for hit in sorted(hits, key=lambda h: (h.path, h.line)):
+            note = allowlist.get(hit.key)
+            state = "REVIEWED  " if note is not None else "UNREVIEWED"
+            print(f"  {state} {hit.path}:{hit.line}  {hit.qualname}  {hit.rule} {hit.target}")
+            if note:
+                print(f"             {note}")
     if stale:
-        print(f"\n{len(stale)} allowlist entr{'y' if len(stale) == 1 else 'ies'} no longer match:")
-        for key in stale:
-            print(f"  STALE {key}")
+        _report_stale(stale, allowlist_name)
     if unreviewed:
-        print(
-            f"\nFAIL: {len(unreviewed)} unreviewed check-then-act site(s). Put a lock around "
-            f"the check and the write, or record a reason in {Path(args.allowlist).name}."
-        )
+        _report_unreviewed(unreviewed, allowlist_name)
         return 1
     if stale and args.strict:
         print("\nFAIL: stale allowlist entries (--strict).")

@@ -43,6 +43,7 @@ BROKER_DISPLAY_NAMES = {
     "aliceblue": "Alice Blue",
     "angel": "Angel One",
     "arrow": "Arrow",
+    "coindcx": "CoinDCX",
     "compositedge": "CompositEdge",
     "definedge": "Definedge",
     "deltaexchange": "Delta Exchange",
@@ -170,13 +171,21 @@ class PositionReadError(Exception):
         super().__init__(position_read_failed_message(broker))
 
 
+class PositionBookUnreadable(Exception):
+    """The broker answered a positions read with a failure, not with a book.
+
+    Raised by a plugin's ``map_position_data``. ``str()`` is the sentence shown
+    to the trader, and the plugin has already logged the reason.
+    """
+
+
 def broker_display_name(broker: str) -> str:
     """Return the name a trader knows the broker by."""
     return BROKER_DISPLAY_NAMES.get(broker, broker)
 
 
 def position_read_failed_message(broker: str) -> str:
-    """Return the sentence a trader reads when a smart order is refused."""
+    """Return the sentence a trader reads when a smart order or Close all is refused."""
     return (
         f"OpenAlgo could not read your open position from {broker_display_name(broker)}, "
         "so no order was sent. Check your positions and try again."
@@ -244,7 +253,7 @@ def read_position_book(
     is_ok: Callable[[Any], bool],
     is_empty: Callable[[Any], bool] | None = None,
 ) -> Any:
-    """Fetch a broker's position book for a smart order, or raise.
+    """Fetch the position book an order is about to be sized from, or raise.
 
     Args:
         broker: The plugin name, for example ``"zerodha"``.
@@ -273,7 +282,7 @@ def read_position_book(
         # into a failed read would lose both. Never raised under eventlet.
         raise
     except Exception as exc:
-        logger.exception(f"{name} position book could not be read for a smart order")
+        logger.exception(f"{name} position book could not be read, no order sent")
         raise PositionReadError(broker, f"{type(exc).__name__}: {exc}") from exc
 
     try:
@@ -298,7 +307,7 @@ def read_position_book(
             return response
 
     detail = _preview(response)
-    logger.error(f"{name} position book read failed, smart order refused. Response: {detail}")
+    logger.error(f"{name} position book read failed, no order sent. Response: {detail}")
     raise PositionReadError(broker, detail)
 
 

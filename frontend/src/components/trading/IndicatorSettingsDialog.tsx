@@ -28,17 +28,42 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
+import { Button } from '@/components/ui/button'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { numberProblem, pickedPrice } from '@/lib/trading/inputValidation'
 import { isScriptInstance } from '@/lib/trading/openscriptFiles'
 import { scriptIntervalChoices } from '@/lib/trading/openscriptIntervals'
 import type { IndicatorField, IndicatorSettingsRequest, InputPick } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
+import {
+  BODY,
+  FIELD,
+  FOOTER,
+  FOOTER_ACTIONS,
+  FORM_COLUMNS,
+  HEADER,
+  MICRO,
+  PANEL,
+  SCRIM,
+  SCRIM_BARE,
+  SWATCH,
+  TAB_RULE,
+  TAB_STRIP,
+  TITLE,
+  TOUCH,
+  TOUCH_BUTTON,
+  tabClass,
+} from './dialogs/dialogLook'
 import { PlotStyleRow } from './PlotStyleRow'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { TickBox } from './TickBox'
 
 type BarSource = NonNullable<IndicatorSettingsRequest['barSource']>
@@ -121,9 +146,33 @@ const TEXT_PLACEHOLDER: Record<string, string | undefined> = {
   time: 'YYYY-MM-DD HH:MM',
 }
 
-/** Shared control chrome — compact, flat, dark-first. */
-export const CONTROL =
-  'h-7 rounded border border-border bg-background px-2 text-[13px] text-foreground outline-none transition-colors focus:border-primary'
+/** Input types drawn by a control of their own rather than the number box. */
+const NOT_NUMBER = new Set(['boolean', 'color', 'source', 'select', 'interval', ...TEXT_TYPES])
+
+/**
+ * Below 768, where a number box is too narrow for its carets side by side
+ * and the places its figure needs, the carets stack, each 44 wide. A study's
+ * own number needs seven places, more than any built-in study starts with;
+ * a price or a bar time beside Pick needs ten, as many as an epoch second
+ * has. The box is the container the carets measure. Two sets, because each
+ * class has to be written out whole.
+ */
+const STACK_UNDER = {
+  number: {
+    pair: 'max-md:@max-[11rem]:flex-col',
+    rule: 'max-md:@max-[11rem]:h-px max-md:@max-[11rem]:w-auto',
+    button: 'max-md:@max-[11rem]:flex-1',
+    up: 'max-md:@max-[11rem]:rounded-tr-[5px]',
+    down: 'max-md:@max-[11rem]:rounded-tr-none',
+  },
+  pick: {
+    pair: 'max-md:@max-[13rem]:flex-col',
+    rule: 'max-md:@max-[13rem]:h-px max-md:@max-[13rem]:w-auto',
+    button: 'max-md:@max-[13rem]:flex-1',
+    up: 'max-md:@max-[13rem]:rounded-tr-[5px]',
+    down: 'max-md:@max-[13rem]:rounded-tr-none',
+  },
+}
 
 export function IndicatorSettingsDialog({
   req,
@@ -139,7 +188,11 @@ export function IndicatorSettingsDialog({
     null
   )
   const pickingRef = useRef(picking)
-  pickingRef.current = picking
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    pickingRef.current = picking
+  })
   // A form closed mid-pick takes the pick with it.
   useEffect(() => () => pickingRef.current?.cancel(), [])
   const [barSource, setBarSource] = useState<BarSource | undefined>(undefined)
@@ -174,6 +227,9 @@ export function IndicatorSettingsDialog({
     setTab(req && req.inputs.length === 0 && req.barSource === undefined ? 'style' : 'inputs')
   }, [req, normalise])
 
+  // Escape calls the newest `onClose` without the listener being added again
+  // each time a parent passes a new one.
+  const close = useEffectEvent(onClose)
   // Attached before the form is painted. The form mounts on its first opening,
   // and a passive effect can run after the first paint, so an Escape pressed
   // the moment the form appeared went unheard.
@@ -183,11 +239,11 @@ export function IndicatorSettingsDialog({
       if (e.key !== 'Escape') return
       // Escape while picking puts the form back rather than closing it.
       if (pickingRef.current) pickingRef.current.cancel()
-      else onClose()
+      else close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [req, onClose])
+  }, [req])
 
   const fields: SettingsFieldShape[] = useMemo(() => {
     if (!req) return []
@@ -246,84 +302,55 @@ export function IndicatorSettingsDialog({
 
   return (
     <div
-      className={cn(
-        'absolute inset-0 z-40 flex items-center justify-center',
-        picking ? 'pointer-events-none' : 'bg-black/50'
-      )}
+      className={picking ? cn(SCRIM_BARE, 'pointer-events-none') : SCRIM}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="presentation"
     >
       {picking && (
-        <output className="pointer-events-auto absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs shadow-lg">
+        <output className="pointer-events-auto absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-overlay py-1.5 pr-1.5 pl-3 text-xs leading-4 text-foreground shadow-overlay">
           <span>
             Click the chart to pick the {picking.kind} for{' '}
-            <span className="font-medium">{picking.label}</span>
+            <span className="font-semibold">{picking.label}</span>
           </span>
-          <button
-            type="button"
-            className="rounded border border-border px-2 py-1 hover:bg-accent"
-            onClick={() => picking.cancel()}
-          >
+          <Button type="button" variant="outline" size="xs" onClick={() => picking.cancel()}>
             Cancel
-          </button>
+          </Button>
         </output>
       )}
-      <div
-        className={cn(
-          'flex max-h-[92%] w-[340px] flex-col rounded-lg border bg-popover shadow-2xl',
-          picking && 'invisible'
-        )}
-      >
+      <div className={cn(PANEL, 'w-[340px]', picking && 'invisible')}>
         {/* Title */}
-        <div className="flex items-center justify-between px-4 pb-2 pt-3">
-          <h3 className="text-[15px] font-semibold tracking-tight">{req.name}</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="-mr-1 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+        <div className={HEADER}>
+          <h3 className={TITLE}>{req.name}</h3>
+          <CloseButton onClick={onClose} />
         </div>
 
-        {/* Tabs — underlined active, like a charting package's settings sheet */}
-        <div className="flex gap-4 border-b px-4">
-          {tabs.map((t) => (
-            <button
-              type="button"
-              key={t.key}
-              disabled={t.n === 0}
-              onClick={() => setTab(t.key)}
-              className={cn(
-                '-mb-px border-b-2 pb-2 text-[13px] transition-colors',
-                t.n === 0 && 'cursor-not-allowed opacity-40',
-                tab === t.key
-                  ? 'border-primary text-foreground'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
+        {/* Tabs: the current one carries the accent rule. A tab with nothing
+            to set stays in the row, disabled. */}
+        <div className={TAB_RULE}>
+          <div className={TAB_STRIP}>
+            {tabs.map((t) => (
+              <button
+                type="button"
+                key={t.key}
+                disabled={t.n === 0}
+                onClick={() => setTab(t.key)}
+                className={cn(
+                  tabClass(tab === t.key),
+                  t.n === 0 && 'cursor-not-allowed opacity-50 hover:text-text-2'
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Fields */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className={BODY}>
           {tab === 'style' ? (
             // One row per plot — the generated style inputs are flat, but each
             // carries its plot title as `group`, so they regroup cleanly.
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-3">
               {groupsOf(fields).map(([title, group]) => (
                 <PlotStyleRow
                   key={title}
@@ -335,7 +362,7 @@ export function IndicatorSettingsDialog({
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-[minmax(0,1fr)_150px] items-center gap-x-5 gap-y-3">
+            <div className={cn(FORM_COLUMNS, 'gap-y-3')}>
               {barSource !== undefined && (
                 <SettingsField
                   field={BAR_SOURCE_FIELD}
@@ -347,9 +374,7 @@ export function IndicatorSettingsDialog({
               {inputGroupsOf(fields).map(([heading, group]) => (
                 <Fragment key={heading}>
                   {heading !== '' && (
-                    <h4 className="col-span-2 pt-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {heading}
-                    </h4>
+                    <h4 className={cn(MICRO, 'col-span-2 pt-2 first:pt-0')}>{heading}</h4>
                   )}
                   {group.map((f) => (
                     <SettingsField
@@ -366,37 +391,28 @@ export function IndicatorSettingsDialog({
             </div>
           )}
           {fields.length === 0 && (tab === 'style' || barSource === undefined) && (
-            <p className="py-3 text-[13px] text-muted-foreground">Nothing to configure here.</p>
+            <p className="py-3 text-sm text-text-2">Nothing to configure here.</p>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between gap-2 border-t px-4 py-2.5">
-          <button
+        {/* Footer: Defaults at the left, Cancel and Ok at the right. */}
+        <div className={FOOTER}>
+          <Button
             type="button"
+            variant="outline"
             onClick={() => void reset()}
-            className="flex items-center gap-2 rounded border border-foreground/25 px-2.5 py-1 text-[13px] text-muted-foreground transition-colors hover:border-foreground/50 hover:text-foreground"
+            className={cn('pr-[9px] text-text-2 hover:text-foreground', TOUCH_BUTTON)}
           >
             Defaults
-            <svg viewBox="0 0 10 10" className="h-2.5 w-2.5 opacity-70" aria-hidden="true">
-              <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth={1.4} />
-            </svg>
-          </button>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded border border-foreground/25 px-3.5 py-1 text-[13px] transition-colors hover:border-foreground/50 hover:bg-accent"
-            >
+            <ChromeIcon id="chevron-down" className="text-text-3" />
+          </Button>
+          <div className={FOOTER_ACTIONS}>
+            <Button type="button" variant="outline" onClick={onClose} className={TOUCH_BUTTON}>
               Cancel
-            </button>
-            <button
-              type="button"
-              onClick={apply}
-              className="rounded bg-foreground px-5 py-1 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
-            >
+            </Button>
+            <Button type="button" onClick={apply} className={TOUCH_BUTTON}>
               Ok
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -449,6 +465,7 @@ export function SettingsField({
   value,
   onChange,
   onPick,
+  lane = false,
 }: {
   field: SettingsFieldShape
   id: string
@@ -456,9 +473,34 @@ export function SettingsField({
   onChange(v: unknown): void
   /** Offer a Pick button that fills this input from a click on the chart. */
   onPick?: () => void
+  /**
+   * Draw a yes/no setting as its checkbox ahead of the label, and indent
+   * every other label by the checkbox's lane so the labels line up. The
+   * chart settings form does this; a study's form keeps the label first.
+   */
+  lane?: boolean
 }) {
+  const off = !!field.unavailable
+  // Below 768 a row with carets or a Pick button puts its label on a line of
+  // its own, and the control takes the form's width. The carets are then two
+  // 44 targets side by side, and the figure keeps room to read: beside the
+  // label a phone panel leaves the control 120, and the pair alone takes 90.
+  const ownLine = !!onPick || !NOT_NUMBER.has(field.type)
   const label = (
-    <label htmlFor={id} title={field.unavailable} className="text-[13px] text-muted-foreground">
+    <label
+      htmlFor={id}
+      title={field.unavailable}
+      className={cn(
+        'min-w-0 text-sm leading-5',
+        off ? 'text-text-3' : 'text-foreground',
+        // Wraps rather than cuts: two inputs can share their first words
+        // ("Look Back Period ..."), and only the rest tells them apart.
+        'break-words',
+        lane && field.type !== 'boolean' && 'pl-6',
+        // 4 above its control whatever the form's row gap, as the notes sit.
+        ownLine && (lane ? 'max-md:col-span-2 max-md:-mb-1' : 'max-md:col-span-2 max-md:-mb-2')
+      )}
+    >
       {field.label}
     </label>
   )
@@ -470,50 +512,62 @@ export function SettingsField({
   const problem = numberProblem(field, value)
   const errorId = problem ? `${id}-error` : undefined
   const describedBy = [helpId, errorId].filter(Boolean).join(' ') || undefined
+  // The note rows sit 4 under their row, whatever the form's row gap.
+  const note = cn('col-span-2 text-xs leading-4', lane ? '-mt-1 pl-6' : '-mt-2')
   const pick = onPick ? (
     <button
       type="button"
       onClick={onPick}
-      disabled={!!field.unavailable}
+      disabled={off}
       aria-label={`Pick ${field.label} on the chart`}
-      className="h-7 shrink-0 rounded border border-border px-1.5 text-[11px] text-muted-foreground transition-colors hover:border-primary hover:text-foreground disabled:opacity-40"
+      className="h-7 shrink-0 rounded-md border border-edge px-[7px] text-xs leading-4 font-medium text-text-2 transition-colors duration-120 hover:border-text-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 max-md:h-11 max-md:min-w-11"
     >
       Pick
     </button>
   ) : null
+  const notes = (
+    <>
+      {field.tooltip && (
+        <p id={helpId} className={cn(note, lane ? 'text-text-3' : 'text-text-2')}>
+          {field.tooltip}
+        </p>
+      )}
+      {problem && (
+        <p id={errorId} aria-live="polite" className={cn(note, 'text-loss')}>
+          {problem}
+        </p>
+      )}
+    </>
+  )
   const row = (control: ReactNode) => (
     <>
       {label}
       {pick ? (
-        <div className="flex w-full min-w-0 items-center gap-1">
+        <div className="flex w-full min-w-0 items-center gap-1 max-md:col-span-2">
           {control}
           {pick}
         </div>
       ) : (
         control
       )}
-      {field.tooltip && (
-        <p id={helpId} className="col-span-2 -mt-2 text-[11px] leading-snug text-muted-foreground">
-          {field.tooltip}
-        </p>
-      )}
-      {problem && (
-        <p id={errorId} aria-live="polite" className="col-span-2 -mt-2 text-[11px] text-destructive">
-          {problem}
-        </p>
-      )}
+      {notes}
     </>
   )
 
   if (field.type === 'boolean') {
-    return row(
-      <TickBox
-        id={id}
-        checked={value === true}
-        onChange={onChange}
-        disabled={!!field.unavailable}
-      />
-    )
+    const box = <TickBox id={id} checked={value === true} onChange={onChange} disabled={off} />
+    if (lane) {
+      return (
+        <>
+          <div className={cn('col-span-2 flex min-h-7 items-center gap-2', TOUCH)}>
+            {box}
+            {label}
+          </div>
+          {notes}
+        </>
+      )
+    }
+    return row(box)
   }
 
   if (field.type === 'color') {
@@ -523,7 +577,7 @@ export function SettingsField({
         <input
           id={id}
           type="color"
-          disabled={!!field.unavailable}
+          disabled={off}
           value={v}
           onChange={(e) => onChange(e.target.value)}
           aria-label={field.label}
@@ -531,7 +585,7 @@ export function SettingsField({
           // A colour control is a swatch, not a bar: square and small enough
           // that a column of them reads as a palette rather than as blocks.
           // Native swatch chrome is bulky, so it is clipped to a flat chip.
-          className="h-[26px] w-[26px] cursor-pointer rounded-md border border-border bg-transparent p-0 [&::-moz-color-swatch]:rounded [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-[3px] [&::-webkit-color-swatch]:rounded [&::-webkit-color-swatch]:border-0"
+          className={SWATCH}
         />
       </div>
     )
@@ -553,14 +607,14 @@ export function SettingsField({
             value: o,
           }))
     return row(
-      <div className="relative w-full">
+      <SelectFrame className="w-full">
         <select
           id={id}
-          disabled={!!field.unavailable}
+          disabled={off}
           value={String(value ?? '')}
           onChange={(e) => onChange(e.target.value)}
           aria-describedby={helpId}
-          className={cn(CONTROL, 'w-full appearance-none pr-7')}
+          className={cn(FIELD, FRAMED_SELECT, 'cursor-pointer truncate')}
         >
           {opts.map((o) => (
             <option key={o.value} value={o.value}>
@@ -568,14 +622,7 @@ export function SettingsField({
             </option>
           ))}
         </select>
-        <svg
-          viewBox="0 0 10 10"
-          className="pointer-events-none absolute right-2 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-muted-foreground"
-          aria-hidden="true"
-        >
-          <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth={1.5} />
-        </svg>
-      </div>
+      </SelectFrame>
     )
   }
 
@@ -587,12 +634,12 @@ export function SettingsField({
       <input
         id={id}
         type="text"
-        disabled={!!field.unavailable}
+        disabled={off}
         value={typeof value === 'string' ? value : ''}
         onChange={(e) => onChange(e.target.value)}
         placeholder={TEXT_PLACEHOLDER[field.type]}
         aria-describedby={helpId}
-        className={cn(CONTROL, 'w-full min-w-0')}
+        className={cn(FIELD, 'w-full min-w-0 font-mono')}
       />
     )
   }
@@ -609,18 +656,34 @@ export function SettingsField({
     // value never drifts into 1.4000000000000001.
     onChange(Number(clamped.toFixed(String(step).split('.')[1]?.length ?? 0)))
   }
+  // Below 768 the carets sit side by side after the figure, in DOM order, so
+  // the screen reads as focus moves. Each is 44 wide and as tall as the box,
+  // and reaches over the box's hairlines to a 44 target. The box stops
+  // clipping for that, so the carets round their own corners.
+  const stack = pick ? STACK_UNDER.pick : STACK_UNDER.number
+  const stepButton = cn(
+    'flex w-5 flex-1 items-center justify-center text-text-2 transition-colors duration-120 hover:bg-pressed hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 max-md:relative max-md:w-11 max-md:flex-none max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-px',
+    stack.button
+  )
   return row(
     <div
       className={cn(
-        CONTROL,
-        'flex w-full min-w-0 items-center gap-1 p-0 pl-2',
-        problem && 'border-destructive'
+        FIELD,
+        // The box takes the field's look and its focus outline; the input in
+        // it draws nothing of its own. FIELD's outline is keyed to the box's
+        // own focus, which a div never has, so the box draws it while the
+        // input inside has the keyboard.
+        'flex w-full min-w-0 items-stretch overflow-hidden p-0 focus-within:border-brand has-[input:focus-visible]:outline-solid has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring',
+        '@container max-md:overflow-visible',
+        // A row with Pick spans the form through the wrapper that holds both.
+        !pick && 'max-md:col-span-2',
+        problem && 'border-loss focus-within:border-loss'
       )}
     >
       <input
         id={id}
         type="number"
-        disabled={!!field.unavailable}
+        disabled={off}
         value={typeof value === 'number' || typeof value === 'string' ? String(value) : ''}
         min={field.min}
         max={field.max}
@@ -630,30 +693,32 @@ export function SettingsField({
         aria-invalid={problem ? true : undefined}
         // The native spinner is a bright, oversized chrome control; ours
         // matches the theme and is always visible.
-        className="w-full min-w-0 bg-transparent text-[13px] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        className="w-full min-w-0 bg-transparent px-[7px] text-right font-mono text-xs tabular-nums text-foreground outline-none max-md:text-base [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
-      <span className="flex h-full flex-col justify-center border-l border-border">
+      <span
+        className={cn('flex shrink-0 flex-col border-l border-line max-md:flex-row', stack.pair)}
+      >
         <button
           type="button"
           aria-label="Increase"
-          disabled={!!field.unavailable}
+          disabled={off}
           onClick={() => nudge(1)}
-          className="flex h-3 w-5 items-center justify-center text-muted-foreground hover:text-foreground"
+          className={cn(stepButton, stack.up)}
         >
-          <svg viewBox="0 0 10 6" className="h-1.5 w-2.5" aria-hidden="true">
-            <path d="M1 5 5 1.5 9 5" fill="none" stroke="currentColor" strokeWidth={1.6} />
-          </svg>
+          <ChromeIcon id="chevron-up" size={12} className="size-3" />
         </button>
+        <span
+          aria-hidden="true"
+          className={cn('h-px bg-line max-md:h-auto max-md:w-px', stack.rule)}
+        />
         <button
           type="button"
           aria-label="Decrease"
-          disabled={!!field.unavailable}
+          disabled={off}
           onClick={() => nudge(-1)}
-          className="flex h-3 w-5 items-center justify-center text-muted-foreground hover:text-foreground"
+          className={cn(stepButton, 'max-md:rounded-r-[5px]', stack.down)}
         >
-          <svg viewBox="0 0 10 6" className="h-1.5 w-2.5" aria-hidden="true">
-            <path d="M1 1 5 4.5 9 1" fill="none" stroke="currentColor" strokeWidth={1.6} />
-          </svg>
+          <ChromeIcon id="chevron-down" size={12} className="size-3" />
         </button>
       </span>
     </div>

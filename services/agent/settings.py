@@ -115,6 +115,24 @@ KEY_VOICE_IDLE_TIMEOUT_SECONDS = "voice_idle_timeout_seconds"
 
 # The external data servers in services/agent/mcp/registry.py, reached over MCP.
 KEY_MCP_ENABLED = "mcp_enabled"
+# A short message with nothing to act on goes to the provider's quick model.
+KEY_QUICK_MODEL = "quick_model"
+# The model row that answers an engine chat while its engine cannot; 0 is off.
+KEY_BACKUP_MODEL_ID = "backup_model_id"
+# US dollars that API models billed per token may spend in one IST calendar month.
+KEY_MONTHLY_SPEND_LIMIT_USD = "monthly_spend_limit_usd"
+# Whether a model reads finished chats for lasting facts the trader stated about themselves.
+KEY_MEMORY_NOTICE = "memory_notice"
+# Whether a chat shows each answer's tokens and cost, and the conversation's total.
+KEY_SHOW_USAGE = "show_usage"
+# Whether an engine whose program updated is safety-tested again without the trader.
+KEY_ENGINE_RETEST = "engine_retest"
+# What Enter does with a message sent while a bot works: steer it in, or queue it.
+KEY_FOLLOW_UP_DEFAULT = "follow_up_default"
+# Whether a chat shows each tool call a turn made, and its reasoning, as steps.
+KEY_SHOW_TOOL_CALLS = "show_tool_calls"
+# Whether the trader's own messages are drawn in the answering bot's colour.
+KEY_COLOR_USER_BUBBLES = "color_user_bubbles"
 
 
 @dataclass(frozen=True)
@@ -214,6 +232,21 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # A key-value row, so an existing install needs no migration and simply
         # reads the default until the operator turns it off.
         KEY_MCP_ENABLED: _Field("bool", True),
+        KEY_QUICK_MODEL: _Field("bool", False),
+        KEY_BACKUP_MODEL_ID: _Field("int", 0, minimum=0),
+        # Zero is no limit, the default: a fresh install has spent nothing and
+        # the operator has said nothing about a budget.
+        KEY_MONTHLY_SPEND_LIMIT_USD: _Field("money", Decimal("0"), minimum=Decimal("0")),
+        # Off by default: it is a model call the trader did not ask for, billed
+        # like an answer.
+        KEY_MEMORY_NOTICE: _Field("bool", False),
+        KEY_SHOW_USAGE: _Field("bool", False),
+        # On by default: it runs the Test the trader would otherwise press, on
+        # the same sign-in, and only for an engine that already passed it.
+        KEY_ENGINE_RETEST: _Field("bool", True),
+        KEY_FOLLOW_UP_DEFAULT: _Field("enum", "steer", choices=frozenset({"steer", "queue"})),
+        KEY_SHOW_TOOL_CALLS: _Field("bool", False),
+        KEY_COLOR_USER_BUBBLES: _Field("bool", True),
     }
 )
 
@@ -643,6 +676,18 @@ def get_default_reasoning_effort(*, fresh: bool = False) -> str:
     return str(_typed(_load_all(fresh=fresh), KEY_DEFAULT_REASONING_EFFORT))
 
 
+def get_follow_up_default(*, fresh: bool = False) -> str:
+    """What a message sent while a bot works does when the sender did not say.
+
+    Args:
+        fresh: Read past the cache.
+
+    Returns:
+        ``steer`` or ``queue``.
+    """
+    return str(_typed(_load_all(fresh=fresh), KEY_FOLLOW_UP_DEFAULT))
+
+
 def get_max_orders_per_session(*, fresh: bool = True) -> int:
     """How many orders one agent session may claim.
 
@@ -731,6 +776,23 @@ def get_all(*, fresh: bool = False) -> dict[str, Any]:
         str(payload[KEY_SYSTEM_PROMPT_OVERRIDE] or "").strip() or None
     )
     return payload
+
+
+def checked_value(key: str, raw: Any) -> Any:
+    """``raw`` as setting ``key``'s typed value, checked as a write checks it.
+
+    Raises:
+        ValueError: The key is not a setting, or the value cannot be used.
+    """
+    field = _SPEC.get(key)
+    if field is None:
+        raise ValueError(f"Unknown agent setting: {key}")
+    return _parse(key, field, raw, strict=True)
+
+
+def stored_text(key: str, value: Any) -> str:
+    """A typed value of setting ``key`` as its ``ag_setting`` row holds it."""
+    return _serialise(_SPEC[key], value)
 
 
 def update(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -895,13 +957,15 @@ def set_risk_limits(**limits: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 WEBSEARCH_DUCKDUCKGO = "duckduckgo"
-WEBSEARCH_TAVILY = "tavily"
-WEBSEARCH_PERPLEXITY = "perplexity"
+WEBSEARCH_EXA = "exa"
 WEBSEARCH_FIRECRAWL = "firecrawl"
+WEBSEARCH_PERPLEXITY = "perplexity"
+WEBSEARCH_TAVILY = "tavily"
 WEBSEARCH_TINYFISH = "tinyfish"
 
 KEY_WEBSEARCH_PROVIDER = "websearch_provider"
 KEY_WEBFETCH_PROVIDER = "webfetch_provider"
+KEY_WEBFETCH_DIRECT = "webfetch_direct"
 KEY_WEBSEARCH_PREFERRED_SOURCES = "websearch_preferred_sources"
 KEY_WEBSEARCH_PERPLEXITY_MODEL = "websearch_perplexity_model"
 KEY_WEBSEARCH_MAX_CALLS_PER_TURN = "websearch_max_calls_per_turn"
@@ -974,6 +1038,7 @@ class WebSearchProviderSpec:
         description: One sentence an operator can choose on.
         fetch: Whether the provider also reads a whole page for ``web_fetch``.
             One key serves both tools.
+        research: Whether the provider answers ``web_research`` with that key.
     """
 
     id: str
@@ -983,6 +1048,7 @@ class WebSearchProviderSpec:
     tool: str
     description: str
     fetch: bool = False
+    research: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         """Render the spec as JSON-safe primitives.
@@ -998,9 +1064,11 @@ class WebSearchProviderSpec:
             "tool": self.tool,
             "description": self.description,
             "fetch": self.fetch,
+            "research": self.research,
         }
 
 
+#: By name, which is the order the settings page lists them in.
 WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
     WebSearchProviderSpec(
         id=WEBSEARCH_DUCKDUCKGO,
@@ -1015,27 +1083,17 @@ WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
         ),
     ),
     WebSearchProviderSpec(
-        id=WEBSEARCH_TAVILY,
-        label="Tavily",
+        id=WEBSEARCH_EXA,
+        label="Exa",
         needs_key=True,
         result_kind="links",
         tool="web_search",
+        fetch=True,
+        research=True,
         description=(
-            "A paid search API with better snippets than the keyless provider, and a deeper "
-            "crawl on market questions. It answers web_search in place of DuckDuckGo once its "
-            "key is stored."
-        ),
-    ),
-    WebSearchProviderSpec(
-        id=WEBSEARCH_PERPLEXITY,
-        label="Perplexity",
-        needs_key=True,
-        result_kind="answer",
-        tool="web_research",
-        description=(
-            "Answers a question from current sources and cites them. It returns no links, so it "
-            "answers web_research rather than web_search, and selecting it here leaves "
-            "web_search on DuckDuckGo."
+            "A search engine made for AI that returns the passages of a page that match the "
+            "question. One key answers all three web tools: finding pages, reading a whole page "
+            "and answering a question with its sources."
         ),
     ),
     WebSearchProviderSpec(
@@ -1048,6 +1106,30 @@ WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
         description=(
             "Searches the web and reads a whole page as clean text, tables included. One key "
             "answers both web_search and web_fetch, so the agent can find a page and then open it."
+        ),
+    ),
+    WebSearchProviderSpec(
+        id=WEBSEARCH_PERPLEXITY,
+        label="Perplexity",
+        needs_key=True,
+        result_kind="answer",
+        tool="web_research",
+        research=True,
+        description=(
+            "Answers a question from current sources and cites them. It returns no links, so it "
+            "answers web_research and leaves web_search to another provider."
+        ),
+    ),
+    WebSearchProviderSpec(
+        id=WEBSEARCH_TAVILY,
+        label="Tavily",
+        needs_key=True,
+        result_kind="links",
+        tool="web_search",
+        description=(
+            "A paid search API with better snippets than the keyless provider, and a deeper "
+            "crawl on market questions. It answers web_search in place of DuckDuckGo once its "
+            "key is stored."
         ),
     ),
     WebSearchProviderSpec(
@@ -1085,6 +1167,7 @@ _WEBSEARCH_BY_ID: Mapping[str, WebSearchProviderSpec] = MappingProxyType(
 WEBSEARCH_UPDATABLE_KEYS: tuple[str, ...] = (
     "provider",
     "fetch_provider",
+    "fetch_direct",
     "preferred_sources",
     "perplexity_model",
     "max_calls_per_turn",
@@ -1123,7 +1206,7 @@ def websearch_provider_spec(provider: Any) -> WebSearchProviderSpec:
         The matching :class:`WebSearchProviderSpec`.
 
     Raises:
-        ValueError: For anything that is not one of the three providers, so an
+        ValueError: For anything that is not one of the providers, so an
             unknown id fails at the edge rather than being written into the
             setting and degrading to the default at read time.
     """
@@ -1376,6 +1459,12 @@ def _validated_preferred_sources(raw: Any) -> str:
     return json.dumps(found)
 
 
+def _webfetch_direct(values: Mapping[str, Any]) -> bool:
+    """Whether web_fetch may read a page from this server; on unless switched off."""
+    raw = values.get(KEY_WEBFETCH_DIRECT)
+    return raw is None or str(raw).strip().lower() not in _FALSE_TOKENS
+
+
 def _webfetch_selected(values: Mapping[str, Any]) -> str:
     """The provider ``web_fetch`` is configured to try first.
 
@@ -1435,7 +1524,7 @@ def _stored_websearch_key(provider: str) -> str:
     never logged and never placed in a response.
 
     Args:
-        provider: ``tavily`` or ``perplexity``.
+        provider: A keyed provider id.
 
     Returns:
         The plaintext key, or an empty string when none is stored.
@@ -1463,6 +1552,7 @@ def get_websearch_defaults() -> dict[str, Any]:
     return {
         "provider": DEFAULT_WEBSEARCH_PROVIDER,
         "fetch_provider": DEFAULT_WEBFETCH_PROVIDER,
+        "fetch_direct": True,
         "preferred_sources": list(DEFAULT_WEBSEARCH_PREFERRED_SOURCES),
         "perplexity_model": DEFAULT_WEBSEARCH_PERPLEXITY_MODEL,
         "max_calls_per_turn": DEFAULT_WEBSEARCH_MAX_CALLS_PER_TURN,
@@ -1503,10 +1593,10 @@ def get_websearch_config() -> dict[str, Any]:
     return {
         "provider": _websearch_selected(values),
         "fetch_provider": _webfetch_selected(values),
-        # Whether web_fetch can run at all: it has no keyless provider.
-        "fetch_ready": any(
-            entry["ready"] for entry in providers if entry["id"] in WEBFETCH_PROVIDER_IDS
-        ),
+        "fetch_direct": _webfetch_direct(values),
+        # Whether web_fetch can run at all: a keyed provider, or the direct read.
+        "fetch_ready": _webfetch_direct(values)
+        or any(entry["ready"] for entry in providers if entry["id"] in WEBFETCH_PROVIDER_IDS),
         "preferred_sources": list(
             preferred_sources_from(values.get(KEY_WEBSEARCH_PREFERRED_SOURCES))
         ),
@@ -1612,6 +1702,10 @@ def update_websearch(values: Mapping[str, Any]) -> dict[str, Any]:
         prepared[KEY_WEBSEARCH_PROVIDER] = websearch_provider_spec(values["provider"]).id
     if "fetch_provider" in values:
         prepared[KEY_WEBFETCH_PROVIDER] = webfetch_provider_spec(values["fetch_provider"]).id
+    if "fetch_direct" in values:
+        if not isinstance(values["fetch_direct"], bool):
+            raise ValueError("fetch_direct must be true or false")
+        prepared[KEY_WEBFETCH_DIRECT] = "true" if values["fetch_direct"] else "false"
     if "preferred_sources" in values:
         prepared[KEY_WEBSEARCH_PREFERRED_SOURCES] = _validated_preferred_sources(
             values["preferred_sources"]
@@ -1698,7 +1792,7 @@ def set_websearch_key(provider: Any, api_key: Any) -> dict[str, Any]:
     "database is locked" failures were produced elsewhere in this codebase.
 
     Args:
-        provider: ``tavily`` or ``perplexity``.
+        provider: A keyed provider id.
         api_key: The plaintext key.
 
     Returns:
@@ -1739,7 +1833,7 @@ def clear_websearch_key(provider: Any) -> dict[str, Any]:
     asked for that provider to hold no key and it holds none.
 
     Args:
-        provider: ``tavily`` or ``perplexity``.
+        provider: A keyed provider id.
 
     Returns:
         The full configuration after the delete.
@@ -2196,6 +2290,72 @@ def voice_enabled(*, fresh: bool = False) -> bool:
         return False
 
 
+def get_backup_model_id(*, fresh: bool = False) -> int | None:
+    """The model row chosen to answer an engine chat while its engine cannot.
+
+    Returns:
+        None when none is chosen, or when the store cannot be read: an engine
+        that cannot answer then says so, as it always did.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return None
+    chosen = int(_typed(values, KEY_BACKUP_MODEL_ID))
+    return chosen or None
+
+
+def is_quick_model_enabled(*, fresh: bool = False) -> bool:
+    """Whether a simple message may go to the provider's quick model.
+
+    Returns:
+        False when the store cannot be read: the operator's chosen model is
+        what answers unless they asked otherwise.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return False
+    return bool(_typed(values, KEY_QUICK_MODEL))
+
+
+def is_memory_notice_enabled(*, fresh: bool = False) -> bool:
+    """Whether finished chats are read for facts to keep in their bot's memory.
+
+    Returns:
+        False when the store cannot be read: nothing is noticed unless the
+        operator asked for it.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return False
+    return bool(_typed(values, KEY_MEMORY_NOTICE))
+
+
+def retests_engines_after_update(*, fresh: bool = False) -> bool:
+    """Whether OpenAlgo safety-tests an engine by itself, after a sign-in or an update.
+
+    Returns:
+        False when the store cannot be read: the engine then waits for the
+        trader's Test, as it does with the setting off.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return False
+    return bool(_typed(values, KEY_ENGINE_RETEST))
+
+
+def get_monthly_spend_limit(*, fresh: bool = False) -> Decimal | None:
+    """The month's limit on metered model spend, in US dollars.
+
+    Returns:
+        The limit, zero when there is none, or None when the store cannot be
+        read and the limit is not known.
+    """
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return None
+    return Decimal(_typed(values, KEY_MONTHLY_SPEND_LIMIT_USD))
+
+
 def is_mcp_enabled(*, fresh: bool = True) -> bool:
     """Whether the agent may read the external MCP data servers.
 
@@ -2204,8 +2364,11 @@ def is_mcp_enabled(*, fresh: bool = True) -> bool:
             effect on the next message rather than after the TTL.
 
     Returns:
-        True when the switch is on. An unreadable store yields the default,
-        which is on: the toolkit is read-only, so this is not a safety switch
-        that must fail closed.
+        True when the switch is on. False when the store cannot be read: a
+        connector may offer tools that change something on its service, so
+        this switch fails closed like the trading switch.
     """
-    return bool(_typed(_load_all(fresh=fresh), KEY_MCP_ENABLED))
+    values = _load_all(fresh=fresh)
+    if values is _EMPTY:
+        return False
+    return bool(_typed(values, KEY_MCP_ENABLED))

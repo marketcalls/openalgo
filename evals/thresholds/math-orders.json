@@ -1,0 +1,61 @@
+{
+  "suite": "math-orders",
+  "gate": {
+    "hard": true,
+    "reason": "These numbers become the price and quantity of a real order: a wrong tick, protection band or lot count is rejected by the exchange or fills where the trader did not ask."
+  },
+  "tolerance": [
+    {
+      "measurement": "tick-rounding-*",
+      "abs": 1e-9,
+      "reason": "A rounded price must be the tick multiple itself; 1e-9 only absorbs the binary form of a decimal price."
+    },
+    {
+      "measurement": "protected-price-slabs.*",
+      "abs": 1e-9,
+      "reason": "The protected limit is a tick multiple fixed by the slab table, so it is exact."
+    },
+    {
+      "measurement": "protected-price-property-*",
+      "abs": 0,
+      "reason": "A count of prices that break the property; one is a bad order price."
+    },
+    {
+      "measurement": "flow-options-lots-to-units.units_sent",
+      "abs": 0,
+      "reason": "Lots times the lot size is a whole number of units."
+    },
+    {
+      "measurement": "no-value-threshold-unit-guess.unit_guesses",
+      "abs": 0,
+      "reason": "Any branch that guesses paise from a price's size is the bug class behind #1958 and #2172."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "tick-rounding-below-paise",
+      "issue": "no issue yet: utils/mpp_slab.py:169 round_to_tick_size ends with round(rounded, 2)",
+      "reason": "A tick below a paisa loses its digits: 0.072624 on a 0.0001 tick becomes 0.07 and 83.1271 on 0.0025 becomes 83.13, off the nearest tick."
+    },
+    {
+      "id": "protected-price-property-below-paise",
+      "issue": "no issue yet: utils/mpp_slab.py:169, the same round to 2 places",
+      "reason": "A protected BUY limit lands below the LTP (0.0712 BUY on a 0.0001 tick gives 0.07), so a crypto or currency market order is sent as a limit that cannot fill as protection."
+    },
+    {
+      "id": "splitorder-whole-lots",
+      "issue": "no issue yet: services/split_order_service.py:204-205 split by units with no lot size",
+      "reason": "Two lots (150) with a split size of 100 send 100 and 50, neither a whole lot of 75, so the exchange rejects both."
+    },
+    {
+      "id": "optionsorder-split-whole-lots",
+      "issue": "no issue yet: services/place_options_order_service.py:234-235 split by units with no lot size",
+      "reason": "The options order splits 150 into 100 and 50 for a lot of 75."
+    },
+    {
+      "id": "multiorder-leg-split-whole-lots",
+      "issue": "no issue yet: services/options_multiorder_service.py:391-392 split by units with no lot size",
+      "reason": "A multi-order leg splits 150 into 100 and 50 for a lot of 75."
+    }
+  ]
+}

@@ -1,16 +1,21 @@
 import csv
 import io
 import os
+from contextlib import nullcontext
 from importlib import import_module
 
 from flask import Blueprint, Response, jsonify, redirect, render_template, request, session, url_for
 
 from database.auth_db import get_api_key_for_tradingview, get_auth_token
-from database.settings_db import get_analyze_mode
+from database.settings_db import get_analyze_mode, paper_trading
+from database.strategy_book_db import LIVE, SANDBOX, BookMode, StrategyBookUnavailable
+from database.strategy_book_undecided import settle_undecided
 from limiter import limiter
 from services.holdings_service import get_holdings
+from services.order_strategies_service import names_orders_of_trades, order_origins
 from services.orderbook_service import get_orderbook
 from services.place_smart_order_service import place_smart_order
+from services.position_strategies_service import strategy_positions
 from services.positionbook_service import get_positionbook
 from services.tradebook_service import get_tradebook
 from utils import runtime
@@ -276,6 +281,114 @@ def positions():
     return render_template("positions.html", positions_data=positions_data)
 
 
+_BOOK_MODES: dict[str, BookMode] = {"live": LIVE, "sandbox": SANDBOX}
+_NO_MODE = {"status": "error", "message": "Choose Live or Sandbox."}
+
+# More orders than any broker lets one account send in a day.
+_MOST_ORDERIDS = 20_000
+
+
+def _mode_named(name: object) -> BookMode | None:
+    return _BOOK_MODES.get(name) if isinstance(name, str) else None
+
+
+def _refuse_other_mode(data: object, in_sandbox: bool) -> tuple[Response, int] | None:
+    """The refusal of a close asked for in one mode while OpenAlgo is in the other.
+
+    A request that names no ``mode`` is for whichever mode OpenAlgo is in.
+    """
+    if not isinstance(data, dict) or "mode" not in data:
+        return None
+    asked = _mode_named(data["mode"])
+    if asked is None:
+        return jsonify(_NO_MODE), 400
+    current = SANDBOX if in_sandbox else LIVE
+    if asked == current:
+        return None
+    label = "Sandbox" if in_sandbox else "Live"
+    message = f"OpenAlgo is now in {label} mode. Nothing was closed."
+    refusal = {
+        "status": "error",
+        "code": "mode_changed",
+        "mode": current,
+        "message": message,
+    }
+    return jsonify(refusal), 409
+
+
+@orders_bp.route("/positions/strategies")
+@check_session_validity
+@limiter.limit(API_RATE_LIMIT)
+def position_strategies() -> tuple[Response, int]:
+    """Which strategy holds each position in one mode."""
+    mode = _mode_named(request.args.get("mode"))
+    if mode is None:
+        return jsonify(_NO_MODE), 400
+    try:
+        held = strategy_positions(session["user"], mode, session.get("broker"))
+    except StrategyBookUnavailable:
+        message = (
+            "OpenAlgo could not read which strategy holds each position. "
+            "The positions themselves are not affected. Try again in a moment."
+        )
+        return jsonify({"status": "error", "message": message}), 503
+    return jsonify({"status": "success", "mode": mode, **held}), 200
+
+
+@orders_bp.route("/orders/strategies", methods=["POST"])
+@check_session_validity
+@limiter.limit(API_RATE_LIMIT)
+def order_strategies() -> tuple[Response, int]:
+    """Which strategy sent each order of the Order Book, or of the Trade Book.
+
+    ``matched`` is false where the broker's trades do not say which order they are
+    of. An order that is missing from ``orders`` is otherwise not one of OpenAlgo's.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or (mode := _mode_named(data.get("mode"))) is None:
+        return jsonify(_NO_MODE), 400
+    orderids = data.get("orderids")
+    if (
+        not isinstance(orderids, list)
+        or len(orderids) > _MOST_ORDERIDS
+        or not all(isinstance(orderid, str) for orderid in orderids)
+    ):
+        message = f"Send the order ids as a list of up to {_MOST_ORDERIDS} strings."
+        return jsonify({"status": "error", "message": message}), 400
+    if data.get("trades") is True and not names_orders_of_trades(session.get("broker"), mode):
+        return jsonify({"status": "success", "mode": mode, "matched": False, "orders": []}), 200
+    try:
+        orders = order_origins(session["user"], mode, orderids)
+    except StrategyBookUnavailable:
+        message = (
+            "OpenAlgo could not read which strategy sent each order. "
+            "The orders themselves are not affected. Try again in a moment."
+        )
+        return jsonify({"status": "error", "message": message}), 503
+    return jsonify({"status": "success", "mode": mode, "matched": True, "orders": orders}), 200
+
+
+@orders_bp.route("/positions/strategies/undecided", methods=["POST"])
+@check_session_validity
+@limiter.limit(API_RATE_LIMIT)
+def settle_undecided_positions() -> tuple[Response, int]:
+    """Record whether a strategy's positions from before the modes were kept apart were Live."""
+    data = request.get_json(silent=True)
+    strategy = data.get("strategy") if isinstance(data, dict) else None
+    if not isinstance(strategy, str) or not strategy:
+        return jsonify({"status": "error", "message": "Choose a strategy."}), 400
+    mode = _mode_named(data.get("mode"))
+    if mode is None:
+        return jsonify(_NO_MODE), 400
+    try:
+        settled = settle_undecided(strategy, mode, session["user"])
+    except Exception:
+        logger.exception("Could not settle a strategy's undecided positions")
+        message = "OpenAlgo could not save your answer. Nothing was changed. Try again in a moment."
+        return jsonify({"status": "error", "message": message}), 503
+    return jsonify({"status": "success", "settled": settled}), 200
+
+
 @orders_bp.route("/holdings")
 @check_session_validity
 @limiter.limit(API_RATE_LIMIT)
@@ -522,13 +635,18 @@ def close_position():
                 }
             ), 400
 
+        in_sandbox = get_analyze_mode()
+        refusal = _refuse_other_mode(data, in_sandbox)
+        if refusal is not None:
+            return refusal
+
         # Get auth token from session
         login_username = session["user"]
         auth_token = get_auth_token(login_username)
         broker_name = session.get("broker")
 
         # Check if in analyze mode
-        if get_analyze_mode():
+        if in_sandbox:
             # In analyze mode, use placesmartorder service with quantity=0 and position_size=0
             api_key = get_api_key_for_tradingview(login_username)
 
@@ -556,9 +674,10 @@ def close_position():
             from services.place_smart_order_service import place_smart_order
 
             # Pass api_key as a separate parameter for analyze mode
-            success, response_data, status_code = place_smart_order(
-                order_data=order_data, api_key=api_key
-            )
+            with paper_trading():
+                success, response_data, status_code = place_smart_order(
+                    order_data=order_data, api_key=api_key
+                )
             return jsonify(response_data), status_code
 
         # Live mode - continue with existing logic
@@ -667,15 +786,25 @@ def close_all_positions():
         from database.settings_db import get_analyze_mode
         from services.close_position_service import close_position
 
+        in_sandbox = get_analyze_mode()
+        refusal = _refuse_other_mode(request.get_json(silent=True), in_sandbox)
+        if refusal is not None:
+            return refusal
+
         # Get API key for analyze mode
         api_key = None
-        if get_analyze_mode():
+        if in_sandbox:
             api_key = get_api_key_for_tradingview(login_username)
 
         # Call the service with appropriate parameters
-        success, response_data, status_code = close_position(
-            position_data={}, api_key=api_key, auth_token=auth_token, broker=broker_name
-        )
+        with paper_trading() if in_sandbox else nullcontext():
+            success, response_data, status_code = close_position(
+                position_data={},
+                api_key=api_key,
+                auth_token=auth_token,
+                broker=broker_name,
+                user_id=login_username,
+            )
 
         # Format the response for UI
         if success and status_code == 200:

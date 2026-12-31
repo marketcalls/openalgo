@@ -30,9 +30,11 @@ and run frontend commands inside `frontend/`:
 
 ```bash
 cd frontend
-npm ci
+OPENUI_TELEMETRY_DISABLED=1 npm ci
 npm run dev
 ```
+
+`OPENUI_TELEMETRY_DISABLED=1` stops `@openuidev/lang-core` from sending installation telemetry from its postinstall script. In PowerShell, run `$env:OPENUI_TELEMETRY_DISABLED = "1"` first instead.
 
 Use the deployment guides for production. Both supported Gunicorn workers use
 exactly one worker process; eventlet is the default and gthread is opt-in. The

@@ -2,9 +2,16 @@ import { Check, ChevronsUpDown } from 'lucide-react'
 import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type CandleData, type OIProfileDataResponse, oiProfileApi } from '@/api/oi-profile'
-import { Badge } from '@/components/ui/badge'
+import {
+  ChartMessage,
+  CONTROL,
+  PanelHeader,
+  PhoneTabs,
+  StatStrip,
+  ToolBand,
+  TRIGGER,
+} from '@/components/options-b/ToolParts'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -21,9 +28,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import Plot from '@/lib/Plot2D'
+import {
+  lakhCroreTicks,
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_MONO,
+  plotAxis,
+  plotFrame,
+  plotLook,
+  softBar,
+  withAlpha,
+} from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
+import { PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -74,9 +95,14 @@ function formatCandleTime(candle: CandleData): string {
 
 export default function OIProfile() {
   const { mode, appMode } = useThemeStore()
-  const { toolsFnoExchanges, defaultToolsFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
+  const { toolsFnoExchanges, defaultToolsFnoExchange, defaultUnderlyings, isCrypto } =
+    useSupportedExchanges()
+  // Indian exchanges group the price scale the Indian way and count open
+  // interest in lakh and crore; crypto keeps Plotly's own K and M.
+  const indianFigures = !isCrypto
+  // From 768 the three panes sit side by side; a phone shows one at a time
+  const wide = useMediaQuery(TABLET_UP_QUERY)
+  const [phonePane, setPhonePane] = useState('futures')
 
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -101,17 +127,16 @@ export default function OIProfile() {
     )
   }, [defaultToolsFnoExchange, toolsFnoExchanges])
 
-  // Fetch supported intervals on mount
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intervals are fetched once on mount; selectedInterval is only read to validate the initial default, not to re-trigger the fetch
+  // Fetch supported intervals on mount. The selection is checked against them
+  // as it stands when they arrive, not as it was at mount.
   useEffect(() => {
     const fetchIntervals = async () => {
       try {
         const response = await oiProfileApi.getIntervals()
         if (response.status === 'success' && response.data?.intervals.length) {
-          setIntervals(response.data.intervals)
-          if (!response.data.intervals.includes(selectedInterval)) {
-            setSelectedInterval(response.data.intervals[0])
-          }
+          const offered = response.data.intervals
+          setIntervals(offered)
+          setSelectedInterval((current) => (offered.includes(current) ? current : offered[0]))
         }
       } catch {
         // Keep defaults
@@ -121,8 +146,9 @@ export default function OIProfile() {
   }, [])
 
   // Fetch underlyings when exchange changes
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -148,7 +174,7 @@ export default function OIProfile() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -219,34 +245,28 @@ export default function OIProfile() {
     }
   }, [selectedExpiry, fetchProfileData])
 
-  // Theme colors
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      ceOI: '#22c55e',
-      peOI: '#ef4444',
-      ceChange: '#86efac',
-      peChange: '#fca5a5',
-      atmLine: '#eab308',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-      increasing: '#22c55e',
-      decreasing: '#ef4444',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // Theme colors: the app's tokens. Candles rise in profit and fall in loss;
+  // calls in profit and puts in loss, as on the Option Chain, the day's change a
+  // lighter step of the same; the ATM strike in the accent.
+  const themeColors = useMemo(() => {
+    const look = plotLook(mode, appMode)
+    return {
+      look,
+      text: look.text,
+      ceOI: softBar(look.profit, 0.55),
+      peOI: softBar(look.loss, 0.55),
+      ceChange: softBar(withAlpha(look.profit, 0.6), 0.25),
+      peChange: softBar(withAlpha(look.loss, 0.6), 0.25),
+      atmLine: look.accent,
+      increasing: look.profit,
+      decreasing: look.loss,
+    }
+  }, [mode, appMode])
 
   // Plotly config
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...(indianFigures ? PLOTLY_INDIAN_LOCALE : {}),
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -258,7 +278,7 @@ export default function OIProfile() {
       ] as PlotlyTypes.ModeBarDefaultButtons[],
       responsive: true,
     }),
-    []
+    [indianFigures]
   )
 
   // Build the 3-column plot
@@ -315,7 +335,7 @@ export default function OIProfile() {
         type: 'bar' as const,
         orientation: 'h' as const,
         name: 'CE OI',
-        marker: { color: themeColors.ceOI },
+        marker: themeColors.ceOI,
         xaxis: 'x2',
         yaxis: 'y',
         hovertemplate: '<b>%{y} CE</b><br>OI: %{x:,.0f}<extra></extra>',
@@ -328,7 +348,7 @@ export default function OIProfile() {
         type: 'bar' as const,
         orientation: 'h' as const,
         name: 'PE OI',
-        marker: { color: themeColors.peOI },
+        marker: themeColors.peOI,
         xaxis: 'x2',
         yaxis: 'y',
         customdata: peOIAbs,
@@ -342,7 +362,7 @@ export default function OIProfile() {
         type: 'bar' as const,
         orientation: 'h' as const,
         name: 'CE Change',
-        marker: { color: themeColors.ceChange },
+        marker: themeColors.ceChange,
         xaxis: 'x3',
         yaxis: 'y',
         hovertemplate: '<b>%{y} CE</b><br>Change: %{x:,.0f}<extra></extra>',
@@ -355,7 +375,7 @@ export default function OIProfile() {
         type: 'bar' as const,
         orientation: 'h' as const,
         name: 'PE Change',
-        marker: { color: themeColors.peChange },
+        marker: themeColors.peChange,
         xaxis: 'x3',
         yaxis: 'y',
         customdata: peOIChangeAbs,
@@ -363,8 +383,6 @@ export default function OIProfile() {
         showlegend: false,
       },
     ]
-
-    const expiryLabel = convertExpiryForAPI(selectedExpiry)
 
     // ATM horizontal line
     const shapes: Partial<PlotlyTypes.Shape>[] = atmStrike
@@ -376,7 +394,7 @@ export default function OIProfile() {
             xref: 'paper' as const,
             y0: atmStrike,
             y1: atmStrike,
-            line: { color: themeColors.atmLine, width: 2, dash: 'dash' as const },
+            line: { color: themeColors.atmLine, width: 1, dash: 'dash' as const },
           },
         ]
       : []
@@ -389,75 +407,63 @@ export default function OIProfile() {
             y: atmStrike,
             text: `ATM ${atmStrike}`,
             showarrow: false,
-            font: { color: themeColors.atmLine, size: 11 },
+            font: { color: themeColors.atmLine, size: 11, family: PLOT_MONO },
             xanchor: 'left' as const,
             yanchor: 'bottom' as const,
           },
         ]
       : []
 
+    // A phone shows the pane its tab names across the full width; the other two
+    // panes' axes and traces are hidden, so the strike axis stays shared.
+    const pane = (key: string, domain: number[]) =>
+      wide ? { domain } : { domain: [0, 1], visible: phonePane === key }
+    const paneOf = ['futures', 'oi', 'oi', 'change', 'change']
+    for (const [i, trace] of data.entries()) {
+      if (!wide && paneOf[i] !== phonePane) (trace as { visible?: boolean }).visible = false
+    }
+
+    // The title is drawn in the panel header above the figure; the shared
+    // price scale runs down the figure's right edge.
     const layout: Partial<PlotlyTypes.Layout> = {
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - Futures with OI Profile`,
-        font: { color: themeColors.text, size: 14 },
-      },
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
+      ...plotFrame(themeColors.look),
       barmode: 'overlay' as const,
       bargap: 0.1,
       showlegend: false,
-      margin: { l: 60, r: 30, t: 50, b: 60 },
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
+      margin: { l: 16, r: 60, t: 32, b: 56 },
       // Column 1: Futures candles
       xaxis: {
-        domain: [0, 0.48],
+        ...plotAxis(themeColors.look, 'Time'),
+        ...pane('futures', [0, 0.48]),
         type: 'category' as const,
         tickmode: 'array' as const,
         tickvals: candleTickVals,
-        tickfont: { color: themeColors.text, size: 9 },
-        gridcolor: themeColors.grid,
-        title: { text: 'Time', font: { color: themeColors.text, size: 11 } },
+        tickangle: -45,
         rangeslider: { visible: false },
       },
       // Column 2: Current OI
       xaxis2: {
-        domain: [0.5, 0.74],
+        ...plotAxis(themeColors.look, 'CE <-> PE OI'),
+        ...(indianFigures ? lakhCroreTicks([...ceOI, ...peOI]) : {}),
+        ...pane('oi', [0.5, 0.74]),
         anchor: 'y' as const,
-        tickfont: { color: themeColors.text, size: 9 },
-        gridcolor: themeColors.grid,
-        title: {
-          text: 'CE <-> PE OI',
-          font: { color: themeColors.text, size: 11 },
-        },
         zeroline: true,
-        zerolinecolor: themeColors.grid,
       },
       // Column 3: OI Change
       xaxis3: {
-        domain: [0.76, 1],
+        ...plotAxis(themeColors.look, 'CE <-> PE Change (D)'),
+        ...(indianFigures ? lakhCroreTicks([...ceOIChange, ...peOIChange]) : {}),
+        ...pane('change', [0.76, 1]),
         anchor: 'y' as const,
-        tickfont: { color: themeColors.text, size: 9 },
-        gridcolor: themeColors.grid,
-        title: {
-          text: 'CE <-> PE Change (D)',
-          font: { color: themeColors.text, size: 11 },
-        },
         zeroline: true,
-        zerolinecolor: themeColors.grid,
       },
       // Shared Y-axis (price/strike)
       yaxis: {
-        title: {
-          text: 'Price / Strike',
-          font: { color: themeColors.text, size: 11 },
-        },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
+        ...plotAxis(themeColors.look, 'Price / Strike'),
+        ...(indianFigures ? { tickformat: ',' } : {}),
+        side: 'right' as const,
+        anchor: 'free' as const,
+        position: 1,
         showgrid: true,
       },
       shapes,
@@ -465,157 +471,169 @@ export default function OIProfile() {
     }
 
     return { data, layout }
-  }, [profileData, themeColors, selectedExpiry, selectedUnderlying])
+  }, [profileData, themeColors, wide, phonePane, indianFigures])
 
   return (
-    <div className="py-6 space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <h1 className="text-2xl font-bold">OI Profile</h1>
-        <div className="flex items-center gap-3 flex-wrap">
-          {/* Exchange */}
-          <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-            <SelectTrigger className="w-[100px]">
-              <SelectValue placeholder="Exchange" />
-            </SelectTrigger>
-            <SelectContent>
-              {toolsFnoExchanges.map((ex) => (
-                <SelectItem key={ex.value} value={ex.value}>
-                  {ex.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <div data-page-flush className="flex min-h-[calc(100dvh-var(--frame-h))] flex-col">
+      <h1 className="sr-only">OI Profile</h1>
+      <ToolBand>
+        {/* Exchange */}
+        <Select value={selectedExchange} onValueChange={setSelectedExchange}>
+          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+            <SelectValue placeholder="Exchange" />
+          </SelectTrigger>
+          <SelectContent>
+            {toolsFnoExchanges.map((ex) => (
+              <SelectItem key={ex.value} value={ex.value} className="font-mono">
+                {ex.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Underlying */}
-          <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={underlyingOpen}
-                className="w-[160px] justify-between"
-              >
+        {/* Underlying */}
+        <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              role="combobox"
+              aria-expanded={underlyingOpen}
+              className={`w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-40 ${CONTROL}`}
+            >
+              <span className="min-w-0 text-left leading-4 whitespace-normal [overflow-wrap:anywhere]">
                 {selectedUnderlying || 'Underlying'}
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-48 p-0" align="start">
-              <Command>
-                <CommandInput placeholder="Search underlying..." />
-                <CommandList>
-                  <CommandEmpty>No underlying found</CommandEmpty>
-                  <CommandGroup>
-                    {underlyings.map((u) => (
-                      <CommandItem
-                        key={u}
-                        value={u}
-                        onSelect={() => {
-                          setSelectedUnderlying(u)
-                          setUnderlyingOpen(false)
-                        }}
-                      >
-                        <Check
-                          className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
-                        />
-                        {u}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
+              </span>
+              <ChevronsUpDown className="size-4 shrink-0 text-text-3" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-60 p-0" align="start">
+            <Command>
+              <CommandInput placeholder="Search underlying..." />
+              <CommandList>
+                <CommandEmpty>No underlying found</CommandEmpty>
+                <CommandGroup>
+                  {underlyings.map((u) => (
+                    <CommandItem
+                      key={u}
+                      value={u}
+                      className="font-mono"
+                      onSelect={() => {
+                        setSelectedUnderlying(u)
+                        setUnderlyingOpen(false)
+                      }}
+                    >
+                      <Check
+                        className={`size-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
+                      />
+                      {u}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
 
-          {/* Expiry */}
-          <Select
-            value={selectedExpiry}
-            onValueChange={setSelectedExpiry}
-            disabled={expiries.length === 0}
-          >
-            <SelectTrigger className="w-[160px]">
-              <SelectValue placeholder="Expiry" />
-            </SelectTrigger>
-            <SelectContent>
-              {expiries.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {e}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        {/* Expiry */}
+        <Select
+          value={selectedExpiry}
+          onValueChange={setSelectedExpiry}
+          disabled={expiries.length === 0}
+        >
+          <SelectTrigger className={`w-full font-mono md:w-40 ${TRIGGER}`}>
+            <SelectValue placeholder="Expiry" />
+          </SelectTrigger>
+          <SelectContent>
+            {expiries.map((e) => (
+              <SelectItem key={e} value={e} className="font-mono">
+                {e}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Interval */}
-          <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-            <SelectTrigger className="w-[100px]">
-              <SelectValue placeholder="Interval" />
-            </SelectTrigger>
-            <SelectContent>
-              {intervals.map((i) => (
-                <SelectItem key={i} value={i}>
-                  {i}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        {/* Interval */}
+        <Select value={selectedInterval} onValueChange={setSelectedInterval}>
+          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+            <SelectValue placeholder="Interval" />
+          </SelectTrigger>
+          <SelectContent>
+            {intervals.map((i) => (
+              <SelectItem key={i} value={i} className="font-mono">
+                {i}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Refresh */}
-          <Button variant="outline" size="sm" onClick={fetchProfileData} disabled={isLoading}>
-            {isLoading ? 'Loading...' : 'Refresh'}
-          </Button>
-        </div>
-      </div>
+        {/* Refresh */}
+        <Button
+          onClick={fetchProfileData}
+          disabled={isLoading}
+          className={`col-start-3 md:ml-auto ${CONTROL}`}
+        >
+          {isLoading ? 'Loading...' : 'Refresh'}
+        </Button>
+      </ToolBand>
 
-      {/* Info badges */}
+      {/* Readouts */}
       {profileData && profileData.status === 'success' && (
-        <div className="flex flex-wrap gap-2">
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {profileData.spot_price?.toFixed(1)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {profileData.atm_strike}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Lot Size: {profileData.lot_size}
-          </Badge>
-          {profileData.futures_symbol && (
-            <Badge variant="secondary" className="text-sm px-3 py-1">
-              Futures: {profileData.futures_symbol}
-            </Badge>
-          )}
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Interval: {profileData.interval}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Candles: {profileData.candles?.length || 0}
-          </Badge>
-        </div>
+        <StatStrip
+          sentences
+          items={[
+            { label: 'Spot', value: profileData.spot_price?.toFixed(1) },
+            { label: 'ATM', value: profileData.atm_strike },
+            { label: 'Lot Size', value: profileData.lot_size },
+            ...(profileData.futures_symbol
+              ? [{ label: 'Futures', value: profileData.futures_symbol, wide: true }]
+              : []),
+            { label: 'Interval', value: profileData.interval },
+            { label: 'Candles', value: profileData.candles?.length || 0 },
+          ]}
+        />
       )}
 
       {/* Chart */}
-      <Card>
-        <CardContent className="p-2 sm:p-4">
-          {isLoading && !profileData ? (
-            <div className="flex items-center justify-center h-[700px] text-muted-foreground">
-              Loading OI Profile data...
-            </div>
-          ) : profilePlot.data.length > 0 ? (
+      {profilePlot.data.length > 0 && (
+        <>
+          <PanelHeader
+            title={`${selectedUnderlying} ${convertExpiryForAPI(selectedExpiry)} - Futures with OI Profile`}
+          />
+          <PhoneTabs
+            label="OI Profile panes"
+            tabs={[
+              { value: 'futures', label: 'Futures' },
+              { value: 'oi', label: 'CE <-> PE OI' },
+              { value: 'change', label: 'CE <-> PE Change (D)' },
+            ]}
+            value={phonePane}
+            onChange={setPhonePane}
+          />
+        </>
+      )}
+      <div className="relative min-h-[480px] flex-1">
+        {isLoading && !profileData ? (
+          <ChartMessage loading className="absolute inset-0">
+            Loading OI Profile data...
+          </ChartMessage>
+        ) : profilePlot.data.length > 0 ? (
+          <div className={`absolute inset-0 ${PLOT_MODEBAR}`} style={PLOT_MODEBAR_GLYPHS}>
             <Plot
               data={profilePlot.data}
               layout={profilePlot.layout}
               config={plotConfig}
               useResizeHandler
-              style={{ width: '100%', height: '700px' }}
+              style={{ width: '100%', height: '100%' }}
             />
-          ) : (
-            <div className="flex items-center justify-center h-[700px] text-muted-foreground">
-              {selectedExpiry
-                ? 'No data available'
-                : 'Select an underlying and expiry to view OI Profile'}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        ) : (
+          <ChartMessage className="absolute inset-0">
+            {selectedExpiry
+              ? 'No data available'
+              : 'Select an underlying and expiry to view OI Profile'}
+          </ChartMessage>
+        )}
+      </div>
     </div>
   )
 }

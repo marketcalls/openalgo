@@ -148,7 +148,7 @@ class TestOnTickEventDriven:
     def setup_method(self):
         self.mon = ScalpingRiskMonitor()
         self.mon._states = {}
-        self.mon._exit_inflight = set()
+        self.mon._exit_inflight = {}
         self.mon._last_exit_attempt = {}
         self.mon._last_persist = {}
 
@@ -202,7 +202,7 @@ class TestModeSegregation:
     def setup_method(self):
         self.mon = ScalpingRiskMonitor()
         self.mon._states = {}
-        self.mon._exit_inflight = set()
+        self.mon._exit_inflight = {}
         self.mon._last_exit_attempt = {}
 
     def test_breaching_sl_in_other_mode_is_skipped(self, monkeypatch):

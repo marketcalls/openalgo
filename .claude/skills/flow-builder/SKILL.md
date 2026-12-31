@@ -16,8 +16,9 @@ It is imported at `/flow`, or written straight into `flow_workflows`.
 uv run python .claude/skills/flow-builder/validate.py <workflow.json>
 ```
 
-It calls the importer's own `validate_workflow`, so it cannot disagree with what
-the server accepts, and then adds the checks the importer deliberately skips.
+It runs what the importer runs (`migrate_legacy_node_data`, then
+`validate_workflow`), so it cannot disagree with what the server accepts, and
+then adds the checks the importer deliberately skips.
 Those matter more than they sound: **Flow ignores a `data` key nothing reads.**
 Write `strikeOffset` when the field is `offset` and the workflow imports
 cleanly, runs successfully, and silently uses ATM. Nothing in the run says so.
@@ -27,15 +28,16 @@ them as errors unless you know why.
 
 ## Workflow
 
-1. **Read `reference/nodes.md`.** All 63 node types, their required fields, and
-   every `data` key each one actually reads. Generated from the validator and
-   the executor, so it cannot drift.
+1. **Read `reference/nodes.md`.** Every node type, its required fields (always
+   and conditionally), every `data` key each one actually reads, and the keys
+   of an options leg. Generated from the validator and the executor, so it
+   cannot drift.
 2. **Pick the trigger.** Exactly one, and it is the execution root:
    `start` (schedule), `webhookTrigger` (external POST), `priceAlert`,
    `orderUpdateTrigger`. A second trigger is rejected at import.
 3. **Wire the graph.** Every edge names `source` and `target` node ids. An edge
-   leaving a condition node must also set `sourceHandle` to pick the TRUE or
-   FALSE branch.
+   leaving a condition node, a gate or a `priceAlert` must also set
+   `sourceHandle` to pick the TRUE or FALSE branch.
 4. **Validate. Fix. Re-validate.**
 5. **Import** at `/flow`, or `POST /flow/api/workflows/import`.
 
@@ -82,9 +84,10 @@ Enumerated fields are case-insensitive, which matters because TradingView sends
 whatever the chart carries: `"action": "buy"` is accepted. `symbol` is
 upper-cased on order nodes for the same reason.
 
-**An unresolved reference on an order field fails the node.** It does not fall
-back to a default. That is deliberate: a webhook omitting `quantity` used to
-place a real order for 1 unit. If a value is genuinely optional, use a literal or
+**An unresolved reference on an order-defining field fails the node** (the
+list is under Kinds in `reference/nodes.md`; label fields such as `strategyTag`
+are not checked). It does not fall back to a default. That is deliberate: a
+webhook omitting `quantity` used to place a real order for 1 unit. If a value is genuinely optional, use a literal or
 branch on a condition node first.
 
 ## Traps
@@ -93,9 +96,10 @@ branch on a condition node first.
 workflow "works" and does the wrong thing. `validate.py` catches it.
 
 **`source` is not the price field.** On `indicator`, `barOffset` and
-`priorPeriodOhlc`, `source` selects the data source (`api` or `db`). The price
-field is `sourceField`. Passing `close` to `source` fails with a history error
-naming neither.
+`priorPeriodOhlc`, `source` selects the data source (`api` or `db`). On
+`indicator` the price field is `sourceField`; `barOffset` and `priorPeriodOhlc`
+return the full OHLC bar and take no price field. Passing `close` to `source`
+fails with a history error naming neither.
 
 **Options expiry has two forms.** `expiryType` takes a relative type
 (`current_week`, `next_week`, `current_month`, `next_month`) **or** a `DDMMMYY`
@@ -133,9 +137,12 @@ so anything longer belongs on a `start` schedule trigger.
 clock (HH:MM:02, not activation time + 60s), and the `start` node carries
 `marketHoursOnly` (the editor writes `true`, but an imported JSON that omits
 the key defaults to **false** and runs around the clock, so set it explicitly),
-`marketHoursStart` (09:15), `marketHoursEnd`
-(15:15) and `marketHoursExchange` (NSE). The window narrows the exchange's
-session; it never reopens a holiday.
+`marketHoursStart`, `marketHoursEnd` and `marketHoursExchange`. The editor
+writes 09:15, 15:15 and NSE. An imported start node that omits a start or an
+end uses the exchange's calendar session for that bound (NSE runs to 15:30),
+and an omitted exchange means NSE. A given start or end replaces the session's
+bound, so it can widen the window as well as narrow it, but a closed day (a
+weekend or a holiday) never opens.
 
 **A 1-minute strategy needs a shorter history cache.** The indicator node
 reuses a fetch for `FLOW_HISTORY_CACHE_TTL` seconds, 30 by default, which is
@@ -151,12 +158,16 @@ so one node gives both bars a flip test needs.
 usual convention: **-1 is the uptrend**, +1 the downtrend. Verify an
 indicator's encoding before trading it.
 
-**Conditions need `sourceHandle`.** An edge leaving `priceCondition`,
-`timeCondition`, `timeWindow`, `positionCheck`, `fundCheck` or `varCondition`
-must say which branch it is.
+**Branching nodes need `sourceHandle`.** An edge leaving `priceCondition`,
+`timeCondition`, `timeWindow`, `positionCheck`, `fundCheck`, `varCondition`,
+`andGate`, `orGate`, `notGate` or `priceAlert` must say which branch it is
+(`true` or `false`; `yes` and `no` also work). An edge without one runs
+whatever the result.
 
-**Gates wait for every input.** `andGate` and `orGate` fire once, after all wired
-inputs have been evaluated.
+**Gates wait for every input.** `andGate`, `orGate` and `notGate` fire once,
+after all wired inputs have been evaluated. An edge into `andGate` or `orGate`
+may name its slot with `targetHandle` `input-0`, `input-1` and so on, below the
+gate's `inputCount`.
 
 ## Testing a workflow without the editor
 
@@ -181,8 +192,8 @@ the Sandbox engine, `0` sends them to a live broker.
 
 | Path | |
 |---|---|
-| `validate.py` | the gate; wraps the importer's own validator |
-| `reference/nodes.md` | all 63 node types, generated |
+| `validate.py` | the gate; wraps the importer's own migration and validator |
+| `reference/nodes.md` | every node type, generated |
 | `generate_reference.py` | regenerate it after a node's fields change |
 | `coverage.py` | fails if a node type is undocumented |
 | `docs/prompt/flow-import-format.md` | the long-form contract |

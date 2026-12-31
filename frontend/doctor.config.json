@@ -1,0 +1,12 @@
+{
+  "$schema": "https://react.doctor/schema/config.json",
+  "surfaces": {
+    "ciFailure": {
+      "excludeCategories": [
+        "Performance",
+        "Accessibility",
+        "Maintainability"
+      ]
+    }
+  }
+}

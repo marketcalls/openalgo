@@ -83,19 +83,14 @@ beforeEach(() => {
   statusCalls.mockReset()
   chatGptStatus = {
     authorised: true,
+    email: 'trader@example.com',
     fingerprint: '...9f2c sha256:0123456789ab',
-    account_id: 'acct_1234',
-    expiry: null,
-    stored_in_database: true,
-    token_dir: 'db/chatgpt_oauth',
-    login: {
-      state: 'authorised',
-      user_code: '',
-      verification_url: '',
-      started_at: null,
-      expires_at: null,
-      message: '',
-    },
+    plan_usage_allowed: true,
+    transferred: false,
+    account_saved: true,
+    direct_sign_in: true,
+    old_sign_in_removed: false,
+    login: { state: 'authorised', flow_id: null, expires_at: null, message: '' },
   }
 })
 

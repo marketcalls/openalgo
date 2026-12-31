@@ -11,7 +11,7 @@ Use `PRD.md` and the linked module contracts for current behavior. Requirements 
 ## Inventory Verified On 2026-11-06
 
 - RESTX `/api/v1` method/path pairs: 76 (static registration parity with the API and BDD inventories)
-- Broker plugins: 38 (metadata inventory, including Rupeezy and Sahi)
+- Broker plugins: 40 (metadata inventory, including Rupeezy, Sahi, Nuvama and CoinDCX)
 - Tools: 20 (from `frontend/src/lib/tools.ts`)
 - RESTX Swagger UI: deliberately disabled (`doc=False`)
 - BDD files / scenario definitions / expanded cases: 18 / 138 / 266
@@ -48,6 +48,8 @@ rather than silently choosing one.
 - [WebSocket Proxy](./websocket-proxy.md)
 - [Event Bus](./event-bus.md)
 - [Remote MCP](./remote-mcp.md)
+- [Device Sign-in](./device-auth.md) (proposed) and its [implementation plan](./device-auth-plan.md)
+- [Chart Sync](./chart-sync.md) (proposed), its [implementation plan](./chart-sync-plan.md) and the [app-side design](./chart-sync-mobile.md)
 - [Session Lifecycle](./session-lifecycle.md)
 - [Scalping Terminal](./scalping.md)
 - [Analytics Tools](./analytics-tools.md)

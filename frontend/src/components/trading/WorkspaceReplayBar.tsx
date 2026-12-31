@@ -1,8 +1,13 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import type { CSSProperties } from 'react'
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { formatBarStamp } from '@/lib/trading/replayClock'
 import type { WorkspaceReplaySnapshot } from '@/lib/trading/workspaceReplay'
+import { cn } from '@/lib/utils'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 /** The start bar under the pointer while one is chosen, read without a page render. */
 export interface ReplayPickSource {
@@ -12,6 +17,27 @@ export interface ReplayPickSource {
 }
 
 const NO_PICK: ReplayPickSource = { subscribe: () => () => {}, time: () => null }
+
+/**
+ * A native select drawn as the app's 28px select trigger, inside a
+ * SelectFrame that draws the chevron; the frame carries the width.
+ */
+const SELECT = cn(
+  'h-7 rounded-md border border-edge bg-raised pl-2 text-xs text-foreground outline-none focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50',
+  FRAMED_SELECT
+)
+
+/**
+ * The replay position as a hairline track: the played part in the accent, a
+ * knob on the surface. `--fill` is the played share, set beside the value.
+ */
+const RANGE = cn(
+  'h-4 w-28 shrink-0 cursor-pointer appearance-none rounded-full bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 sm:w-40',
+  '[&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--brand)_var(--fill),var(--line-strong)_var(--fill))]',
+  '[&::-webkit-slider-thumb]:-mt-[5px] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-edge [&::-webkit-slider-thumb]:bg-surface',
+  '[&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-line-strong [&::-moz-range-progress]:h-1 [&::-moz-range-progress]:rounded-full [&::-moz-range-progress]:bg-brand',
+  '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-edge [&::-moz-range-thumb]:bg-surface'
+)
 
 interface Props {
   snapshot: WorkspaceReplaySnapshot
@@ -65,6 +91,9 @@ export function WorkspaceReplayBar({
    * The section says it is open while choosing, so the page's own Escape
    * leaves the side panel alone for this press.
    */
+  // The listener calls the latest onStop without being added again whenever
+  // the parent passes a new one.
+  const stopChoosing = useEffectEvent(onStop)
   useEffect(() => {
     if (!choosing) return
     const onKey = (event: KeyboardEvent) => {
@@ -73,78 +102,103 @@ export function WorkspaceReplayBar({
       if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))
         return
       event.preventDefault()
-      onStop()
+      stopChoosing()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [choosing, onStop])
+  }, [choosing])
   if (phase === 'idle' && !error) return null
   const focused = state?.members.find((member) => member.id === state.focusedId)?.state
   const clock = formatBarStamp(focused?.bar?.time ?? null, interval)
   const picked = phase === 'picking' ? formatBarStamp(pickedTime, interval) : ''
-  const button = 'rounded border border-border px-2 py-1 text-xs hover:bg-accent'
+  const played =
+    state && state.total > 0
+      ? `${Math.round(((state.index + 1) / state.total) * 1000) / 10}%`
+      : '0%'
   const content = (
     <section
-      className="absolute bottom-3 left-1/2 z-30 w-max max-w-[calc(100%_-_1.5rem)] -translate-x-1/2 rounded-lg border border-border bg-popover p-2 shadow-lg"
+      className={cn(
+        'absolute bottom-3 left-1/2 z-30 flex w-max max-w-[calc(100%_-_1.5rem)] -translate-x-1/2 flex-col gap-1 rounded-lg border border-line bg-overlay text-foreground shadow-overlay',
+        choosing ? 'py-1 pr-1 pl-3' : 'p-1'
+      )}
       aria-label="Workspace replay"
       data-trading-dialog-open={choosing ? 'true' : undefined}
     >
       {error && (
-        <p role="alert" className="mb-1 text-xs text-destructive">
+        <p role="alert" className={cn('text-xs text-loss', choosing ? 'pt-1' : 'px-2 pt-1')}>
           {error}
         </p>
       )}
       {phase !== 'idle' && (
-        <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-          <span className="max-w-full break-words font-medium">Replay: {ownerLabel}</span>
-          <select
-            aria-label="Replay scope"
-            disabled={phase === 'loading'}
-            value={scope}
-            className="rounded border bg-background px-2 py-1"
-            onChange={(event) => onScopeChange(event.target.value as 'focused' | 'all')}
+        <div className="flex min-h-7 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs leading-4">
+          <span
+            className={cn(
+              'max-w-full font-medium break-words text-foreground',
+              !choosing && 'pl-2'
+            )}
           >
-            <option value="focused">Selected chart</option>
-            <option value="all">All charts</option>
-          </select>
+            Replay: <span className="font-mono">{ownerLabel}</span>
+          </span>
+          <SelectFrame className="w-34 shrink-0">
+            <select
+              aria-label="Replay scope"
+              disabled={phase === 'loading'}
+              value={scope}
+              className={SELECT}
+              onChange={(event) => onScopeChange(event.target.value as 'focused' | 'all')}
+            >
+              <option value="focused">Selected chart</option>
+              <option value="all">All charts</option>
+            </select>
+          </SelectFrame>
           {(phase === 'picking' || phase === 'loading') && (
-            <output>
+            <output className="text-foreground">
               {phase === 'loading' ? 'Loading replay history' : `Select a bar on ${ownerLabel}`}
             </output>
           )}
           {picked && (
-            <span className="tabular-nums text-muted-foreground" data-replay-picked>
+            <span className="font-mono text-text-3 tabular-nums" data-replay-picked>
               Start: {picked}
             </span>
           )}
           {phase === 'active' && state && (
             <>
-              <button
-                type="button"
-                className={button}
-                aria-label="Previous observation"
-                disabled={state.index < 0}
-                onClick={onStepBack}
-              >
-                Prev
-              </button>
-              <button
-                type="button"
-                className={button}
-                disabled={state.total === 0}
-                onClick={() => (state.playing ? onPause() : onPlay())}
-              >
-                {state.playing ? 'Pause' : 'Play'}
-              </button>
-              <button
-                type="button"
-                className={button}
-                aria-label="Next observation"
-                disabled={state.index >= state.total - 1}
-                onClick={onStep}
-              >
-                Next
-              </button>
+              <span className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="px-2"
+                  aria-label="Previous observation"
+                  disabled={state.index < 0}
+                  onClick={onStepBack}
+                >
+                  <ChromeIcon id="step-back" size={16} />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="px-2"
+                  disabled={state.total === 0}
+                  onClick={() => (state.playing ? onPause() : onPlay())}
+                >
+                  <ChromeIcon id={state.playing ? 'pause' : 'play'} size={16} />
+                  {state.playing ? 'Pause' : 'Play'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="px-2"
+                  aria-label="Next observation"
+                  disabled={state.index >= state.total - 1}
+                  onClick={onStep}
+                >
+                  <ChromeIcon id="step-forward" size={16} />
+                  Next
+                </Button>
+              </span>
               <input
                 type="range"
                 aria-label="Replay position"
@@ -153,16 +207,17 @@ export function WorkspaceReplayBar({
                 value={state.index}
                 disabled={state.total === 0}
                 onChange={(event) => onSeek(Number(event.target.value))}
-                className="w-28 accent-primary sm:w-40"
+                className={RANGE}
+                style={{ '--fill': played } as CSSProperties}
               />
-              <span className="tabular-nums text-muted-foreground">
+              <span className="font-mono whitespace-nowrap text-text-2 tabular-nums">
                 {state.index + 1} / {state.total}
               </span>
               {/* Only while a bar forms over several steps, so a whole-bar
                   replay does not carry a permanent 1/1. */}
               {focused && focused.subSteps > 1 && (
                 <span
-                  className="tabular-nums text-primary"
+                  className="font-mono font-medium text-brand tabular-nums"
                   title="Step of the forming bar"
                   data-replay-substep
                 >
@@ -173,39 +228,45 @@ export function WorkspaceReplayBar({
                   a stop against them has to know. */}
               {focused?.simulated && (
                 <span
-                  className="rounded border border-amber-500/50 px-1 text-amber-600 dark:text-amber-400"
+                  className="inline-flex h-5 items-center rounded-sm border border-warning/40 px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-warning"
                   title="No finer bars for this candle: it forms along a path through its own open, high, low and close, and closes on the real candle"
                 >
                   Simulated
                 </span>
               )}
               {clock && (
-                <span className="tabular-nums font-medium" data-replay-clock>
+                <span
+                  className="font-mono font-medium whitespace-nowrap text-foreground tabular-nums"
+                  data-replay-clock
+                >
                   {clock}
                 </span>
               )}
-              <select
-                aria-label="Replay speed"
-                value={state.speed}
-                onChange={(event) => onPlay(Number(event.target.value))}
-                className="rounded border bg-background px-1 py-1"
-              >
-                {[0.5, 1, 2, 4, 10].map((speed) => (
-                  <option key={speed} value={speed}>
-                    {speed}x
-                  </option>
-                ))}
-              </select>
+              <SelectFrame className="w-[68px] shrink-0">
+                <select
+                  aria-label="Replay speed"
+                  value={state.speed}
+                  onChange={(event) => onPlay(Number(event.target.value))}
+                  className={cn(SELECT, 'font-mono')}
+                >
+                  {[0.5, 1, 2, 4, 10].map((speed) => (
+                    <option key={speed} value={speed}>
+                      {speed}x
+                    </option>
+                  ))}
+                </select>
+              </SelectFrame>
             </>
           )}
-          <button
+          <Button
             type="button"
-            className={button}
+            variant={phase === 'active' ? 'ghost' : 'outline'}
+            size="sm"
             aria-label={phase === 'active' ? 'Stop replay' : 'Cancel replay'}
             onClick={onStop}
           >
             {phase === 'active' ? 'Exit' : 'Cancel'}
-          </button>
+          </Button>
         </div>
       )}
       <Dialog
@@ -222,13 +283,13 @@ export function WorkspaceReplayBar({
           <DialogDescription>
             The charts return to their live sessions and the playhead is lost.
           </DialogDescription>
-          <div className="flex justify-end gap-2">
-            <button type="button" className={button} onClick={onCancelExit}>
+          <div className="flex justify-end gap-2 max-sm:flex-col-reverse max-sm:items-stretch">
+            <Button type="button" variant="outline" onClick={onCancelExit}>
               Stay
-            </button>
-            <button type="button" className={button} onClick={onConfirmExit}>
+            </Button>
+            <Button type="button" onClick={onConfirmExit}>
               Leave
-            </button>
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

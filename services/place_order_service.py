@@ -17,6 +17,7 @@ from utils.constants import (
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
+from utils.order_outcome import note_sandbox_order, send_order
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -178,6 +179,7 @@ def place_order_with_auth(
         success, response, status_code = sandbox_place_order(
             order_data, api_key, original_data, prefetched_quote=prefetched_quote
         )
+        note_sandbox_order(order_data.get("quantity"), success, response)
 
         if emit_event:
             bus.publish(
@@ -221,7 +223,7 @@ def place_order_with_auth(
     unanswered: list[str] = []
     try:
         with watch_for_unanswered_writes() as unanswered:
-            res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
+            res, response_data, order_id = send_order(broker_module, order_data, auth_token)
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
@@ -349,10 +351,11 @@ def place_order(
     # Check if order should be routed to Action Center (semi-auto mode)
     # Only check for API-based calls, not internal calls
     if api_key and not (auth_token and broker):
-        from services.order_router_service import queue_order, should_route_to_pending
+        from services.order_router_service import hold_for_approval
 
-        if should_route_to_pending(api_key, "placeorder"):
-            return queue_order(api_key, original_data, "placeorder")
+        held = hold_for_approval(api_key, original_data, "placeorder")
+        if held is not None:
+            return held
 
     # Validate the order data
     is_valid, _, error_message = validate_order_data(order_data)

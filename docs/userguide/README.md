@@ -55,6 +55,7 @@ This guide takes you from zero to automated trading, covering everything from ba
 - [28 - Two-Factor Authentication](./28-two-factor-auth/README.md)
 - [29 - Troubleshooting](./29-troubleshooting/README.md)
 - [30 - FAQs](./30-faqs/README.md)
+- [Device sign-in: the mobile and TV apps](./device-sign-in.md) - turn it on in Admin, approve a phone or TV with a code, Connected devices
 
 ### Analytics Tools (Module 31)
 - [31 - Tools (Options & Portfolio Analytics Suite)](./31-tools/README.md)
@@ -73,6 +74,8 @@ This guide takes you from zero to automated trading, covering everything from ba
 | Test without real money | [Module 15](./15-analyzer-mode/README.md) |
 | Understand symbol formats | [Symbol Format Guide](./symbol-format/README.md) |
 | Connect TradingView | [Module 16](./16-tradingview-integration/README.md) |
+| Sign in the mobile or TV app | [Device sign-in](./device-sign-in.md) |
+| Run the Agent on Claude Code, Codex, OpenCode or Antigravity | [AI engines](./ai-engines.md) |
 | Build visual strategies | [Module 21](./21-flow-visual-builder/README.md) |
 | Get Telegram alerts | [Module 23](./23-telegram-bot/README.md) |
 | Use options and portfolio analytics | [Module 31](./31-tools/README.md) |
@@ -86,6 +89,8 @@ This guide takes you from zero to automated trading, covering everything from ba
 
 - **Developer Documentation**: [System design](../design/README.md) and [documentation index](../INDEX.md)
 - **Official Docs**: [docs.openalgo.in](https://docs.openalgo.in)
+- **Agent**: [what it can do, bots, engines and routines](https://docs.openalgo.in/new-features/agent)
+- **Mobile and TV apps**: [Mobile App](https://docs.openalgo.in/trading-platform/mobile-app) and [TV App](https://docs.openalgo.in/trading-platform/tv-app)
 - **Community**: [Discord](https://www.openalgo.in/discord)
 - **Video Tutorials**: [YouTube](https://www.youtube.com/@openalgo)
 

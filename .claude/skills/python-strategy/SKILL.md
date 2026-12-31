@@ -8,8 +8,10 @@ description: Build, port, backtest or debug a Python trading strategy that OpenA
 A hosted strategy is **one file**. /python copies it alone into
 `strategies/scripts/`, runs it with **OpenAlgo's own interpreter**, from
 OpenAlgo's folder, with the API key and addresses in the environment, and stops
-it with SIGTERM followed by a kill 5 seconds later. Everything here follows
-from that.
+it with SIGTERM followed by a kill 5 seconds later on Linux and macOS. On
+Windows, Stop kills the process at once (`Popen.terminate()` is
+`TerminateProcess`), so nothing after Stop runs there: no SIGTERM handler, no
+`CLOSE_ON_STOP` close, no last log line. Everything here follows from that.
 
 ## The one rule
 
@@ -33,7 +35,8 @@ uv run python .claude/skills/python-strategy/rehearse.py  workspace/execution/<n
   a `signals()` that reads future bars (exit 3).
 - `rehearse.py` launches the file the way /python does: same interpreter,
   folder, environment, resource limits (read from
-  `blueprints/python_strategy.py`), and Stop with the same grace period. REST
+  `blueprints/python_strategy.py`), and Stop with the same grace period (on
+  Windows it cannot exercise a graceful stop and says so with a WARN). REST
   goes through a guard that forwards reads to the real OpenAlgo and **answers
   every order call itself**, so nothing reaches the broker or the Sandbox,
   whatever analyzer mode says. It reports the orders the strategy would have
@@ -94,7 +97,7 @@ def signals(df):  # closed bars, oldest first
     )
 
 
-# ==== openalgo-strategy-kit 1.0.0 BEGIN ... (the engine, do not edit)
+# ==== openalgo-strategy-kit 1.0.1 BEGIN ... (the engine, do not edit)
 ```
 
 `signals(df)` returns any of `long_entry`, `long_exit`, `short_entry`,
@@ -104,9 +107,8 @@ it closes, at market, through smart orders.
 What the kit does, so the strategy does not have to:
 
 - **Stops, targets, trailing stops and daily limits come from OpenAlgo's risk
-  engine** (`services/risk`), the one behind the scalping terminal and the
-  strategy module. Never write a second evaluator in a strategy; CLAUDE.md
-  makes this an invariant.
+  engine** (`services/risk`), the one behind the `/strategy` module. Never
+  write a second evaluator in a strategy; CLAUDE.md makes this an invariant.
 - **The broker is the record.** At start, and every 30 seconds, it reads the
   broker position for the symbol and product, adopts one that appeared and
   forgets one closed elsewhere. No local state files.
@@ -156,14 +158,15 @@ into the file as numbers.
 `ta.crossover` returns a numpy array, not a Series; the kit aligns it.
 
 **Never sleep through a Stop.** /python kills the process 5 seconds after
-SIGTERM. Wait with `pause(seconds)`; it returns True when a stop arrived.
+SIGTERM (on Windows, at once). Wait with `pause(seconds)`; it returns True when
+a stop arrived.
 
 **One strategy per symbol and product.** Positions are account-wide, so two
 strategies (or a manual trade) in the same symbol and product see and manage
 each other's quantity.
 
-**An index cannot be traded.** `NSE_INDEX` / `BSE_INDEX` give prices; trade the
-futures or options.
+**An index cannot be traded.** `NSE_INDEX`, `BSE_INDEX`, `MCX_INDEX` and
+`GLOBAL_INDEX` give prices; trade the futures or options.
 
 **Daily bars decide at `DECISION_TIME`** (15:20) on today's bar, built from a
 quote if the broker has not published it, because an order after the close is

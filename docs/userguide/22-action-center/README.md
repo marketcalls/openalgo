@@ -2,13 +2,15 @@
 
 ## Enable Semi-Auto Order Mode
 
-Open **API Key** (`/apikey`) from the profile menu and switch **Order Mode** to **Semi-Auto**. Open **Action Center** from the same menu, or visit `/action-center`. Its **Toggle Order Mode** button returns to API Key settings.
+Open **API Key** (`/apikey`) from the profile menu and switch **Order Mode** to **Semi-Auto**. Open **Action Center** from the side rail, or visit `/action-center`. Its **Toggle Order Mode** button returns to API Key settings.
 
 Auto/Semi-Auto and Live/Analyze are separate settings. Supported placements in Semi-Auto are queued for approval. Analyzer execution branches can run directly in the sandbox before live-order approval routing; use [Analyzer Mode](../15-analyzer-mode/README.md) to rehearse and verify the response's mode.
 
 Live regular, smart, basket, split, options, multi-options and GTT placements use the approval queue where their services support it. Read-only account and market-data requests are not queued. Modify, cancel and close-position operations do not become pending approvals; their live service paths can refuse them in Semi-Auto. Check the relevant [order-management API reference](../../api/README.md) before depending on an automated exit or cancellation.
 
 A queued placement responds with `mode: "semi_auto"` and a `pending_order_id`. That ID identifies an approval record, not a broker order or a completed trade.
+
+When OpenAlgo cannot read whether the account is in Auto or Semi-Auto mode, it never treats it as Auto: the request is refused with "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment." Nothing is sent to the broker and nothing is queued here. See [API Key Management](../09-api-key-management/README.md#order-mode).
 
 ## Review Orders
 
@@ -63,6 +65,7 @@ There is no separate public SDK approval API in the Python client. The page's au
 | Approved but no confirmed order | Expand the record and reconcile broker orders, trades and positions |
 | Order parameters wrong | Reject while pending, then correct the source request |
 | Cannot modify/cancel/close through API | Check Semi-Auto restrictions in that operation's reference |
+| "could not read whether this account needs your approval" | Nothing was sent; send it again in a moment, and check `log/errors.jsonl` if it keeps happening |
 | Updates stopped | Check the connection and Refresh before acting again |
 
 OpenAlgo remains a single-user, one-broker deployment. Action Center does not add multi-account management or automatic quantity/value thresholds for choosing Auto versus Semi-Auto.

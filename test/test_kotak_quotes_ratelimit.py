@@ -14,7 +14,7 @@ These pin the retry, the in-flight gate and the request timeout.
 
 import threading
 import time
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -37,10 +37,9 @@ def broker_data():
 
 
 @pytest.fixture(autouse=True)
-def no_real_sleep():
+def no_real_sleep(module_sleep):
     """Keep the backoff arithmetic without paying it in test time."""
-    with patch.object(kotak_data.time, "sleep") as slept:
-        yield slept
+    return module_sleep(kotak_data, MagicMock())
 
 
 def _client(responses):

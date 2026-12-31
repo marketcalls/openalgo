@@ -1,7 +1,7 @@
 # OpenScript on the charting terminal
 
 OpenScript is an open trading language. You write a study once, plot it on the
-`/trading` chart, and backtest or deploy a strategy from the same file.
+`/charts` chart, and backtest or deploy a strategy from the same file.
 
 It is not a replacement for the custom indicators described in
 [custom-indicators.md](custom-indicators.md). The two sit side by side and are
@@ -10,7 +10,7 @@ worth reading before you choose between them.
 
 ## Writing one
 
-Open the chart at `/trading`, choose **Scripts** on the right rail, and select
+Open the chart at `/charts`, choose **Scripts** on the right rail, and select
 **New script**. Choose Study or Strategy to start from its working template.
 
 The panel is an editor, a compiler and the chart, in that order:
@@ -105,6 +105,39 @@ walked as instructions.
 
 A custom indicator can do more because it is unrestricted. That is its purpose
 and its price.
+
+## Studies on a phone or TV
+
+When a phone or TV app is signed in to your OpenAlgo with Charts allowed, the
+OpenScript studies on your `/charts` charts appear on its chart too. The app
+reads your sources from this folder, by a fingerprint of their contents, each
+time it opens, and downloads a source again only after you save a change to it.
+
+- **The source is what is sent.** The compiled program beside it is not. The
+  app compiles each source itself with the same compiler version the web uses,
+  so a study computes the same values on the phone as on `/charts`.
+- **A study that does not compile there is left out**, with "could not be
+  compiled", or "needs a newer app" when the script uses a newer version of the
+  language than the app knows. The rest of the chart still loads.
+- **Nothing runs on the server for it, and nothing trades.** A strategy on the
+  phone's chart shows what Run on chart shows on the web: its plots and the
+  fills of its backtest. Deploying and starting a strategy stays on
+  `/charts`, and a device never starts, stops or changes a run.
+- **No new permission.** A study is a program the engine walks, not code the
+  page runs, so it does not change how the phone's chart treats one-tap trading
+  or links, the way a custom indicator does.
+- **The same limits as custom indicators.** At most 64 OpenScript files, each
+  up to 256 kB (the size a script can be saved at anyway), and 4 MB together
+  with your custom indicators, which are counted first; scripts are taken in
+  name order. A file that holds one of your saved keys or tokens (your API
+  key, a broker token, a bot token, a webhook address and the rest the custom
+  indicators guide lists), or a link to another file, is not sent, and the app
+  is told why. Never write one into a script, not even in a comment.
+- **The same rule for settings.** A study setting whose name looks like a key
+  or a password (`token`, `secret`, `webhook` and the rest) is not sent, and
+  the study runs on the phone with that input's default. See
+  [On a phone or TV](custom-indicators.md#on-a-phone-or-tv) in the custom
+  indicators guide.
 
 ## What is stored, and how a runner reads it
 
@@ -261,7 +294,7 @@ A deployment is a saved strategy, instrument, exchange and interval, with an opt
 
 ### Deploy and Start
 
-1. Open **Strategies** on `/trading`'s right rail and choose **Deploy a strategy**.
+1. Open **Strategies** on `/charts`'s right rail and choose **Deploy a strategy**.
 2. Choose a saved, compiling Strategy. Pick the instrument from the symbol master, its exchange, an available interval and the product where needed (`CNC`, `NRML` or `MIS`).
 3. Set the script's inputs, or leave them empty to use its defaults, then choose **Deploy** to save the settings. Saving settings does not start a process.
 4. Check the panel's **Live/Analyzer** badge. Choose **Start live** or **Start in sandbox**, as the current platform mode requires.
@@ -271,7 +304,7 @@ The instrument and interval are part of a deployment's identity. Changing either
 
 The current server runner sizes orders from units or lots, using known contract metadata; money-based and percent-of-equity sizing are refused. It sends whole-unit order quantities, so a fractional quantity that another API path accepts is not automatically supported here. Read startup refusals in the log.
 
-A server run outlives the browser tab. Closing `/trading` does not stop it. Its orders use OpenAlgo's own order path and key; it does not bypass order-mode checks or choose a destination independently of the platform's Live/Analyze setting.
+A server run outlives the browser tab. Closing `/charts` does not stop it. Its orders use OpenAlgo's own order path and key; it does not bypass order-mode checks or choose a destination independently of the platform's Live/Analyze setting.
 
 ### Pause and Stop Have Different Effects
 
@@ -322,7 +355,7 @@ Unknown settings fields are refused. There is no `mode`, destination or `force_l
 
 The platform-wide analyzer setting decides the destination of each order. Live mode can send real broker orders; Analyze uses the sandbox. The runner does not pass `force_live`. Rehearse in Analyze and reconcile positions before changing mode.
 
-The runner remembers the destination of accepted orders. If it detects a destination change while holding a position, it stops and records what must be checked manually. If it was flat, it can follow the new destination. This safeguard does not move or close the old position, and a response can already have arrived from the changed destination when the difference is detected. Check both books and the broker terminal.
+The runner remembers the destination of accepted orders. Before it sends an order while holding a position, and before Stop sends its closing order, it reads the platform's current setting. If the destination has changed while it holds a position, it sends nothing: a strategy's order stops the run and records what must be checked manually, and Stop's close is refused with the run left running. If it was flat, it can follow the new destination. This safeguard does not move or close the old position, and the setting can change between that read and the order, so a response can still arrive from the changed destination; the run then stops, and a close is not reported as done. Check both books and the broker terminal.
 
 Broker switching is refused while relevant live automation, including Live OpenScript runs, is still running. See [Broker Connection](userguide/06-broker-connection/README.md). Pausing or logging out is not an instruction to close a position.
 

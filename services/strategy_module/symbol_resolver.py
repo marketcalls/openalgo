@@ -65,7 +65,7 @@ STRIKE_MODES = ("atm", "strike")
 #: Offsets from the money, in strike steps. Bounded at five because a basket
 #: that reaches further than that is nearly always a typo, and an unbounded
 #: offset silently walks off the end of a thin chain.
-ATM_OFFSET_PATTERN = re.compile(r"^(ATM|ITM[1-5]|OTM[1-5])$")
+ATM_OFFSET_PATTERN = re.compile(r"^(ATM|(ITM|OTM)([1-9]|[1-4][0-9]|50))$")
 
 #: Exchanges that list derivatives under their own code. An exchange already in
 #: this set is used as given rather than being run through the underlying to
@@ -644,6 +644,7 @@ def resolve_underlying_ltp(
     underlying: str,
     exchange: str,
     api_key: str | None = None,
+    expiry: str | None = None,
 ) -> UnderlyingQuote:
     """The instrument an ATM strike is measured against, and its last price.
 
@@ -651,7 +652,7 @@ def resolve_underlying_ltp(
     ``option_symbol_service.resolve_underlying_quote`` already encodes it: an
     index option prices off the spot index on NSE_INDEX or BSE_INDEX, a stock
     option off the cash equity on NSE or BSE, and an MCX commodity option off
-    its nearest unexpired future, because MCX lists a CRUDEOIL19AUG26FUT and no
+    the future it is written on, because MCX lists a CRUDEOIL19AUG26FUT and no
     plain CRUDEOIL at all. The same holds for CDS, BCD, NCDEX and NCO.
 
     Args:
@@ -661,6 +662,9 @@ def resolve_underlying_ltp(
             at, because guessing needs a hardcoded list of index names and gets
             every stock that shares a prefix with one wrong.
         api_key: Optional OpenAlgo API key for ``get_quotes``.
+        expiry: The option's expiry as DDMMMYY, which on an exchange with no
+            spot picks the future of its own contract month. Without it the
+            near-month future is quoted.
 
     Returns:
         An :class:`UnderlyingQuote`. ``symbol`` and ``exchange`` are what was
@@ -686,15 +690,11 @@ def resolve_underlying_ltp(
             code="invalid_underlying_exchange",
         )
 
-    resolved = option_symbol_service.resolve_underlying_quote(base_symbol, exch)
+    resolved = option_symbol_service.resolve_underlying_quote(base_symbol, exch, expiry=expiry)
     if resolved is None:
         return UnderlyingQuote(
             ok=False,
-            error=(
-                f"No unexpired futures contract for {base_symbol} on {exch}, so there is "
-                "no reference price for the ATM strike. Check the symbol, or "
-                "re-download the master contract."
-            ),
+            error=option_symbol_service.no_underlying_future_message(base_symbol, exch, expiry),
             code="no_underlying_contract",
         )
 
@@ -863,7 +863,7 @@ def resolve_leg(
                             and options only; default "current".
             ``option_type`` "CE" or "PE". Options only.
             ``strike_mode`` "atm" or "strike". Options only, default "atm".
-            ``atm_offset``  "ATM", "ITM1".."ITM5", "OTM1".."OTM5", default
+            ``atm_offset``  "ATM", "ITM1".."ITM50", "OTM1".."OTM50", default
                             "ATM". Used when ``strike_mode`` is "atm".
             ``strike``      An absolute strike, fractional allowed. Used when
                             ``strike_mode`` is "strike".
@@ -1139,7 +1139,7 @@ def _resolve_options_leg(
             return _fail_leg(
                 "invalid_offset",
                 f"Unknown offset {offset_raw!r} on a {base_symbol} option leg. "
-                "Supported offsets are ATM, ITM1 to ITM5 and OTM1 to OTM5.",
+                "Supported offsets are ATM, ITM1 to ITM50 and OTM1 to OTM50.",
                 exchange=exchange,
                 expiry=expiry.expiry,
                 expiry_symbol=expiry.expiry_symbol,
@@ -1159,7 +1159,9 @@ def _resolve_options_leg(
                 )
             ltp = float(underlying_ltp)
         else:
-            quote = resolve_underlying_ltp(base_symbol, underlying_exchange, api_key)
+            quote = resolve_underlying_ltp(
+                base_symbol, underlying_exchange, api_key, expiry=expiry.expiry_symbol
+            )
             if not quote.ok:
                 return _fail_leg(
                     quote.code or "no_ltp",

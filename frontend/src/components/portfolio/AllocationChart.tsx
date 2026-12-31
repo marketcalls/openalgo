@@ -12,6 +12,7 @@
  * does not exist.
  */
 import { useState } from 'react'
+import { cn } from '@/lib/utils'
 
 interface Props {
   dates: string[]
@@ -21,20 +22,16 @@ interface Props {
   height?: number
 }
 
-// Distinct at a glance, and stable per position so a symbol keeps its colour
-// between the chart and the legend.
+// The theme's five series colours, stable per position so a symbol keeps its
+// colour between the chart and the legend. Bands six to ten repeat the five
+// paler, and the legend beside the chart names every one.
+const SERIES = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5']
 const PALETTE = [
-  '#3b82f6', '#f59e0b', '#14b8a6', '#ef4444', '#22c55e',
-  '#a855f7', '#06b6d4', '#f97316', '#84cc16', '#ec4899',
+  ...SERIES.map((token) => `var(${token})`),
+  ...SERIES.map((token) => `color-mix(in oklab, var(${token}) 50%, var(--surface))`),
 ]
 
-export function AllocationChart({
-  dates,
-  symbols,
-  series,
-  average,
-  height = 300,
-}: Props) {
+export function AllocationChart({ dates, symbols, series, average, height = 300 }: Props) {
   const [hover, setHover] = useState<number | null>(null)
   if (dates.length === 0 || symbols.length === 0) return null
 
@@ -50,9 +47,7 @@ export function AllocationChart({
     const upper = lower.map((v, i) => v + (values[i] ?? 0))
     running = upper
     const top = upper.map((v, i) => `${x(i).toFixed(3)},${(100 - v * 100).toFixed(3)}`)
-    const bottom = lower
-      .map((v, i) => `${x(i).toFixed(3)},${(100 - v * 100).toFixed(3)}`)
-      .reverse()
+    const bottom = lower.map((v, i) => `${x(i).toFixed(3)},${(100 - v * 100).toFixed(3)}`).reverse()
     return {
       symbol,
       colour: PALETTE[s % PALETTE.length],
@@ -62,8 +57,8 @@ export function AllocationChart({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-start gap-4">
-        <div className="relative flex-1" style={{ height }}>
+      <div className="flex items-start gap-4 max-md:flex-col max-md:items-stretch">
+        <div className="relative ml-10 min-w-0 flex-1" style={{ height }}>
           <svg
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
@@ -90,39 +85,48 @@ export function AllocationChart({
                 stroke="currentColor"
                 strokeWidth={0.3}
                 vectorEffect="non-scaling-stroke"
-                className="text-foreground/60"
+                className="text-foreground"
               />
             )}
           </svg>
-          <div className="pointer-events-none absolute inset-y-0 -left-9 flex w-8 flex-col justify-between text-[10px] text-muted-foreground">
+          <div className="text-text-3 pointer-events-none absolute inset-y-0 -left-10 flex w-8 flex-col justify-between text-right font-mono text-xs leading-none tabular-nums">
             <span>100%</span>
             <span>50%</span>
             <span>0%</span>
           </div>
         </div>
 
-        <div className="w-40 shrink-0 space-y-1 text-xs">
+        <div className="w-full shrink-0 space-y-1 text-xs leading-4 md:w-44">
           {symbols.map((s, i) => (
             <div key={s} className="flex items-center gap-1.5">
               <span
-                className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm"
+                aria-hidden="true"
+                className="inline-block size-2.5 shrink-0 rounded-[2px]"
                 style={{ background: PALETTE[i % PALETTE.length] }}
               />
-              <span className="truncate">{s}</span>
-              <span className="ml-auto tabular-nums text-muted-foreground">
+              <span className="text-foreground min-w-0 font-mono [overflow-wrap:anywhere]">
+                {s}
+              </span>
+              <span className="text-text-2 ml-auto font-mono tabular-nums">
                 {hover !== null
                   ? `${((series[s]?.[hover] ?? 0) * 100).toFixed(1)}%`
                   : `${((average[s] ?? 0) * 100).toFixed(1)}%`}
               </span>
             </div>
           ))}
-          <div className="border-t pt-1 text-[10px] text-muted-foreground">
+          <div
+            className={cn(
+              'text-text-3 border-t border-line pt-1 text-xs',
+              hover !== null && 'font-mono tabular-nums',
+              '[--tw-border-style:var(--rule-style)]'
+            )}
+          >
             {hover !== null ? dates[hover] : 'average weight'}
           </div>
         </div>
       </div>
 
-      <div className="flex justify-between text-[10px] text-muted-foreground">
+      <div className="text-text-3 ml-10 flex justify-between font-mono text-xs tabular-nums md:mr-48">
         <span>{dates[0]}</span>
         <span>{dates[dates.length - 1]}</span>
       </div>

@@ -1,0 +1,132 @@
+{
+  "suite": "math-options",
+  "gate": {
+    "hard": false,
+    "reason": "Greeks, IV and the option analytics inform a trade but do not size or price an order, so a miss here is a wrong number on a page, not a wrong order; it still fails the run."
+  },
+  "tolerance": [
+    {
+      "measurement": "reference-matches-published-values.norm_cdf*",
+      "abs": 1e-15,
+      "reason": "The 60-digit reference must reproduce the printed normal table to the last double digit."
+    },
+    {
+      "measurement": "reference-matches-published-values.haug_black76_call",
+      "abs": 5e-05,
+      "reason": "Haug prints the Black-76 example to four decimals (1.7011)."
+    },
+    {
+      "measurement": "reference-matches-published-values.excel_xirr",
+      "abs": 5e-09,
+      "reason": "Excel's help page prints the XIRR example to nine decimals (0.373362535)."
+    },
+    {
+      "measurement": "server-*.iv",
+      "abs": 0.006,
+      "reason": "The server rounds IV to 2 decimals of a percent (0.005) and its solver converges well inside the rest."
+    },
+    {
+      "measurement": "server-*.delta",
+      "abs": 6e-05,
+      "reason": "The server rounds delta to 4 decimals (0.00005)."
+    },
+    {
+      "measurement": "server-*.gamma",
+      "abs": 6e-07,
+      "reason": "The server rounds gamma to 6 decimals (5e-7)."
+    },
+    {
+      "measurement": "server-*.theta",
+      "abs": 6e-05,
+      "rel": 1e-06,
+      "reason": "The server rounds theta to 4 decimals (0.00005); the relative part covers IV solved to 1e-8 on large thetas."
+    },
+    {
+      "measurement": "server-*.vega",
+      "abs": 6e-05,
+      "rel": 1e-06,
+      "reason": "The server rounds vega to 4 decimals (0.00005)."
+    },
+    {
+      "measurement": "server-*.rho",
+      "abs": 6e-07,
+      "reason": "The server rounds rho to 6 decimals (5e-7)."
+    },
+    {
+      "measurement": "server-*.days_to_expiry*",
+      "abs": 6e-05,
+      "reason": "The service rounds days to expiry to 4 decimals, so half a unit of the last place is the most an exact answer can be off; ten minutes of a wrong cut-off is 0.0069 days."
+    },
+    {
+      "measurement": "server-put-call-parity.iv_gap_max",
+      "abs": 0.011,
+      "reason": "Each side's IV is rounded to 2 decimals, so two equal IVs may print 0.01 apart; more is a real gap."
+    },
+    {
+      "measurement": "server-put-call-parity.delta_gap_max",
+      "abs": 0.00011,
+      "reason": "Each delta is rounded to 4 decimals, so their difference may be 0.0001 off the discount."
+    },
+    {
+      "measurement": "server-iv-round-trip.iv_error_max",
+      "abs": 0.006,
+      "reason": "The solved IV is rounded to 2 decimals of a percent."
+    },
+    {
+      "measurement": "max-pain.*",
+      "abs": 0.005,
+      "reason": "Strike and pain are exact sums of whole OI times strike distances; the service rounds pain to 2 decimals."
+    },
+    {
+      "measurement": "pcr.total_*",
+      "abs": 0,
+      "reason": "OI totals are sums of whole numbers."
+    },
+    {
+      "measurement": "pcr.pcr_oi",
+      "abs": 0.005,
+      "reason": "The service rounds PCR to 2 decimals."
+    },
+    {
+      "measurement": "gex-counts-oi-once.ce_gex_over_gamma_oi",
+      "abs": 0.002,
+      "reason": "The ratio is 1 when GEX is gamma times OI; the returned gamma is rounded to 6 decimals, which moves the ratio by under 0.1 percent."
+    },
+    {
+      "measurement": "gex-prices-off-the-forward.ce_gamma_*",
+      "abs": 6e-07,
+      "reason": "GEX rounds gamma to 6 decimals."
+    },
+    {
+      "measurement": "iv-smile-prices-off-the-forward.*",
+      "abs": 0.011,
+      "reason": "Each IV is rounded to 2 decimals and ATM IV and skew combine two of them."
+    },
+    {
+      "measurement": "gamma-density-prices-off-the-forward.iv_*",
+      "abs": 0.006,
+      "reason": "Gamma density rounds its strike IV to 2 decimals of a percent."
+    },
+    {
+      "measurement": "gamma-density-prices-off-the-forward.density_*",
+      "rel": 0.0001,
+      "reason": "Density is gamma times OI from an IV solved to solver precision; one part in ten thousand is far below a visible bar."
+    },
+    {
+      "measurement": "vol-surface.iv_*",
+      "abs": 0.006,
+      "reason": "The surface rounds IV to 2 decimals of a percent."
+    },
+    {
+      "measurement": "synthetic-future.*",
+      "abs": 0.005,
+      "reason": "The synthetic future is rounded to 2 decimals; strike plus call less put is exact otherwise."
+    },
+    {
+      "measurement": "forward-checked-against-underlying.forward_*",
+      "abs": 0.01,
+      "reason": "Every honest pair in these chains implies the same forward to the last decimal, so a right answer is that forward as the function rounds it, to 4 decimals; the nearest wrong answer, the underlying, is 112 points away."
+    }
+  ],
+  "known_failures": []
+}

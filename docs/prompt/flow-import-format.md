@@ -348,7 +348,7 @@ trigger pending SL and LIMIT orders.
 **Subscriptions are released with the workflow.** A subscribe node opens a
 broker-side subscription against a process-wide client, so one left behind is
 held for the life of the worker and counts against the per-broker symbol
-ceiling that `/trading` and the Sandbox engine share. Deactivating or deleting
+ceiling that `/charts` and the Sandbox engine share. Deactivating or deleting
 a workflow now gives back everything it opened. You still do not need an
 `unsubscribe` node for cleanup; use one only to drop a stream mid-run.
 
@@ -832,7 +832,7 @@ on. Every underlying in the table above decides both by name:
 |---|---|---|
 | NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50 | `NSE_INDEX` (the index level) | `NFO` |
 | SENSEX, BANKEX, SENSEX50 | `BSE_INDEX` (the index level) | `BFO` |
-| GOLD, GOLDM, SILVER, SILVERM, CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, MCXBULLDEX | `MCX` (the **near-month future**) | `MCX` |
+| GOLD, GOLDM, SILVER, SILVERM, CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, MCXBULLDEX | `MCX` (the **future the expiry's options are written on**) | `MCX` |
 
 MCX differs from the equity segments in two ways that matter when writing a
 workflow by hand:
@@ -840,9 +840,11 @@ workflow by hand:
 - **There is no separate derivatives exchange.** NFO is to NSE what nothing is
   to MCX - the future, the option and the quote all live on `MCX`.
 - **There is no spot instrument.** `CRUDEOIL` on its own is not a tradable
-  symbol, so the ATM strike is priced off the nearest unexpired future
-  (`CRUDEOIL21SEP26FUT`), resolved automatically. If no unexpired future exists
-  the node fails rather than guessing a reference price.
+  symbol, so the ATM strike is priced off the future the chosen expiry's
+  options are written on, resolved automatically: the first future expiring on
+  or after the option, so a `17NOV26` leg reads `CRUDEOIL19NOV26FUT` even while
+  the October future is still trading. If no such future is listed the node
+  fails rather than guessing a reference price.
 
 The `exchange` field is a **fallback, not an override**: it is read only when
 `underlying` is not one of the names above, which is how you reach a stock
@@ -1500,7 +1502,19 @@ performance while another strategy holds the same contract.
 
 Exposes `{{name.realized}}`, `{{name.today_realized}}`, `{{name.unrealized}}`,
 `{{name.total}}`, `{{name.today_total}}`, `{{name.open_quantity}}`,
-`{{name.unpriced_legs}}` and a per-leg `{{name.legs[0].*}}` breakdown.
+`{{name.unpriced_legs}}`, `{{name.mode}}`, `{{name.undecided_legs}}` and a
+per-leg `{{name.legs[0].*}}` breakdown.
+
+**Live and Sandbox are counted apart.** The node reports the mode OpenAlgo is
+in when it runs, which is also where the workflow's orders go, and `mode` says
+which (`live` or `sandbox`). Switch the mode while a position is open and the
+node reports the other side, until you switch back. Resetting the sandbox clears
+the strategy's Sandbox figures.
+
+`undecided_legs` counts legs recorded before the two were kept apart that could
+be either. They are included in the figures of both modes, as they were then, so
+an exit on such a position works as before. The run log says so and names the
+command that gives them to one mode.
 
 `legs` lists **open legs first**, so whenever `open_quantity` is non-zero,
 `{{name.legs[0]}}` is an open leg. The book keeps a strategy's flat legs
@@ -1508,6 +1522,16 @@ indefinitely and resets their `average_price` to 0 when they close, so without
 that ordering a positional read would eventually land on a stale closed leg and
 a percentage calculation would divide by zero. Guard on `open_quantity` before
 reading a leg.
+
+**A leg ends with its position.** An intraday (MIS) leg is flat from the next
+trading day (03:00 IST) on, except on a crypto venue. Closing the whole position
+with **Close** on the Positions page, or the sandbox closing it with **Close
+All** or its own square-off, ends every strategy's leg in that contract at the
+price the closing order filled at. If it fills only in part, that part is booked
+when one strategy held the position, and nothing when several did. **Close All**
+in Live ends no leg, because OpenAlgo does not record which position each of its
+orders closes: an MIS leg then ends with the day, any other stays open here
+until the strategy sells it.
 
 The book is fed from orders placed **through OpenAlgo carrying a strategy
 tag**; a position opened by hand in the broker terminal is invisible to it.
@@ -1994,7 +2018,7 @@ resolve. Shapes below were captured from live responses, not inferred.
 | `priorPeriodOhlc` | `{status, symbol, exchange, period, date, open, high, low, close, volume, pdh, pdl, pdc}` | `{{pd.pdh}}`, `{{pd.pdl}}`, `{{pd.close}}` |
 | `barOffset` | `{status, symbol, exchange, offsetBars, timestamp, open, high, low, close, volume}` | `{{b.close}}`, `{{b.high}}` |
 | `calendar` | `{status, date, is_trading_day, is_trading_holiday, is_weekend, weekday, weekday_num, day, month, quarter, year, week_of_year, day_of_year, is_new_day, is_new_week, is_new_month, is_new_quarter, is_new_year, is_last_day_of_week, is_last_day_of_month, is_last_day_of_quarter, is_last_day_of_year, prev_trading_day, next_trading_day, first_trading_day_of_week, first_trading_day_of_month, first_trading_day_of_quarter, last_trading_day_of_week, last_trading_day_of_month, last_trading_day_of_quarter}` | `{{cal.is_new_month}}`, `{{cal.is_trading_day}}`, `{{cal.prev_trading_day}}` |
-| `strategyPnl` | `{status, strategy, realized, today_realized, unrealized, total, today_total, open_quantity, unpriced_legs, legs: [{symbol, exchange, product, quantity, average_price, ltp, realized, today_realized, unrealized}]}` | `{{pnl.total}}`, `{{pnl.today_total}}`, `{{pnl.today_realized}}`, `{{pnl.open_quantity}}` |
+| `strategyPnl` | `{status, strategy, realized, today_realized, unrealized, total, today_total, open_quantity, unpriced_legs, mode, undecided_legs, legs: [{symbol, exchange, product, quantity, average_price, ltp, realized, today_realized, unrealized}]}` | `{{pnl.total}}`, `{{pnl.today_total}}`, `{{pnl.today_realized}}`, `{{pnl.open_quantity}}` |
 
 `strategyPnl` reports **only this strategy's** legs, not the account's. It
 defaults to the workflow's own name, which is the same tag its order nodes
@@ -2037,7 +2061,7 @@ guard that refuses to run live.
 | `expiry` | `{status, message, data: ["04-AUG-26", ...]}` | `{{e.data[0]}}` |
 | `optionSymbol` | `{status, symbol, exchange, lotsize, tick_size, freeze_qty, underlying_ltp}` (**flat, not under `data`**) | `{{os.symbol}}`, `{{os.lotsize}}` |
 | `optionChain` | `{status, underlying, underlying_ltp, expiry_date, atm_strike, chain: [{strike, ce: {...}, pe: {...}}]}` | `{{ch.atm_strike}}`, `{{ch.chain[0].ce.ltp}}` |
-| `syntheticFuture` | `{status, underlying, expiry, atm_strike, synthetic_future_price, underlying_ltp}` | `{{sf.synthetic_future_price}}` |
+| `syntheticFuture` | `{status, underlying, expiry, atm_strike, synthetic_future_price, forward_source, underlying_ltp}` | `{{sf.synthetic_future_price}}` |
 
 **Condition nodes** do not produce an `outputVariable`; they emit a
 `condition` boolean consumed by edge routing. Reference a condition's *inputs*
@@ -2607,7 +2631,7 @@ Valid `exchange` values across all nodes:
 | `BSE_INDEX` | BSE Indices (same usage as above) |
 | `MCX_INDEX` | MCX sectoral index feeds - MCXBULLDEX, MCXMETLDEX, MCXAGRI (quote only). The tradable MCXBULLDEX futures and options live on `MCX`, not here. |
 | `GLOBAL_INDEX` | Global indices - US30, JAPAN225, HANGSENG, GIFTNIFTY (quote only, Zerodha) |
-| `CRYPTO` | Crypto derivatives (Delta Exchange only) |
+| `CRYPTO` | Crypto spot and derivatives (Delta Exchange and CoinDCX only) |
 
 The index and crypto codes are quote-only or broker-specific; an order node
 using one is accepted by the validator but will be refused by a broker that

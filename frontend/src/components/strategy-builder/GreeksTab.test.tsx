@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { mergeOptionChainMarketData } from '@/hooks/useOptionChainLive'
+import { positionLegGreeks } from '@/lib/strategyContracts'
 import type { StrategyLeg } from '@/lib/strategyMath'
 import { makeFormatCurrency } from '@/lib/utils'
-import { GreeksTab, type LegGreeks } from './GreeksTab'
+import { aggregatePositionGreeks, GreeksTab, type LegGreeks } from './GreeksTab'
 
 function optionLeg(overrides: Partial<StrategyLeg> = {}): StrategyLeg {
   return {
@@ -114,5 +116,79 @@ describe('GreeksTab positional units', () => {
     expect(screen.getByTestId('net-vega')).toHaveTextContent('$1,000.00')
     expect(screen.getByTestId('net-delta')).not.toHaveTextContent('$')
     expect(screen.getByTestId('net-gamma')).not.toHaveTextContent('$')
+  })
+})
+
+describe('a deep in-the-money leg in the last minutes before expiry', () => {
+  function contract(symbol: string, ltp: number) {
+    return {
+      symbol,
+      label: symbol,
+      ltp,
+      bid: 0,
+      ask: 0,
+      bid_qty: 0,
+      ask_qty: 0,
+      open: ltp,
+      high: ltp,
+      low: ltp,
+      prev_close: ltp,
+      volume: 0,
+      oi: 0,
+      lotsize: 75,
+      tick_size: 0.05,
+    }
+  }
+
+  it('keeps its full delta in the position total', () => {
+    // The ATM pair puts the forward at 24000. The 23000 call at 1002 is 2 points
+    // over intrinsic and needs 618 percent five minutes out: its IV is not
+    // reported, and its delta is 1, not dropped from the total.
+    const now = Math.floor(Date.now() / 1000)
+    const polled = {
+      status: 'success' as const,
+      underlying: 'NIFTY',
+      underlying_symbol: 'NIFTY',
+      underlying_exchange: 'NSE_INDEX',
+      underlying_ltp: 24000,
+      underlying_prev_close: 24000,
+      expiry_date: '29DEC26',
+      expiry_ts: now + 5 * 60,
+      server_ts: now,
+      atm_strike: 24000,
+      chain: [
+        {
+          strike: 23000,
+          ce: contract('NIFTY29DEC2623000CE', 1002),
+          pe: contract('NIFTY29DEC2623000PE', 0.05),
+        },
+        {
+          strike: 24000,
+          ce: contract('NIFTY29DEC2624000CE', 20),
+          pe: contract('NIFTY29DEC2624000PE', 20),
+        },
+      ],
+    }
+    const leg = optionLeg({
+      id: 'deep-call',
+      strike: 23000,
+      lots: 2,
+      lotSize: 75,
+      symbol: 'NIFTY29DEC2623000CE',
+    })
+
+    const merged = mergeOptionChainMarketData(polled, 'NFO', new Map(), 0)
+    const greeks = positionLegGreeks(leg, merged.chain[0].ce ?? undefined)
+
+    expect(greeks).toMatchObject({ delta: 1, gamma: 0, theta: 0, vega: 0 })
+    expect(aggregatePositionGreeks([leg], { [leg.id]: greeks }).delta).toBe(150)
+    render(
+      <GreeksTab
+        legs={[leg]}
+        greeksByLeg={{ [leg.id]: greeks }}
+        formatCurrency={makeFormatCurrency(null)}
+      />
+    )
+    expect(screen.getByTestId('net-delta')).toHaveTextContent('150.00')
   })
 })

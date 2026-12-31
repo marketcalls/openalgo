@@ -68,34 +68,40 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
 
-def delete_symtoken_table():
-    logger.info("Deleting Symtoken Table")
-    SymToken.query.delete()
-    db_session.commit()
+def replace_symtoken_table(frames):
+    """Swap the master contract in one transaction.
 
-
-def copy_from_dataframe(df):
-    logger.info("Performing Bulk Insert")
-    data_dict = df.to_dict(orient="records")
-
-    existing_token_exchange = {
-        (result.token, result.exchange)
-        for result in db_session.query(SymToken.token, SymToken.exchange).all()
-    }
-    filtered_data_dict = [
-        row for row in data_dict if (row["token"], row["exchange"]) not in existing_token_exchange
-    ]
+    ``frames`` is a list of (segment, DataFrame). Rows with no symbol or
+    brsymbol (both NOT NULL), and a row whose (token, exchange) was already
+    taken by an earlier segment, are dropped. The delete and the insert commit
+    together, so any failure rolls back to the previous contract instead of
+    leaving the table empty or half-filled.
+    """
+    records = []
+    seen = set()
+    for segment, df in frames:
+        if df is None or df.empty:
+            raise RuntimeError(
+                f"The TradeSmart {segment} symbol file had no usable rows. "
+                "Your existing symbols were kept; try the download again."
+            )
+        df = df.dropna(subset=["symbol", "brsymbol"])
+        rows = [
+            row
+            for row in df.to_dict(orient="records")
+            if (row["token"], row["exchange"]) not in seen
+        ]
+        seen.update((row["token"], row["exchange"]) for row in rows)
+        records.extend(rows)
 
     try:
-        if filtered_data_dict:
-            db_session.bulk_insert_mappings(SymToken, filtered_data_dict)
-            db_session.commit()
-            logger.info(f"Bulk insert completed with {len(filtered_data_dict)} new records.")
-        else:
-            logger.info("No new records to insert.")
-    except Exception as e:
-        logger.error(f"Error during bulk insert: {e}")
+        SymToken.query.delete()
+        db_session.bulk_insert_mappings(SymToken, records)
+        db_session.commit()
+        logger.info(f"Replaced symtoken table with {len(records)} records")
+    except Exception:
         db_session.rollback()
+        raise
 
 
 # TradeSmart's own Noren scrip masters, served from the v2 API host (verified
@@ -112,12 +118,17 @@ tradesmart_urls = {
 
 
 def download_and_unzip_tradesmart_data(output_path):
-    """Download and unzip the Noren scrip-master text files into ``output_path``."""
+    """Download and unzip the Noren scrip-master text files into ``output_path``.
+
+    Raises if any file fails, so the caller never replaces the stored contract
+    with a partial set or with a file left over from an earlier run.
+    """
     logger.info("Downloading and Unzipping TradeSmart (Noren) Data")
     if not os.path.exists(output_path):
         os.makedirs(output_path)
 
     downloaded_files = []
+    failed = []
     for key, url in tradesmart_urls.items():
         try:
             response = requests.get(url, timeout=30)
@@ -128,8 +139,16 @@ def download_and_unzip_tradesmart_data(output_path):
                 downloaded_files.append(f"{key}.txt")
             else:
                 logger.error(f"Failed to download {key}: status {response.status_code}")
+                failed.append(key)
         except Exception as e:
             logger.error(f"Error downloading {key} from {url}: {e}")
+            failed.append(key)
+
+    if failed:
+        raise RuntimeError(
+            f"Could not download the TradeSmart symbol files for {', '.join(failed)}. "
+            "Your existing symbols were kept; try the download again."
+        )
 
     return downloaded_files
 
@@ -483,14 +502,16 @@ def master_contract_download():
     output_path = "tmp"
     try:
         download_and_unzip_tradesmart_data(output_path)
-        delete_symtoken_table()
 
-        copy_from_dataframe(process_tradesmart_nse_data(output_path))
-        copy_from_dataframe(process_tradesmart_bse_data(output_path))
-        copy_from_dataframe(process_tradesmart_nfo_data(output_path))
-        copy_from_dataframe(process_tradesmart_cds_data(output_path))
-        copy_from_dataframe(process_tradesmart_mcx_data(output_path))
-        copy_from_dataframe(process_tradesmart_bfo_data(output_path))
+        frames = [
+            ("NSE", process_tradesmart_nse_data(output_path)),
+            ("BSE", process_tradesmart_bse_data(output_path)),
+            ("NFO", process_tradesmart_nfo_data(output_path)),
+            ("CDS", process_tradesmart_cds_data(output_path)),
+            ("MCX", process_tradesmart_mcx_data(output_path)),
+            ("BFO", process_tradesmart_bfo_data(output_path)),
+        ]
+        replace_symtoken_table(frames)
 
         delete_tradesmart_temp_data(output_path)
 
@@ -502,11 +523,11 @@ def master_contract_download():
         logger.info("Successfully downloaded and processed all contracts")
     except Exception as e:
         error_msg = f"Error in master contract download: {e}"
-        logger.error(error_msg)
+        logger.exception(error_msg)
         if socketio:
-            return socketio.emit(
-                "master_contract_download", {"status": "error", "message": error_msg}
-            )
+            socketio.emit("master_contract_download", {"status": "error", "message": error_msg})
+        # The shared caller (utils/auth_utils) records the download as failed
+        # only when this raises; a normal return is recorded as success.
         raise
     finally:
         db_session.remove()

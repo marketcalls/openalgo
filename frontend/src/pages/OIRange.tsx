@@ -1,10 +1,17 @@
-import { Check, ChevronsUpDown, Minus, Plus, RotateCcw } from 'lucide-react'
+import { Check, ChevronDown, Minus, Plus, RotateCcw } from 'lucide-react'
 import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type OIDataResponse, oiTrackerApi } from '@/api/oi-tracker'
-import { Badge } from '@/components/ui/badge'
+import {
+  TOOL_COMBOBOX,
+  TOOL_COMBOBOX_VALUE,
+  TOOL_PRIMARY,
+  TOOL_SELECT,
+  ToolChartState,
+  ToolControlBand,
+} from '@/components/options-a/ToolControls'
+import { ToolFigure, ToolFigureStrip } from '@/components/options-a/ToolFigures'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -24,8 +31,29 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
+import {
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_SANS,
+  plotAxis,
+  plotFrame,
+  plotHeaderTitle,
+  plotLegendBelow,
+  plotLook,
+} from '@/lib/plotLook'
+import { putCallRatio } from '@/lib/putCallRatio'
 import { serverSentence } from '@/lib/serverSentence'
+import {
+  compactIndian,
+  formatDateTimeIst,
+  formatIndian,
+  formatRatio,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from '@/lib/trading/format'
+import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -36,6 +64,14 @@ const DEFAULT_AROUND = 10
 const AROUND_OPTIONS = [5, 10, 15, 20] as const
 const AUTO_REFRESH_MS = 60_000
 
+const RANGE_LABEL = 'text-text-3 text-xs leading-4 tracking-[0.06em] whitespace-nowrap uppercase'
+// A number field with its minus and plus joined to it, 32 high, 44 on a phone.
+const STEPPER =
+  'border-edge bg-raised flex h-8 items-stretch overflow-hidden rounded-md border has-[input:focus-visible]:border-brand max-md:h-11'
+const STEPPER_BUTTON = 'h-full w-8 shrink-0 rounded-none max-md:w-11'
+const STEPPER_INPUT =
+  'h-full w-24 min-w-0 rounded-none border-0 border-x text-center font-mono focus-visible:outline-none max-md:flex-1 max-md:text-base'
+
 function convertExpiryForAPI(expiry: string): string {
   if (!expiry) return ''
   const parts = expiry.split('-')
@@ -45,13 +81,6 @@ function convertExpiryForAPI(expiry: string): string {
   return expiry.replace(/-/g, '').toUpperCase()
 }
 
-function formatNumber(num: number): string {
-  if (num >= 10000000) return `${(num / 10000000).toFixed(1)}Cr`
-  if (num >= 100000) return `${(num / 100000).toFixed(1)}L`
-  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`
-  return num.toString()
-}
-
 export default function OIRange() {
   const { mode, appMode } = useThemeStore()
   const {
@@ -59,8 +88,6 @@ export default function OIRange() {
     defaultToolsFnoExchange: defaultFnoExchange,
     defaultUnderlyings,
   } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -91,9 +118,11 @@ export default function OIRange() {
     )
   }, [defaultFnoExchange, fnoExchanges])
 
-  // Fetch underlyings when exchange changes
+  // Fetch underlyings when exchange changes. Keyed on this exchange's own
+  // default list, so a list that arrives later refills the picker.
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -121,7 +150,7 @@ export default function OIRange() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
@@ -190,6 +219,7 @@ export default function OIRange() {
     if (selectedExpiry) {
       fetchOIData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- each run calls this render's fetchOIData, which already holds the current underlying and exchange; re-running on its identity would fetch mid-switch with the new underlying and the old expiry
   }, [selectedExpiry])
 
   // Auto-refresh every 1 minute while enabled. The interval is rebound whenever
@@ -310,42 +340,27 @@ export default function OIRange() {
       ce += c.ce_oi || 0
       pe += c.pe_oi || 0
     }
-    return { totalCe: ce, totalPe: pe, pcr: ce > 0 ? pe / ce : 0 }
+    return { totalCe: ce, totalPe: pe, pcr: putCallRatio(pe, ce) }
   }, [visibleChain])
 
-  // Theme colors for Plotly
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      ceBar: '#22c55e',
-      peBar: '#ef4444',
-      atmLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // The chart's colours, read from the theme tokens of the look that is on.
+  const look = useMemo(() => plotLook(mode, appMode), [mode, appMode])
 
   // Build Plotly data from the visible (range-filtered) chain
   const plotData = useMemo(() => {
     if (visibleChain.length === 0) return { data: [], layout: {} }
 
-    const lotSize = oiData?.lot_size || 1
     const atmStrike = oiData?.atm_strike
     const chain = visibleChain
 
     const xIndices = chain.map((_, i) => i)
-    const tickLabels = chain.map((item) => item.strike.toString())
-    const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
-    const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
+    const tickLabels = chain.map((item) => formatStrike(item.strike))
+    const ceOILots = chain.map((item) =>
+      openInterestInLots(item.ce_oi, oiData?.lot_size, oiData?.oi_unit)
+    )
+    const peOILots = chain.map((item) =>
+      openInterestInLots(item.pe_oi, oiData?.lot_size, oiData?.oi_unit)
+    )
 
     const tickStep = Math.max(1, Math.floor(chain.length / 15))
     const tickVals = xIndices.filter((_, i) => i % tickStep === 0)
@@ -357,7 +372,7 @@ export default function OIRange() {
         y: ceOILots,
         type: 'bar' as const,
         name: 'Call Options OI (lots)',
-        marker: { color: themeColors.ceBar },
+        marker: { color: look.profit },
         hovertemplate: 'Strike %{text}<br>CE OI: %{y:,}<extra></extra>',
         text: tickLabels,
         textposition: 'none' as const,
@@ -367,7 +382,7 @@ export default function OIRange() {
         y: peOILots,
         type: 'bar' as const,
         name: 'Put Options OI (lots)',
-        marker: { color: themeColors.peBar },
+        marker: { color: look.loss },
         hovertemplate: 'Strike %{text}<br>PE OI: %{y:,}<extra></extra>',
         text: tickLabels,
         textposition: 'none' as const,
@@ -386,10 +401,13 @@ export default function OIRange() {
               x: atmIndex,
               y: 1,
               yref: 'paper' as const,
-              text: `${selectedUnderlying} ATM Strike ${atmStrike}`,
+              text: `${selectedUnderlying} ATM Strike ${formatStrike(atmStrike)}`,
               showarrow: false,
-              font: { color: themeColors.text, size: 12 },
+              font: { family: PLOT_SANS, color: look.ink, size: 12 },
+              bgcolor: look.band,
+              borderpad: 4,
               yanchor: 'bottom' as const,
+              yshift: 4,
             },
           ]
         : []
@@ -404,62 +422,49 @@ export default function OIRange() {
               y0: 0,
               y1: 1,
               yref: 'paper' as const,
-              line: { color: themeColors.atmLine, width: 1.5, dash: 'dash' as const },
+              line: { color: look.ink, width: 1, dash: 'dash' as const },
             },
           ]
         : []
 
     const rangeLabel =
-      minStrike != null && maxStrike != null ? ` (${minStrike} - ${maxStrike})` : ''
+      minStrike != null && maxStrike != null
+        ? ` (${formatStrike(minStrike)} - ${formatStrike(maxStrike)})`
+        : ''
 
     const layout: Partial<PlotlyTypes.Layout> = {
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel}${rangeLabel}`,
-        font: { color: themeColors.text, size: 14 },
-      },
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
+      ...plotFrame(look),
+      title: plotHeaderTitle(look, `${selectedUnderlying} ${expiryLabel}${rangeLabel}`),
       barmode: 'group' as const,
       bargap: 0.15,
+      bargroupgap: 0.08,
       hovermode: 'x unified' as const,
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
       showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        y: -0.15,
-        font: { color: themeColors.text, size: 11 },
-      },
-      margin: { l: 70, r: 30, t: 50, b: 80 },
+      legend: plotLegendBelow(look),
+      margin: { l: 64, r: 16, t: 76, b: 84 },
       xaxis: {
+        ...plotAxis(look, 'Strike Price'),
         tickmode: 'array' as const,
         tickvals: tickVals,
         ticktext: tickText,
-        title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        tickangle: -45,
+        tickangle: 'auto',
+        zeroline: false,
+        showgrid: false,
       },
       yaxis: {
-        title: { text: 'Open Interest', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
+        ...plotAxis(look, 'Open Interest'),
+        tickformat: ',',
       },
       annotations,
       shapes,
     }
 
     return { data, layout }
-  }, [visibleChain, oiData, themeColors, selectedExpiry, selectedUnderlying, minStrike, maxStrike])
+  }, [visibleChain, oiData, look, selectedExpiry, selectedUnderlying, minStrike, maxStrike])
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -477,282 +482,278 @@ export default function OIRange() {
   const hasData = oiData?.status === 'success' && (oiData.chain?.length ?? 0) > 0
 
   return (
-    <div className="py-6 space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <h1 className="text-2xl font-bold">OI Range</h1>
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Exchange selector */}
-          <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-            <SelectTrigger className="w-[100px]">
-              <SelectValue placeholder="Exchange" />
-            </SelectTrigger>
-            <SelectContent>
-              {fnoExchanges.map((ex) => (
-                <SelectItem key={ex.value} value={ex.value}>
-                  {ex.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <div data-page-flush className="flex flex-col">
+      <h1 className="sr-only">OI Range</h1>
+      <ToolControlBand
+        selectors={
+          <>
+            {/* Exchange selector */}
+            <Select value={selectedExchange} onValueChange={setSelectedExchange}>
+              <SelectTrigger className={cn('w-24', TOOL_SELECT)}>
+                <SelectValue placeholder="Exchange" />
+              </SelectTrigger>
+              <SelectContent>
+                {fnoExchanges.map((ex) => (
+                  <SelectItem key={ex.value} value={ex.value}>
+                    {ex.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-          {/* Underlying selector */}
-          <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={underlyingOpen}
-                className="w-[160px] justify-between"
-              >
-                {selectedUnderlying || 'Underlying'}
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-48 p-0" align="start">
-              <Command>
-                <CommandInput placeholder="Search underlying..." />
-                <CommandList>
-                  <CommandEmpty>No underlying found</CommandEmpty>
-                  <CommandGroup>
-                    {underlyings.map((u) => (
-                      <CommandItem
-                        key={u}
-                        value={u}
-                        onSelect={() => {
-                          setSelectedUnderlying(u)
-                          setUnderlyingOpen(false)
-                        }}
-                      >
-                        <Check
-                          className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
-                        />
-                        {u}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
+            {/* Underlying selector */}
+            <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={underlyingOpen}
+                  className={cn('w-38', TOOL_COMBOBOX)}
+                >
+                  <span className={TOOL_COMBOBOX_VALUE}>{selectedUnderlying || 'Underlying'}</span>
+                  <ChevronDown className="text-text-3 size-4 shrink-0" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-48 p-0" align="start">
+                <Command>
+                  <CommandInput placeholder="Search underlying..." />
+                  <CommandList>
+                    <CommandEmpty>No underlying found</CommandEmpty>
+                    <CommandGroup>
+                      {underlyings.map((u) => (
+                        <CommandItem
+                          key={u}
+                          value={u}
+                          onSelect={() => {
+                            setSelectedUnderlying(u)
+                            setUnderlyingOpen(false)
+                          }}
+                        >
+                          <Check
+                            className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
+                          />
+                          {u}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
 
-          {/* Expiry selector */}
-          <Select
-            value={selectedExpiry}
-            onValueChange={setSelectedExpiry}
-            disabled={expiries.length === 0}
-          >
-            <SelectTrigger className="w-[160px]">
-              <SelectValue placeholder="Expiry" />
-            </SelectTrigger>
-            <SelectContent>
-              {expiries.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {e}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {/* Refresh */}
-          <Button variant="outline" size="sm" onClick={fetchOIData} disabled={isLoading}>
+            {/* Expiry selector */}
+            <Select
+              value={selectedExpiry}
+              onValueChange={setSelectedExpiry}
+              disabled={expiries.length === 0}
+            >
+              <SelectTrigger className={cn('w-38', TOOL_SELECT)}>
+                <SelectValue placeholder="Expiry" />
+              </SelectTrigger>
+              <SelectContent>
+                {expiries.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {e}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        }
+        actions={
+          <Button onClick={fetchOIData} disabled={isLoading} className={TOOL_PRIMARY}>
             {isLoading ? 'Loading...' : 'Refresh'}
           </Button>
+        }
+      >
+        {/* Auto-refresh toggle (off by default) */}
+        <div className="flex min-h-11 items-center gap-2 md:ml-2 md:min-h-8">
+          <Switch
+            id="auto-refresh"
+            checked={autoRefresh}
+            onCheckedChange={setAutoRefresh}
+            disabled={!selectedExpiry}
+          />
+          <label
+            htmlFor="auto-refresh"
+            className="text-foreground cursor-pointer text-sm whitespace-nowrap"
+          >
+            Auto-refresh (1m)
+          </label>
+        </div>
+      </ToolControlBand>
 
-          {/* Auto-refresh toggle (off by default) */}
-          <div className="flex items-center gap-2">
-            <Switch
-              id="auto-refresh"
-              checked={autoRefresh}
-              onCheckedChange={setAutoRefresh}
-              disabled={!selectedExpiry}
+      {/* Strike range controls */}
+      <div className="border-line bg-surface grid grid-cols-2 items-end gap-x-3 gap-y-3 border-b px-3 py-2 [--tw-border-style:var(--rule-style)] md:flex md:flex-wrap md:items-center md:gap-x-6 md:gap-y-2 xl:px-4">
+        {/* Min strike */}
+        <div className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-2">
+          <span className={RANGE_LABEL}>Min Strike</span>
+          <div className={STEPPER}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={STEPPER_BUTTON}
+              onClick={() => adjustMin(-1)}
+              disabled={!hasData}
+              aria-label="Decrease min strike"
+            >
+              <Minus className="h-4 w-4" />
+            </Button>
+            <Input
+              type="number"
+              className={STEPPER_INPUT}
+              value={minStrike ?? ''}
+              onChange={(e) => {
+                const v = e.target.value === '' ? null : Number(e.target.value)
+                setMinStrike(v != null && Number.isFinite(v) ? v : null)
+              }}
+              disabled={!hasData}
             />
-            <label htmlFor="auto-refresh" className="text-sm whitespace-nowrap cursor-pointer">
-              Auto-refresh (1m)
-            </label>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={STEPPER_BUTTON}
+              onClick={() => adjustMin(1)}
+              disabled={!hasData}
+              aria-label="Increase min strike"
+            >
+              <Plus className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Max strike */}
+        <div className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-2">
+          <span className={RANGE_LABEL}>Max Strike</span>
+          <div className={STEPPER}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={STEPPER_BUTTON}
+              onClick={() => adjustMax(-1)}
+              disabled={!hasData}
+              aria-label="Decrease max strike"
+            >
+              <Minus className="h-4 w-4" />
+            </Button>
+            <Input
+              type="number"
+              className={STEPPER_INPUT}
+              value={maxStrike ?? ''}
+              onChange={(e) => {
+                const v = e.target.value === '' ? null : Number(e.target.value)
+                setMaxStrike(v != null && Number.isFinite(v) ? v : null)
+              }}
+              disabled={!hasData}
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              className={STEPPER_BUTTON}
+              onClick={() => adjustMax(1)}
+              disabled={!hasData}
+              aria-label="Increase max strike"
+            >
+              <Plus className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Strikes above/below ATM quick selectors */}
+        <div className="col-span-2 flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-2">
+          <span className={RANGE_LABEL}>Strikes above & below ATM</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {AROUND_OPTIONS.map((n) => (
+              <Button
+                key={n}
+                variant="outline"
+                size="sm"
+                className="min-w-7 font-mono max-md:h-11 max-md:min-w-10 max-md:px-2"
+                onClick={() => applyAround(n)}
+                disabled={!hasData}
+              >
+                {n}
+              </Button>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-md:h-11 max-md:px-3 max-md:text-sm"
+              onClick={() => applyAround('all')}
+              disabled={!hasData}
+            >
+              Show All
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-md:h-11 max-md:px-3 max-md:text-sm"
+              onClick={() => applyAround(DEFAULT_AROUND)}
+              disabled={!hasData}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset
+            </Button>
           </div>
         </div>
       </div>
 
-      {/* Strike range controls */}
-      <Card>
-        <CardContent className="p-3 sm:p-4">
-          <div className="flex flex-wrap items-end gap-4">
-            {/* Min strike */}
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Min Strike</span>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 shrink-0"
-                  onClick={() => adjustMin(-1)}
-                  disabled={!hasData}
-                  aria-label="Decrease min strike"
-                >
-                  <Minus className="h-4 w-4" />
-                </Button>
-                <Input
-                  type="number"
-                  className="w-28 text-center"
-                  value={minStrike ?? ''}
-                  onChange={(e) => {
-                    const v = e.target.value === '' ? null : Number(e.target.value)
-                    setMinStrike(v != null && Number.isFinite(v) ? v : null)
-                  }}
-                  disabled={!hasData}
-                />
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 shrink-0"
-                  onClick={() => adjustMin(1)}
-                  disabled={!hasData}
-                  aria-label="Increase min strike"
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-
-            {/* Max strike */}
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Max Strike</span>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 shrink-0"
-                  onClick={() => adjustMax(-1)}
-                  disabled={!hasData}
-                  aria-label="Decrease max strike"
-                >
-                  <Minus className="h-4 w-4" />
-                </Button>
-                <Input
-                  type="number"
-                  className="w-28 text-center"
-                  value={maxStrike ?? ''}
-                  onChange={(e) => {
-                    const v = e.target.value === '' ? null : Number(e.target.value)
-                    setMaxStrike(v != null && Number.isFinite(v) ? v : null)
-                  }}
-                  disabled={!hasData}
-                />
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 shrink-0"
-                  onClick={() => adjustMax(1)}
-                  disabled={!hasData}
-                  aria-label="Increase max strike"
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-
-            {/* Strikes above/below ATM quick selectors */}
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Strikes above & below ATM</span>
-              <div className="flex flex-wrap items-center gap-1">
-                {AROUND_OPTIONS.map((n) => (
-                  <Button
-                    key={n}
-                    variant="outline"
-                    size="sm"
-                    onClick={() => applyAround(n)}
-                    disabled={!hasData}
-                  >
-                    {n}
-                  </Button>
-                ))}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => applyAround('all')}
-                  disabled={!hasData}
-                >
-                  Show All
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => applyAround(DEFAULT_AROUND)}
-                  disabled={!hasData}
-                >
-                  <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                  Reset
-                </Button>
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Info badges (range-specific) */}
+      {/* Figures for the strikes in range */}
       {hasData && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {oiData?.spot_price?.toFixed(1)}
-          </Badge>
+        <ToolFigureStrip>
+          <ToolFigure joined label="Spot" value={formatIndian(oiData?.spot_price, 2)} />
           {oiData?.futures_price && (
-            <Badge variant="secondary" className="text-sm px-3 py-1">
-              Futures: {oiData.futures_price.toFixed(1)}
-            </Badge>
+            <ToolFigure joined label="Futures" value={formatIndian(oiData.futures_price, 2)} />
           )}
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Lot Size: {oiData?.lot_size}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {oiData?.atm_strike}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Strikes in range: {visibleChain.length}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (range): {rangeStats.pcr.toFixed(2)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Total CE OI: {formatNumber(rangeStats.totalCe)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Total PE OI: {formatNumber(rangeStats.totalPe)}
-          </Badge>
-          {lastUpdated && (
-            <span className="text-xs text-muted-foreground ml-auto">
-              Last updated: {lastUpdated.toLocaleTimeString()}
-            </span>
-          )}
-        </div>
+          <ToolFigure joined label="Lot Size" value={formatIndian(oiData?.lot_size, 0)} />
+          <ToolFigure joined label="ATM" value={formatStrike(oiData?.atm_strike)} />
+          <ToolFigure joined label="Strikes in range" value={String(visibleChain.length)} />
+          <ToolFigure joined label="PCR (range)" value={formatRatio(rangeStats.pcr)} />
+          <ToolFigure joined label="Total CE OI" value={compactIndian(rangeStats.totalCe)} />
+          <ToolFigure joined label="Total PE OI" value={compactIndian(rangeStats.totalPe)} />
+        </ToolFigureStrip>
       )}
 
-      {/* Chart */}
-      <Card>
-        <CardContent className="p-2 sm:p-4">
-          {isLoading && !oiData ? (
-            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
-              Loading OI data...
-            </div>
-          ) : visibleChain.length > 0 ? (
+      {/* Chart: Plotly sets the title in the panel's header, drawn here as a hairline.
+          Below 1400 the range band takes two rows, so the chart leaves room for both. */}
+      <div
+        className={cn(
+          'relative h-[460px] min-w-0 md:h-[max(26rem,calc(100dvh-var(--frame-h)-11.75rem))] min-[1400px]:h-[max(26rem,calc(100dvh-var(--frame-h)-10rem))]',
+          PLOT_MODEBAR
+        )}
+        style={PLOT_MODEBAR_GLYPHS}
+      >
+        {hasData && lastUpdated && (
+          <span className="text-text-3 absolute top-8 left-4 z-10 font-mono text-xs leading-4 whitespace-nowrap md:top-3 md:right-44 md:left-auto">
+            Last updated: {formatDateTimeIst(lastUpdated)} IST
+          </span>
+        )}
+        {isLoading && !oiData ? (
+          <ToolChartState loading>Loading OI data...</ToolChartState>
+        ) : visibleChain.length > 0 ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="border-line pointer-events-none absolute inset-x-0 top-14 border-b [--tw-border-style:var(--rule-style)] md:top-10"
+            />
             <Plot
               data={plotData.data}
               layout={plotData.layout}
               config={plotConfig}
               useResizeHandler
-              style={{ width: '100%', height: '500px' }}
+              style={{ width: '100%', height: '100%' }}
             />
-          ) : (
-            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
-              {selectedExpiry
-                ? hasData
-                  ? 'No strikes in the selected range'
-                  : 'No OI data available'
-                : 'Select an underlying and expiry to view OI data'}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          </>
+        ) : (
+          <ToolChartState>
+            {selectedExpiry
+              ? hasData
+                ? 'No strikes in the selected range'
+                : 'No OI data available'
+              : 'Select an underlying and expiry to view OI data'}
+          </ToolChartState>
+        )}
+      </div>
     </div>
   )
 }
