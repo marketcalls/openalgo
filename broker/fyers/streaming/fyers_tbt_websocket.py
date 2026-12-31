@@ -86,6 +86,7 @@ class FyersTbtWebSocket:
         self.reconnect_enabled = True
         self.max_reconnect_attempts = 10
         self.reconnect_attempts = 0
+        self._stop_event = threading.Event()
 
         # Subscribe coalescing queue: channel -> set(symbols). Drained by a
         # single threading.Timer 150ms after the first enqueue so a burst of
@@ -139,6 +140,7 @@ class FyersTbtWebSocket:
             return False
 
         try:
+            self._stop_event.clear()
             self.running = True
             self.ws_thread = threading.Thread(target=self._run_websocket, daemon=True)
             self.ws_thread.start()
@@ -163,6 +165,7 @@ class FyersTbtWebSocket:
         self.running = False
         self.connected = False
         self.reconnect_enabled = False
+        self._stop_event.set()
 
         # Cancel any pending subscribe-batch flush so the timer thread does
         # not fire after the WebSocket has been closed.
@@ -228,12 +231,12 @@ class FyersTbtWebSocket:
 
             except Exception as e:
                 self.logger.error(f"WebSocket error: {e}")
-                self.connected = False
 
-                if self.running and self.reconnect_enabled:
-                    self._handle_reconnect()
-                else:
-                    break
+            self.connected = False
+            if self.running and self.reconnect_enabled:
+                self._handle_reconnect()
+            else:
+                break
 
     def _handle_reconnect(self):
         """Handle reconnection with exponential backoff (5s, 10s, 20s, 40s, 60s cap)"""
@@ -251,12 +254,12 @@ class FyersTbtWebSocket:
         self.logger.info(
             f"Reconnecting in {delay}s (attempt {self.reconnect_attempts}/{self.max_reconnect_attempts})"
         )
-        time.sleep(delay)
+        # Wait on the stop event so disconnect() interrupts backoff immediately.
+        self._stop_event.wait(delay)
 
     def _on_open(self, ws):
         """Handle WebSocket connection open"""
         self.ws = ws
-        self.reconnect_attempts = 0
 
         # Stop existing ping thread before creating new one (prevents thread accumulation)
         # Keep connected=False until the old thread has exited to prevent it from continuing
@@ -328,6 +331,9 @@ class FyersTbtWebSocket:
             # Stamp every inbound frame (pong, JSON, protobuf) so the
             # health-check watchdog treats any traffic as liveness.
             self.last_message_time = time.time()
+            # Reset backoff only after data arrives so accept-then-drop servers
+            # still hit max_reconnect_attempts.
+            self.reconnect_attempts = 0
 
             # Check message type
             if isinstance(message, str):
