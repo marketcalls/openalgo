@@ -605,7 +605,16 @@ class TestInstall:
 
 def test_the_image_holds_no_proprietary_package():
     """cursor-sdk's licence does not let OpenAlgo publish it: the image installs
-    no engine package, and Install puts it in the home volume."""
+    no engine package, and Install puts it in the home volume. Inside the image,
+    which leaves its Dockerfile out, OpenAlgo's own Python must hold none."""
+    import sysconfig
+
+    from utils.install_kind import in_docker
+
+    if in_docker():
+        packages = Path(sysconfig.get_path("purelib"))
+        assert [p.name for p in packages.iterdir() if p.name.lower().startswith("cursor")] == []
+        return
     dockerfile = (Path(__file__).parents[1] / "Dockerfile").read_text(encoding="utf-8")
 
     assert "engines.standalone" not in dockerfile

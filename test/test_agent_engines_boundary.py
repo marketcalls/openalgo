@@ -927,8 +927,10 @@ def _resolves(name: str) -> bool:
 def _node() -> str:
     import shutil as which
 
+    from utils.install_kind import in_docker
+
     found = which.which("node")
-    if not found and os.environ.get("GITHUB_ACTIONS"):
+    if not found and os.environ.get("GITHUB_ACTIONS") and not in_docker():
         pytest.fail("Node.js must be on GitHub's runners for the boundary's proof")
     return os.path.realpath(found) if found else ""
 
@@ -1203,13 +1205,15 @@ print(json.dumps({"uid": os.geteuid(), "before": before, "after": box.capabiliti
 @linux
 def test_root_keeps_no_capability_inside_the_box(tmp_path: Path) -> None:
     """OpenAlgo run as root: the confined process and what it starts have no
-    capability at all, bounding set included."""
+    capability at all, bounding set included. The system's Python runs it: without
+    capabilities root cannot enter another user's private home, where a venv may be."""
     import json
     import shutil
     import subprocess
 
     from utils.install_kind import in_docker
 
+    system_python = Path("/usr/bin/python3")
     sudo = shutil.which("sudo")
     usable = sudo is not None and subprocess.run([sudo, "-n", "true"], check=False).returncode == 0
     if not usable:
@@ -1217,10 +1221,13 @@ def test_root_keeps_no_capability_inside_the_box(tmp_path: Path) -> None:
             "GitHub's runners have sudo"
         )
         pytest.skip("needs root through sudo")
+    if not system_python.exists():
+        assert not os.environ.get("GITHUB_ACTIONS"), "GitHub's runners have a system Python"
+        pytest.skip("needs a system Python")
     script = tmp_path / "as_root.py"
     script.write_text(AS_ROOT, encoding="utf-8")
     done = subprocess.run(
-        [str(sudo), "-n", sys.executable, "-I", "-B", str(script), str(linux_box.__file__)],
+        [str(sudo), "-n", str(system_python), "-I", "-B", str(script), str(linux_box.__file__)],
         capture_output=True,
         timeout=120,
         check=False,
@@ -1257,7 +1264,9 @@ print(json.dumps({"abi": abi, "said": said}))
 @linux
 def test_the_fast_open_check_really_connects_where_nothing_confines_it() -> None:
     """The self-check's Fast Open probe reaches a listening port when no
-    filter refuses it, so a refusal inside the box is the filter's."""
+    filter refuses it, so a refusal inside the box is the filter's. The first
+    Fast Open to an address has no cookie yet: Linux then connects as usual and
+    leaves the data to a later send, so the connection is the proof, not its data."""
     import socket
 
     from services.agent.engines.acp import grok_build_inside as inside
@@ -1266,10 +1275,9 @@ def test_the_fast_open_check_really_connects_where_nothing_confines_it() -> None
         server.settimeout(10)
         port = server.getsockname()[1]
         assert inside.breached_check([{"label": "loopback", "fast_open": port}]) == "loopback"
-        connection, _ = server.accept()
+        connection, (address, _) = server.accept()
         with connection:
-            connection.settimeout(10)
-            assert connection.recv(64).startswith(b"openalgo-box-check")
+            assert address == "127.0.0.1"
 
 
 @linux
