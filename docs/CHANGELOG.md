@@ -596,6 +596,16 @@ nothing watched its price, so it did not fire.
 - **Upgrade from 2.0.4.4:** there is nothing to set, and no script to run. Sandbox
   trades already made keep what they paid.
 
+### A safer reader for Parquet files
+
+- **`pyarrow` goes from 23.0.1 to 26.0.1.** It reads the Parquet files that you
+  import in Historify. A crafted file could crash OpenAlgo or run code on its
+  computer, through the Brotli decoder in every release before 26.0.1
+  (GHSA-9v8h-qqgm-4m35).
+- **Upgrade from 2.0.4.4:** there is nothing to set. The normal update installs the
+  new version. Files that you exported before still open. Until you update, import
+  only Parquet files that you made yourself or trust.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest

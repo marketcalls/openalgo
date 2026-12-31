@@ -108,6 +108,7 @@ jobs:
             test/test_manual_scripts_not_collected.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
+            test/test_historify_parquet.py \
             test/test_gthread_historify_writes.py \
             test/test_gthread_hosts_historify_jobs.py \
             test/test_rate_limits_simple.py \
@@ -625,6 +626,7 @@ jobs:
           test/test_gthread_core_proxy_mode.py
           test/test_gthread_hosts_chartink.py
           test/test_gthread_historify_lifecycle.py
+          test/test_historify_parquet.py
           test/test_gthread_sandbox_funds.py
           test/test_gthread_sandbox_orders.py
           test/test_gthread_review_funds_cas_cleanup.py
