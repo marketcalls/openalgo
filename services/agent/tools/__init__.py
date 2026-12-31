@@ -78,7 +78,7 @@ SURFACE_VOICE = "voice"
 ALL_SURFACES: frozenset[str] = frozenset({SURFACE_CHAT, SURFACE_CHART, SURFACE_VOICE})
 
 #: The bot's typed chat: the Agent page and the panel beside the chart on
-#: ``/trading``, which is the built-in bot's chat too. A toolkit whose output is
+#: ``/charts``, which is the built-in bot's chat too. A toolkit whose output is
 #: a thing to read, edit and keep - a strategy, a flow - belongs here: reviewing
 #: one is a typing job, and the surface that asked for it by voice cannot do the
 #: reviewing. Drawing is not in that category and reaches voice, because a
@@ -750,7 +750,7 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=CHAT_SURFACES,
         order=65,
         description=(
-            "Save an OpenScript source to strategies/openscript/ for the /trading editor to "
+            "Save an OpenScript source to strategies/openscript/ for the /charts editor to "
             "compile. Never compiles or runs it."
         ),
     ),
@@ -762,7 +762,7 @@ TOOLKITS: list[ToolkitSpec] = [
         ),
         module="services.agent.tools.commands",
         attr="CommandsToolkit",
-        # The /trading panel runs the built-in bot, whose command switch it
+        # The /charts panel runs the built-in bot, whose command switch it
         # follows. Not voice: a command is read and approved on a screen.
         surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
         requires=frozenset({CAPABILITY_COMMANDS}),

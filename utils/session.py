@@ -269,6 +269,28 @@ def get_trading_session_date():
     return now_ist.date().isoformat()
 
 
+def get_exchange_date(moment: datetime | None = None) -> str:
+    """Return the exchange day's date as an ISO string (IST), now or at an aware ``moment``.
+
+    It ends at 03:00 IST, when every Indian exchange is closed. The trading session
+    ends at SESSION_EXPIRY_TIME, which may be set to a time when one is open.
+    """
+    now_ist = (moment or datetime.now(pytz.timezone("UTC"))).astimezone(
+        pytz.timezone("Asia/Kolkata")
+    )
+    return (now_ist - timedelta(hours=3)).date().isoformat()
+
+
+def last_exchange_date(session_date: str) -> str:
+    """Return the exchange day a trading session ends in, as an ISO string (IST).
+
+    That is the session's own date, or the next one if SESSION_EXPIRY_TIME is after 03:00.
+    """
+    next_day = datetime.fromisoformat(session_date) + timedelta(days=1)
+    end = _todays_rollover_boundary(pytz.timezone("Asia/Kolkata").localize(next_day))
+    return get_exchange_date(end - timedelta(microseconds=1))
+
+
 def _has_fresher_session(username, current_session_id=None):
     """Return True if an active session for ``username`` (other than
     ``current_session_id``) authenticated at or after today's rollover boundary.

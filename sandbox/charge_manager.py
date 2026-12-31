@@ -24,7 +24,6 @@ from sandbox.charges import (
     MAX_BROKERAGE_PERCENT,
     NO_CHARGES,
     SEGMENTS_BY_KEY,
-    STATUTORY_SCHEDULE_AS_OF,
     Charges,
     brokerage_flat_key,
     brokerage_percent_key,
@@ -35,10 +34,12 @@ from sandbox.charges import (
     default_config_values,
     describe_brokerage,
     estimate_round_trip,
+    exchange_rates_on,
     exchanges_of,
     is_enabled,
     paisa,
     plain,
+    schedule_as_of,
     segments_for,
     split_exchange_charges,
     to_decimal,
@@ -66,6 +67,11 @@ _OTHER_SEGMENT = ("other", "Other")
 # ---------------------------------------------------------------------------
 # Applying charges
 # ---------------------------------------------------------------------------
+
+
+def _trade_date() -> date:
+    """The IST day, whose rates a trade made now pays."""
+    return datetime.now(IST).date()
 
 
 def _contract_value(symbol: str, exchange: str) -> Decimal:
@@ -123,7 +129,9 @@ def charges_for_fill(symbol, exchange, product, action, quantity, price) -> Char
     if not enabled:
         return NO_CHARGES
     trade_value = _trade_value(symbol, exchange, quantity, price)
-    return compute_charges(segment_key, exchange, action, trade_value, flat, percent)
+    return compute_charges(
+        segment_key, exchange, action, trade_value, flat, percent, on=_trade_date(), symbol=symbol
+    )
 
 
 def _trade_value(symbol, exchange, quantity, price) -> Decimal:
@@ -155,7 +163,9 @@ def order_charges(symbol, exchange, product, action, quantity, price) -> dict | 
         return None
     _enabled, flat, percent = brokerage_plan(segment_key)
     trade_value = _trade_value(symbol, exchange, quantity, price)
-    charges = compute_charges(segment_key, exchange, action, trade_value, flat, percent)
+    charges = compute_charges(
+        segment_key, exchange, action, trade_value, flat, percent, on=_trade_date(), symbol=symbol
+    )
     transaction, ipft = split_exchange_charges(
         segment_key, exchange, trade_value, charges.exchange_charges
     )
@@ -195,6 +205,7 @@ def get_charge_settings(market=None) -> dict:
             round. None lists every segment.
     """
     stored = get_configs(config_keys())
+    today = _trade_date()
     segments = []
     for segment in segments_for(market):
         flat = to_decimal(stored.get(brokerage_flat_key(segment.key)), segment.default_flat)
@@ -223,7 +234,8 @@ def get_charge_settings(market=None) -> dict:
                     "sebi": plain(segment.sebi),
                     "gst": plain(segment.gst),
                     "exchange_txn": {
-                        exchange: plain(rate) for exchange, rate in segment.exchange_txn.items()
+                        exchange: plain(rate)
+                        for exchange, rate in exchange_rates_on(segment, today).items()
                     },
                 },
             }
@@ -236,7 +248,7 @@ def get_charge_settings(market=None) -> dict:
             "flat_max": plain(MAX_BROKERAGE_FLAT),
             "percent_max": plain(MAX_BROKERAGE_PERCENT),
         },
-        "statutory_as_of": STATUTORY_SCHEDULE_AS_OF,
+        "statutory_as_of": schedule_as_of(today),
     }
 
 
@@ -350,7 +362,7 @@ def estimate(payload, market=None) -> tuple[bool, dict | str]:
         _enabled, flat, percent = brokerage_plan(segment_key)
 
     result = estimate_round_trip(
-        segment_key, exchange, buy_price, sell_price, quantity, flat, percent
+        segment_key, exchange, buy_price, sell_price, quantity, flat, percent, on=_trade_date()
     )
     return True, {
         "segment": segment_key,

@@ -44,6 +44,7 @@ def calendar(tmp_path, monkeypatch):
         mc.clear_market_calendar_cache()
         mc.seed_holidays_2025()
         mc.seed_holidays_2026()
+        mc.add_2027_calendar()
         yield mc
     finally:
         mc.clear_market_calendar_cache()
@@ -61,7 +62,11 @@ def _stored(calendar):
 
 def _shipped_now(calendar):
     entries = {}
-    for entry in calendar.shipped_holidays_2025() + calendar.shipped_holidays_2026():
+    for entry in (
+        calendar.shipped_holidays_2025()
+        + calendar.shipped_holidays_2026()
+        + calendar.shipped_holidays_2027()
+    ):
         entries[entry["date"]] = (
             entry["description"],
             entry.get("holiday_type", "TRADING_HOLIDAY"),

@@ -729,6 +729,7 @@
   "route:chart_sync.get_summary /chart-sync/api/summary": true,
   "route-auth:chart_sync.get_summary /chart-sync/api/summary:GET": true,
   "route:react.react_chart_test /chart/test": true,
+  "route:react.react_charts /charts": true,
   "route:chart_test_bp.chart_test_history /chart/test/api/history": true,
   "route-auth:chart_test_bp.chart_test_history /chart/test/api/history:GET": true,
   "route:react.react_chartink_index /chartink": true,

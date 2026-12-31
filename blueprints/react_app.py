@@ -282,6 +282,12 @@ def react_playground():
 
 
 # Charting terminal (line-based chart trading, powered by openalgo-charts)
+@react_bp.route("/charts", strict_slashes=False)
+def react_charts():
+    return serve_react_app()
+
+
+# The charting terminal's former address: the app forwards it to /charts.
 @react_bp.route("/trading", strict_slashes=False)
 def react_trading():
     return serve_react_app()

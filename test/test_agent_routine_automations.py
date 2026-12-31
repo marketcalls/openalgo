@@ -245,7 +245,7 @@ class TestReportTo:
 
         status, body = patch(routes, routine_id, {"options": {"report_to": chart}})
 
-        assert status == 400 and "Trading page" in body["message"]
+        assert status == 400 and "Charts page" in body["message"]
         assert stored(routine_id)["options"].get("report_to", "main") == "main"
 
     def test_another_bot_s_chat_is_refused_and_says_why(self, routes: Any) -> None:

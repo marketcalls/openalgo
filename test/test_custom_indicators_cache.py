@@ -1,4 +1,4 @@
-"""Caching of the /trading chart's custom indicator modules.
+"""Caching of the /charts chart's custom indicator modules.
 
 A folder of hundreds of user indicators made every page reload fetch every
 module again. The chart asks for each module at ``?v=<mtime>``, so the bytes

@@ -3326,7 +3326,7 @@ either.
   - `ModelPicker` groups engine rows under "Engines" with "runs on Claude
     Code", and disables rows from another engine inside a pinned conversation,
     with the reason as a tooltip.
-  - The `/trading` `AgentPanel` is the built-in bot, and its picker is
+  - The `/charts` `AgentPanel` is the built-in bot, and its picker is
     `/agent`'s, engine rows included (`docs/design/60-agent-trading-default-agent`).
     While the default cannot answer (none, or an engine that is signed out),
     the panel shows the setup sentence `/agent` shows instead of a box to ask in.

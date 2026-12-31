@@ -84,7 +84,7 @@ openalgo==2.4.1
 ordered-set==4.1.0
 packaging==24.1
 pandas==2.3.3
-pyarrow==23.0.1
+pyarrow==26.0.1
 fastparquet==2025.12.0
 parso==0.8.7
 pexpect==4.9.0
@@ -160,7 +160,7 @@ openstatz==0.4.1
 # a native install shows the OpenScript editor but cannot run a strategy.
 openscript==0.9.0
 
-# The /agent module and the /trading agent side tab. They are imported only when
+# The /agent module and the /charts agent side tab. They are imported only when
 # someone uses the agent, so a missing package does not stop the app starting;
 # it fails the first chat instead.
 litellm==1.112.2

@@ -2,7 +2,7 @@
 
 Indian broker sessions expire daily at about 3:00 AM IST (`CLAUDE.md`;
 `SESSION_EXPIRY_TIME = '03:00'` in `.sample.env`). After that every surface
-(API, `/trading`, Flow, Python strategies) needs a fresh broker login.
+(API, `/charts`, Flow, Python strategies) needs a fresh broker login.
 
 | Market | Daily login | What to do |
 | --- | --- | --- |

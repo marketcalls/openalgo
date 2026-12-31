@@ -204,3 +204,34 @@ def test_files_stay_out_of_the_shared_tmp_folder(shoonya, tmp_path):
     mcd.master_contract_download()
 
     assert other.read_text() == "another broker's file"
+
+
+BFO_HEADER = "Exchange,Token,LotSize,Symbol,TradingSymbol,Expiry,Instrument,OptionType,StrikePrice,TickSize,\n"
+
+
+def test_bfo_names_keep_their_digits_and_punctuation(tmp_path):
+    (tmp_path / "BFO_symbols.txt").write_text(
+        BFO_HEADER + "BFO,1138868,75,SX50FUT,SENSEX5026DECFUT,31-DEC-2026,FUTIDX,XX,0,0.05,\n"
+        "BFO,1145756,20,BSXFUT,SENSEX26DECFUT,31-DEC-2026,FUTIDX,XX,0,0.05,\n"
+        "BFO,844501,75,SX50OPT,SENSEX5027JAN28400PE,28-JAN-2027,OPTIDX,PE,28400,0.05,\n"
+        "BFO,1,20,BSXOPT,SENSEX2710781500CE,07-JAN-2027,OPTIDX,CE,81500,0.05,\n"
+        "BFO,2,200,MNMLFUT,M&M26DECFUT,31-DEC-2026,FUTSTK,XX,0,0.05,\n"
+        "BFO,3,500,ONWLOPT,360ONE26DEC1000CE,31-DEC-2026,OPTSTK,CE,1000,0.05,\n"
+    )
+    df = mcd.process_shoonya_bfo_data(str(tmp_path))
+    assert list(zip(df["symbol"], df["name"], df["lotsize"], strict=True)) == [
+        ("SENSEX5031DEC26FUT", "SENSEX50", 75),
+        ("SENSEX31DEC26FUT", "SENSEX", 20),
+        ("SENSEX5028JAN2728400PE", "SENSEX50", 75),
+        ("SENSEX07JAN2781500CE", "SENSEX", 20),
+        ("M&M31DEC26FUT", "M&M", 200),
+        ("360ONE31DEC261000CE", "360ONE", 500),
+    ]
+
+
+def test_cash_tick_sizes_are_already_in_rupees(tmp_path):
+    header = "Exchange,Token,LotSize,Symbol,TradingSymbol,Instrument,TickSize,\n"
+    (tmp_path / "NSE_symbols.txt").write_text(header + "NSE,2885,1,RELIANCE,RELIANCE-EQ,EQ,0.1,\n")
+    (tmp_path / "BSE_symbols.txt").write_text(header + "BSE,500325,1,RELIANCE,RELIANCE,A,0.05,\n")
+    assert mcd.process_shoonya_nse_data(str(tmp_path))["tick_size"].iloc[0] == 0.1
+    assert mcd.process_shoonya_bse_data(str(tmp_path))["tick_size"].iloc[0] == 0.05

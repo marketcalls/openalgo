@@ -64,7 +64,7 @@ export type AgentRequirement = ConfirmRequirement
 // ---------------------------------------------------------------------------
 
 /**
- * One instruction for the `/trading` terminal.
+ * One instruction for the `/charts` terminal.
  *
  * Deliberately open: the terminal ignores an `op` it does not recognise rather
  * than throwing, so a newer backend cannot break an older client mid-turn.
@@ -218,7 +218,7 @@ export interface McpAppFrame {
   result: Record<string, unknown>
 }
 
-/** Commands for the `/trading` terminal to apply. */
+/** Commands for the `/charts` terminal to apply. */
 export interface ChartCommandFrame {
   type: 'chart_command'
   commands: AgentChartCommand[]

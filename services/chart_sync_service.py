@@ -1,6 +1,6 @@
 """The chart setup store's rules: a save merged per part, and a device's view of it.
 
-The web's /trading saves its setup (``PUT /chart-sync/api/state``); devices read
+The web's /charts saves its setup (``PUT /chart-sync/api/state``); devices read
 it. This module decides every part of a save from the head row and the rows
 the body names, never from everything stored:
 

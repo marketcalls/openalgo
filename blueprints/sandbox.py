@@ -29,6 +29,7 @@ from database.sandbox_db import (
     get_config,
     set_config,
 )
+from database.strategy_book_db import clear_sandbox_book
 from limiter import limiter
 from database.sandbox_types import as_number
 from sandbox.charges import MARKET_CRYPTO
@@ -395,6 +396,9 @@ def _reset_config_locked():
         paused = _pause_sandbox_engines() if gthread_active() else None
         try:
             _wipe_sandbox_account(user_id, default_configs["starting_capital"])
+            # After the wipe, never before: a wipe that fails keeps the
+            # positions, and a strategy's P&L must keep them with it.
+            clear_sandbox_book(user_id, orders_deleted=True)
         finally:
             if paused:
                 _resume_sandbox_engines(paused)

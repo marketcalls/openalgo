@@ -384,10 +384,16 @@ export interface AgentSettingsResponse {
 // =============================================================================
 
 /** The providers `ag_setting.websearch_provider` accepts. */
-export type WebSearchProviderId = 'duckduckgo' | 'tavily' | 'perplexity' | 'firecrawl' | 'tinyfish'
+export type WebSearchProviderId =
+  | 'duckduckgo'
+  | 'exa'
+  | 'firecrawl'
+  | 'perplexity'
+  | 'tavily'
+  | 'tinyfish'
 
 /** The providers that can also read a whole page, for `web_fetch`. */
-export type WebFetchProviderId = 'firecrawl' | 'tinyfish'
+export type WebFetchProviderId = 'exa' | 'firecrawl' | 'tinyfish'
 
 /**
  * What a provider gives back, and why that decides which tool it answers.
@@ -415,12 +421,14 @@ export interface WebSearchProvider {
   /** False only for DuckDuckGo, which is why search works with nothing set up. */
   needs_key: boolean
   result_kind: WebSearchResultKind
-  /** Which tool this provider answers. Perplexity answers web_research. */
+  /** The tool this provider answers when it is the search provider. */
   tool: WebSearchTool
   /** One sentence an operator can choose on. */
   description: string
   /** True when the same key also answers `web_fetch`, which reads a whole page. */
   fetch: boolean
+  /** True when the key answers `web_research`, a written answer with its sources. */
+  research: boolean
   has_api_key: boolean
   /** Display safe, never the value: `...abcd sha256:0123456789ab`. */
   api_key_fingerprint: string | null
@@ -448,13 +456,13 @@ export interface WebSearchUsage {
 }
 
 export interface WebSearchConfig {
-  /** Which provider answers web_search. Perplexity leaves it on DuckDuckGo. */
+  /** The provider asked first. One without a key, or without links, hands over to another. */
   provider: WebSearchProviderId
   /** Which keyed provider web_fetch tries first. */
   fetch_provider: WebFetchProviderId
   /** Whether web_fetch reads a page from this server when no keyed provider does. On by default. */
   fetch_direct: boolean
-  /** True when web_fetch can run: a Firecrawl or TinyFish key is stored, or `fetch_direct` is on. */
+  /** True when web_fetch can run: an Exa, Firecrawl or TinyFish key is stored, or `fetch_direct` is on. */
   fetch_ready: boolean
   /**
    * Where company fundamentals are looked for first, best first. A search for
@@ -806,7 +814,7 @@ export interface Bot {
 
 /**
  * The built-in bot every chat without a bot of its own belongs to, and the one
- * the /trading panel runs: every field of a bot under id null. It is never
+ * the /charts panel runs: every field of a bot under id null. It is never
  * archived or deleted.
  */
 export type BuiltinBot = Omit<Bot, 'id'> & { id: null }
@@ -2164,7 +2172,7 @@ export interface InboxItem {
   settled_at: string | null
   outcome: string | null
   created_at: string
-  /** Where its conversation was asked: the Agent chat, or the Trading page's panel (`chart`). */
+  /** Where its conversation was asked: the Agent chat, or the Charts page's panel (`chart`). */
   surface?: AgentSurface | null
 }
 

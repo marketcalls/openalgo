@@ -225,8 +225,7 @@ in it too: a petrol blueprint ground with a cyan accent (`#6CE6F1`, with
 info mark never reads as the current thing. It also changes line style: the
 hairlines between panels, bands and rails are dashed (`--rule-style`), the
 chart grid is dotted, and the mode plate is a dashed accent outline on
-`brand-soft` where Live's is solid ink. It adds the draft tape, a 4px
-diagonal hatch in `brand` along the top edge of every page. Row separators
+`brand-soft` where Live's is solid ink. Row separators
 and the edges of controls stay solid. The light and dark toggle is disabled
 while it is on. It defines every token above, is held to every contrast rule
 above, and no Live accent reaches it. It is repainted through tokens alone:
@@ -295,7 +294,7 @@ offset, no blur), the selected row's inset rule (no blur), or the layer of
 | 10 | sticky table headers and sticky first columns |
 | 20 | floating controls inside a page (chart toolbars, resize handles) |
 | 30 | the status strip |
-| 40 | the top bar, the classic navbar and the Analyzer draft tape |
+| 40 | the top bar and the classic navbar |
 | 50 | the phone bottom bar, the scrim behind a dialog or sheet, dialogs, sheets, popovers, menus, selects, tooltips |
 
 Toasts sit above everything through the toast library's own layer.
@@ -415,22 +414,24 @@ the side inset of a 28px button and of the text in an input or a 32px select.
 Signed-in pages sit in one frame, drawn edge to edge, except the full-screen
 ones named at the end of this section: no page sits in a centred container.
 
-- **Draft tape**, in Analyzer only: 4px across the top, above the rail and
-  the bar, and pinned there while the page scrolls; the rail and the top bar
-  stick under it.
 - **Side rail**, the default navigation from 768px (Profile, Theme,
   Navigation offers the classic top bar instead): `canvas` ground and a right
   hairline; 240px wide with labels under group micro labels from 1280px, and
   56px with icons and tooltips below it, until the trader folds or opens it,
   after which it stays as they left it. A 48px band at the top holds the
-  logo, and a 40px band at the foot the fold toggle. Rows are 36px on
+  logo with the fold toggle at its right. Folded, the logo is the toggle: it
+  turns into the open icon under the pointer or the keyboard's focus, and a
+  touch screen shows the icon instead of the logo. Rows are 36px on
   tablets, where the rail is tapped, and 28px from 1280px. The current item
   has the `pressed` ground, the text colour and a 2px `brand` rule at its left
   edge.
 - **Top bar**: 48px, sticky, `canvas` ground and a bottom hairline. The page
   title, with its parent for a sub-page, sits at the left; the update badge
   when there is one and the account controls (broker tag, mode plate, mode
-  switch, theme toggle, profile menu) sit at the right. Below 768px it is the
+  switch, theme toggle, profile menu) sit at the right. The profile menu holds
+  only the account's own pages where the rail or the phone menu lists the
+  others, and those others too, under the rail's headings, with the classic top
+  bar and in the chart terminal. Below 768px it is the
   phone bar, with a 44px menu button in front of the title. With the classic
   top bar, the navbar fills the same 48px band and the page title sits in a
   40px band under it.
@@ -446,11 +447,10 @@ ones named at the end of this section: no page sits in a centred container.
   `canvas` with a top hairline; its Menu item opens the grouped navigation in
   a sheet. The body keeps space above the bar.
 - The agent and the Historify charts fill the height between the bars and
-  scroll inside themselves. The chart terminal at `/trading` draws no frame:
+  scroll inside themselves. The chart terminal at `/charts` draws no frame:
   one toolbar band carries Dashboard and the same account controls. The Flow
   editor's canvas, the Historify page and the Playground draw no frame either,
-  each with a band of its own. Each page without the frame draws the draft
-  tape itself.
+  each with a band of its own.
 
 ### Grid and breakpoints
 
@@ -473,6 +473,11 @@ ones named at the end of this section: no page sits in a centred container.
   column share their left edge, to the pixel.
 - **[layout.scroll]** The page never scrolls sideways at any width. A wide
   table scrolls inside its own container, with the symbol column sticky.
+- **[layout.scrollbar]** A scrollbar is drawn only while it is in use: while
+  its container scrolls, and while the mouse is on the bar. It keeps its place
+  at rest, or lies over the content (`ScrollArea`), so nothing moves when it
+  shows. A container that scrolls sideways needs another cue that there is
+  more, such as a fade at its edge.
 - **[layout.overflow]** No text is clipped or overflows its box. Text that
   may not fit (a long symbol such as `BANKNIFTY30DEC2554000CE`, a strategy
   name) truncates with an ellipsis and carries the full text in a `title`, or
@@ -663,10 +668,9 @@ The words follow `CLAUDE.md`; the design adds tone.
   runs each page in all three.
 - Live light and Live dark change token values only, so screenshots of one
   view in the two differ in colour alone. Analyzer also dashes the hairlines
-  between panels, bands and rails, dots the chart grid and draws the draft
-  tape, so that it is never mistaken for Live. Layout, spacing, type and
-  component structure are identical in all three, but for the tape's 4px at
-  the top edge.
+  between panels, bands and rails and dots the chart grid, so that it is
+  never mistaken for Live. Layout, spacing, type and component structure are
+  identical in all three.
 - Colour differences between looks live in the tokens, so components need no
   `dark:` colour variants: `text-profit`, not `text-green-600
   dark:text-green-400`. The line style lives in a token too (`--rule-style`),

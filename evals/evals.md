@@ -1015,11 +1015,11 @@ Intended targets:
 
 Intended targets, from Playwright and Vitest in `frontend/` (run with `run_npx`):
 
-- Web vitals per key page (/dashboard, /trading, /agent, the /tools option
+- Web vitals per key page (/dashboard, /charts, /agent, the /tools option
   chain, /flow) on the built app with a fake backend: LCP, INP, CLS and total
   blocking time.
 - JS bundle size per route.
-- /trading tick-to-paint latency p95 and frames per second at a set tick rate.
+- /charts tick-to-paint latency p95 and frames per second at a set tick rate.
 - Memory growth over a long open session.
 - Accessibility: zero serious or critical axe violations, and keyboard-only key flows.
 - Visual regression at three widths and both themes.

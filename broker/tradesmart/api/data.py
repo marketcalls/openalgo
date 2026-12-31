@@ -168,7 +168,7 @@ def _repair_candles(df: pd.DataFrame, exchange: str, symbol: str, interval: str)
     """Make every candle satisfy low <= open, close <= high with volume >= 0.
 
     Chart clients validate that invariant and reject the whole series over one
-    bad bar ("History contains an invalid candle" on /trading).
+    bad bar ("History contains an invalid candle" on /charts).
 
     TPSeries reports a bar's volume (``intv``) as the change in the running day
     volume, and on NSE that running total drops back at 15:20 for the closing
@@ -267,7 +267,7 @@ def _merge_same_time(rows: list[dict]) -> list[dict]:
 def _fit_to_session(df: pd.DataFrame, exchange: str, bar_seconds: int) -> pd.DataFrame:
     """Keep every intraday bar inside the exchange session the chart resamples against.
 
-    /trading builds 2m, 45m, 3h and 4h from TradeSmart's 1m, 15m, 1h and 2h
+    /charts builds 2m, 45m, 3h and 4h from TradeSmart's 1m, 15m, 1h and 2h
     bars by session, and refuses the whole history over one bar outside it
     ("Unknown source candle boundaries"). TPSeries sends such bars: on Muhurat
     2026 (session 14:20 to 15:30) BSE 15m and 1h start at 14:15 and CDS 15m,
