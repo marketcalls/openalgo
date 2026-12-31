@@ -1,0 +1,1 @@
+async function e(e){let t=await e.json();return e.ok?t:t&&typeof t==`object`&&!Array.isArray(t)?{...t,status:`error`}:{status:`error`}}export{e as t};

@@ -1,4 +1,5 @@
 import importlib
+from collections.abc import Mapping
 from typing import Any
 
 from database.auth_db import get_auth_token_broker
@@ -379,3 +380,31 @@ def get_multiquotes(
             },
             400,
         )
+
+
+def quote_rows(response: Any) -> dict[tuple[str, str], Mapping[str, Any]]:
+    """Index a batched quote response by the pair each row is about.
+
+    Args:
+        response: The payload :func:`get_multiquotes` returned.
+
+    Returns:
+        The rows that carried data, keyed by ``(symbol, exchange)``. A row that
+        carried an error is left out, so the caller reports the instrument as
+        unseeded rather than as priced at zero.
+    """
+    results = response.get("results") if isinstance(response, Mapping) else None
+    rows: dict[tuple[str, str], Mapping[str, Any]] = {}
+    if not isinstance(results, list):
+        return rows
+    for row in results:
+        if not isinstance(row, Mapping):
+            continue
+        data = row.get("data")
+        if not isinstance(data, Mapping):
+            continue
+        symbol = str(row.get("symbol") or "").strip().upper()
+        exchange = str(row.get("exchange") or "").strip().upper()
+        if symbol and exchange:
+            rows[(symbol, exchange)] = data
+    return rows

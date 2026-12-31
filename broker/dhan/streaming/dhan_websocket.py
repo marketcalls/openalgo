@@ -42,11 +42,9 @@ class DhanWebSocket:
     # MCX_COMM/581725 with code 15 delivered ticks, and code 16 stopped them
     # dead (issue #1924).
     #
-    # UNSUBSCRIBE_20_DEPTH is the one code not confirmed here. Dhan's live
-    # annexure documents 24, but the vendored copy in broker-api-docs says 25,
-    # and it could not be settled on the wire because 20-depth returns no
-    # packets outside NSE market hours. 24 follows the live documentation;
-    # re-check against a live depth feed before relying on it.
+    # UNSUBSCRIBE_20_DEPTH is 25 in Dhan's annexure and on its 20-level depth
+    # page. Verified on the live feed 2026-12-22: 25 stops the packets, while
+    # the 24 used before left them running.
     REQUEST_CODES = {
         "SUBSCRIBE_TICKER": 15,
         "UNSUBSCRIBE_TICKER": 16,
@@ -55,7 +53,7 @@ class DhanWebSocket:
         "SUBSCRIBE_FULL": 21,
         "UNSUBSCRIBE_FULL": 22,
         "SUBSCRIBE_20_DEPTH": 23,
-        "UNSUBSCRIBE_20_DEPTH": 24,
+        "UNSUBSCRIBE_20_DEPTH": 25,
         "DISCONNECT": 12,
     }
 
@@ -89,16 +87,17 @@ class DhanWebSocket:
         self.user_id = user_id
 
         # WebSocket connection
-        self.ws = None
+        self.ws: Any = None
         self.ws_thread = None
         self.running = False
         self.connected = False
         self._was_connected = False  # tracks if connection was ever established
+        self.idle_since: float | None = None  # set by the adapter while nothing is subscribed
 
         # Callbacks
         self.on_open = None
         self.on_message = None
-        self.on_data = None
+        self.on_data: Callable[[Any, Any], None] | None = None
         self.on_error = None
         self.on_close = None
 
@@ -108,7 +107,7 @@ class DhanWebSocket:
 
         # Fatal error tracking (non-recoverable errors like expired subscription)
         self._fatal_error = False
-        self._fatal_error_message = None
+        self._fatal_error_message: str | None = None
 
         # Health monitoring (issue #1372). last_message_time is stamped on
         # every inbound frame; the watchdog thread closes the socket if no
@@ -661,6 +660,10 @@ class DhanWebSocket:
             )
 
             # Parse payload based on response code
+            if message_length < 8:
+                # Shorter than the header itself is padding, not a packet;
+                # it can never advance the offset, so stop parsing.
+                break
             payload_start = offset + 8
             payload_end = offset + message_length
 
@@ -724,6 +727,10 @@ class DhanWebSocket:
             # Skip message sequence (4 bytes)
 
             # Parse payload
+            if message_length < 12:
+                # Shorter than the header itself is padding, not a packet;
+                # it can never advance the offset, so stop parsing.
+                break
             payload_start = offset + 12
             payload_end = offset + message_length
 

@@ -233,27 +233,28 @@ def cancel_order(
     if api_key and not (auth_token and broker):
         # Check if user is in semi-auto mode (cancelorder is blocked in semi-auto)
         # BUT allow execution in analyze/sandbox mode (sandbox trading should always work)
-        from database.auth_db import get_order_mode, verify_api_key
         from database.settings_db import get_analyze_mode
+        from services.order_router_service import refuse_unless_auto
 
         # Check analyze mode first - if in analyze mode, allow execution
         if not get_analyze_mode():
-            user_id = verify_api_key(api_key)
-            if user_id:
-                order_mode = get_order_mode(user_id)
-                if order_mode == "semi_auto":
-                    error_response = {
-                        "status": "error",
-                        "message": "Cancel order operation is not allowed in Semi-Auto mode. Please switch to Auto mode to cancel orders.",
-                    }
-                    logger.warning(f"Cancel order blocked for user {user_id} (semi-auto mode)")
-                    bus.publish(OrderCancelFailedEvent(
-                        mode="live", api_type=API_TYPE,
-                        orderid=orderid, error_message=error_response["message"],
-                        request_data={"orderid": orderid}, response_data=error_response,
-                        api_key=api_key,
-                    ))
-                    return False, error_response, 403
+
+            def publish_refusal(error_response: dict[str, Any]) -> None:
+                bus.publish(OrderCancelFailedEvent(
+                    mode="live", api_type=API_TYPE,
+                    orderid=orderid, error_message=error_response["message"],
+                    request_data={"orderid": orderid}, response_data=error_response,
+                    api_key=api_key,
+                ))
+
+            refused = refuse_unless_auto(
+                api_key,
+                API_TYPE,
+                "Cancel order operation is not allowed in Semi-Auto mode. Please switch to Auto mode to cancel orders.",
+                publish_refusal,
+            )
+            if refused is not None:
+                return refused
 
         AUTH_TOKEN, broker_name = get_auth_token_broker(api_key)
         if AUTH_TOKEN is None:

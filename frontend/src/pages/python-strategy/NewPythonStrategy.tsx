@@ -1,16 +1,31 @@
-import { ArrowLeft, Clock, FileCode, Info, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { ChevronDown, Clock, FileCode, Info, Upload } from 'lucide-react'
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
-import { CRYPTO_EXCHANGE_VALUE, SCHEDULE_DAYS } from '@/types/python-strategy'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
+import { cn } from '@/lib/utils'
+import { CRYPTO_EXCHANGE_VALUE } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
+import { DayChips } from './parts/DayChips'
+import { PyBand } from './parts/PyBand'
+import {
+  FIELD,
+  FIELD_ERROR,
+  FIELD_HINT,
+  INSET,
+  RULE,
+  SECTION_HEADER,
+  SUBMIT_BAR,
+} from './parts/styles'
+import { ALL_DAY_START, ALL_DAYS, RunAllDaySwitch } from './RunAllDaySwitch'
 
 const EXAMPLE_STRATEGY = `"""
 Example OpenAlgo Strategy
@@ -52,6 +67,8 @@ if __name__ == "__main__":
 
 export default function NewPythonStrategy() {
   const navigate = useNavigate()
+  // From 768 the buttons sit above the template; on a phone they are pinned below it.
+  const tabletUp = useMediaQuery(TABLET_UP_QUERY)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -66,15 +83,18 @@ export default function NewPythonStrategy() {
   const [startTime, setStartTime] = useState('09:00')
   const [stopTime, setStopTime] = useState('16:00')
   const [selectedDays, setSelectedDays] = useState<string[]>(['mon', 'tue', 'wed', 'thu', 'fri'])
+  // A crypto strategy runs around the clock unless the trader says otherwise.
+  const [runAllDay, setRunAllDay] = useState(true)
 
-  const { exchanges, getWindow } = useStrategyExchanges()
+  const { exchanges, defaultExchange, getWindow, isLoading } = useStrategyExchanges()
   const isCrypto = exchange === CRYPTO_EXCHANGE_VALUE
+  const allDay = isCrypto && runAllDay
 
   // When exchange changes, prefill the schedule with that exchange's session
   // window from the market calendar DB. Never hardcode a window here: a stale
   // constant would silently cut a strategy short (an NFO script stopped at
-  // 15:30 misses the last ten minutes of the F&O session, which runs to 15:40).
-  const handleExchangeChange = (value: string) => {
+  // 15:30 misses the last fifteen minutes of the F&O session, which runs to 15:45).
+  const applyExchange = (value: string) => {
     setExchange(value)
     const session = getWindow(value)
     if (session) {
@@ -86,6 +106,30 @@ export default function NewPythonStrategy() {
         ? ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
         : ['mon', 'tue', 'wed', 'thu', 'fri']
     )
+  }
+
+  // The dropdown offers only what the broker trades, so start on the broker's
+  // own default: CRYPTO on a crypto broker, where NSE would pause the strategy
+  // on every NSE holiday. Once the trader picks one, their choice stands.
+  //
+  // A layout effect, so the move lands in the same commit as the list. With a
+  // plain effect there was one commit where the dropdown, having lost NSE as an
+  // option, already read CRYPTO while the form was still on NSE with no Run
+  // 24/7 switch; a test caught that moment in CI.
+  const exchangeChosen = useRef(false)
+  // Applied when the list arrives: the form's current exchange is read at
+  // that moment, not followed.
+  const applyDefaultExchange = useEffectEvent((next: string) => {
+    if (next !== exchange) applyExchange(next)
+  })
+  useLayoutEffect(() => {
+    if (isLoading || exchangeChosen.current) return
+    applyDefaultExchange(defaultExchange)
+  }, [isLoading, defaultExchange])
+
+  const handleExchangeChange = (value: string) => {
+    exchangeChosen.current = true
+    applyExchange(value)
   }
 
   const handleDayToggle = (day: string) => {
@@ -109,15 +153,21 @@ export default function NewPythonStrategy() {
       newErrors.file = 'File must be a Python file (.py)'
     }
 
-    // Schedule validation
-    if (!startTime) {
-      newErrors.startTime = 'Start time is required'
-    }
-    if (!stopTime) {
-      newErrors.stopTime = 'Stop time is required'
-    }
-    if (selectedDays.length === 0) {
-      newErrors.days = 'Select at least one day'
+    // Schedule validation. A 24/7 strategy has no times or days to check.
+    if (!allDay) {
+      if (!startTime) {
+        newErrors.startTime = 'Start time is required'
+      }
+      if (!stopTime) {
+        newErrors.stopTime = 'Stop time is required'
+      } else if (isCrypto && stopTime === startTime) {
+        // Crypto only: Indian exchange schedules are validated as before.
+        newErrors.stopTime =
+          'Stop time cannot be the same as the start time. To never stop, turn on Run 24/7.'
+      }
+      if (selectedDays.length === 0) {
+        newErrors.days = 'Select at least one day'
+      }
     }
 
     setErrors(newErrors)
@@ -159,9 +209,9 @@ export default function NewPythonStrategy() {
       setLoading(true)
       // Upload strategy with schedule (schedule is mandatory)
       const response = await pythonStrategyApi.uploadStrategy(name, file!, {
-        start_time: startTime,
-        stop_time: stopTime,
-        days: selectedDays,
+        start_time: allDay ? ALL_DAY_START : startTime,
+        stop_time: allDay ? null : stopTime,
+        days: allDay ? ALL_DAYS : selectedDays,
         exchange,
       })
 
@@ -179,114 +229,139 @@ export default function NewPythonStrategy() {
     }
   }
 
-  return (
-    <div className="container mx-auto py-6 max-w-2xl space-y-6">
-      {/* Back Button */}
-      <Button variant="ghost" asChild>
-        <Link to="/python">
-          <ArrowLeft className="h-4 w-4 mr-2" />
-          Back to Python Strategies
-        </Link>
+  // Submit: pinned above the bottom bar on a phone. It is placed where it is
+  // drawn, under the template on a phone and above it from 768, so Tab and a
+  // screen reader follow the screen.
+  const submitBar = (
+    <div className={cn(SUBMIT_BAR, INSET, RULE)}>
+      <Button
+        type="button"
+        variant="outline"
+        className={cn(FIELD, 'max-md:flex-1 md:px-4')}
+        onClick={() => navigate('/python')}
+      >
+        Cancel
       </Button>
+      <Button type="submit" className={cn(FIELD, 'max-md:flex-1 md:px-4')} disabled={loading}>
+        {loading ? 'Uploading...' : 'Upload Strategy'}
+      </Button>
+    </div>
+  )
 
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Add Python Strategy</h1>
-        <p className="text-muted-foreground">
-          Upload a Python script to run as an automated trading strategy
-        </p>
-      </div>
+  return (
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <PyBand
+        title="Add Python Strategy"
+        back
+        context={
+          <p className="text-text-2 min-w-0 text-sm leading-5 md:truncate">
+            Upload a Python script to run as an automated trading strategy
+          </p>
+        }
+      />
 
-      {/* Requirements Info */}
-      <Alert>
-        <Info className="h-4 w-4" />
-        <AlertDescription>
-          Your Python script should use the <code className="bg-muted px-1 rounded">openalgo</code>{' '}
-          SDK. Install it with: <code className="bg-muted px-1 rounded">pip install openalgo</code>
-        </AlertDescription>
-      </Alert>
+      <form onSubmit={handleSubmit} className="bg-surface flex flex-col">
+        {/* Upload Strategy */}
+        <div className={cn(SECTION_HEADER, INSET, RULE)}>
+          <h2 className="text-foreground text-sm leading-5 font-semibold">Upload Strategy</h2>
+          <p className="text-text-2 text-xs leading-4">
+            Select your Python script file and give it a name
+          </p>
+        </div>
 
-      {/* Form */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Upload className="h-5 w-5" />
-            Upload Strategy
-          </CardTitle>
-          <CardDescription>Select your Python script file and give it a name</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-6">
+        <div className="grid lg:grid-cols-2">
+          {/* The script and its exchange */}
+          <div
+            className={cn(
+              'flex min-w-0 flex-col gap-6 p-3 md:p-6 lg:border-r lg:border-line',
+              RULE
+            )}
+          >
+            <Alert className="bg-raised">
+              <Info className="h-4 w-4" />
+              <AlertDescription className="text-text-2">
+                Your Python script should use the{' '}
+                <code className="text-foreground font-mono font-medium">openalgo</code> SDK. Install
+                it with:{' '}
+                <code className="text-foreground font-mono font-medium">pip install openalgo</code>
+              </AlertDescription>
+            </Alert>
+
             {/* Strategy Name */}
-            <div className="space-y-2">
+            <div className="flex flex-col gap-2">
               <Label htmlFor="name">Strategy Name</Label>
               <Input
                 id="name"
                 placeholder="My Trading Strategy"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className={errors.name ? 'border-red-500' : ''}
+                className={cn(FIELD, errors.name && 'border-loss')}
               />
-              {errors.name && <p className="text-sm text-red-500">{errors.name}</p>}
-              <p className="text-xs text-muted-foreground">A descriptive name for your strategy</p>
+              {errors.name && <p className={FIELD_ERROR}>{errors.name}</p>}
+              <p className={FIELD_HINT}>A descriptive name for your strategy</p>
             </div>
 
-            {/* File Upload */}
-            <div className="space-y-2">
+            {/* File Upload: the label names the hidden file input */}
+            <div className="flex flex-col gap-2">
               <Label htmlFor="file">Python Script</Label>
-              <div
-                className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer hover:border-primary transition-colors ${
-                  errors.file ? 'border-red-500' : ''
-                }`}
+              <input
+                ref={fileInputRef}
+                id="file"
+                type="file"
+                accept=".py"
+                className="hidden"
+                onChange={handleFileChange}
+              />
+              <button
+                type="button"
+                className={cn(
+                  'bg-raised border-edge hover:border-line-strong flex min-h-24 w-full cursor-pointer items-center justify-center rounded-md border p-4 text-center transition-colors duration-120 ease-out motion-reduce:transition-none',
+                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                  errors.file && 'border-loss hover:border-loss'
+                )}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <input
-                  ref={fileInputRef}
-                  id="file"
-                  type="file"
-                  accept=".py"
-                  className="hidden"
-                  onChange={handleFileChange}
-                />
                 {file ? (
-                  <div className="flex items-center justify-center gap-2">
-                    <FileCode className="h-8 w-8 text-green-500" />
-                    <div className="text-left">
-                      <p className="font-medium">{file.name}</p>
-                      <p className="text-sm text-muted-foreground">
+                  <span className="flex items-center justify-center gap-3">
+                    <FileCode aria-hidden="true" className="text-text-2 h-5 w-5 shrink-0" />
+                    <span className="flex min-w-0 flex-col text-left">
+                      <span className="text-foreground font-mono text-sm leading-5 font-medium [overflow-wrap:anywhere]">
+                        {file.name}
+                      </span>
+                      <span className="text-text-2 font-mono text-xs leading-4">
                         {(file.size / 1024).toFixed(2)} KB
-                      </p>
-                    </div>
-                  </div>
+                      </span>
+                    </span>
+                  </span>
                 ) : (
-                  <div>
-                    <Upload className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-                    <p className="text-sm text-muted-foreground">
+                  <span className="flex flex-col items-center gap-1">
+                    <Upload aria-hidden="true" className="text-text-2 mb-1 h-5 w-5" />
+                    <span className="text-foreground text-sm leading-5">
                       Click to select a Python file (.py)
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-1">Maximum file size: 1MB</p>
-                  </div>
+                    </span>
+                    <span className="text-text-3 text-xs leading-4">Maximum file size: 1MB</span>
+                  </span>
                 )}
-              </div>
-              {errors.file && <p className="text-sm text-red-500">{errors.file}</p>}
+              </button>
+              {errors.file && <p className={FIELD_ERROR}>{errors.file}</p>}
             </div>
 
             {/* Exchange Section */}
-            <div className="space-y-2 border-t pt-6">
+            <div className="flex flex-col gap-2">
               <Label htmlFor="exchange">Exchange</Label>
-              <select
+              <NativeSelect
                 id="exchange"
                 value={exchange}
                 onChange={(e) => handleExchangeChange(e.target.value)}
-                className="w-full px-3 py-2 text-sm border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+                className={FIELD}
               >
                 {exchanges.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
                 ))}
-              </select>
-              <p className="text-xs text-muted-foreground">
+              </NativeSelect>
+              <p className={FIELD_HINT}>
                 Drives the holiday calendar and effective trading window for this strategy. Each
                 exchange has its own holiday list and per-date session timings (e.g. MCX may run a
                 partial 17:00-23:55 session on a date when NSE/BSE are fully closed — the host
@@ -294,132 +369,114 @@ export default function NewPythonStrategy() {
                 ignores holidays entirely.
               </p>
             </div>
+          </div>
 
-            {/* Schedule Section */}
-            <div className="space-y-4 border-t pt-6">
-              <div className="flex items-center gap-2">
-                <Clock className="h-5 w-5 text-muted-foreground" />
-                <h3 className="font-medium">Schedule</h3>
-              </div>
-              <p className="text-sm text-muted-foreground">
+          {/* Schedule Section */}
+          <div
+            className={cn(
+              'flex min-w-0 flex-col gap-6 border-t border-line p-3 md:p-6 lg:border-t-0',
+              RULE
+            )}
+          >
+            <div className="flex flex-col gap-1">
+              <h3 className="text-foreground flex items-center gap-2 text-base leading-6 font-semibold">
+                <Clock aria-hidden="true" className="text-text-2 h-4 w-4" />
+                Schedule
+              </h3>
+              <p className="text-text-2 text-sm leading-5">
                 {isCrypto
-                  ? 'CRYPTO runs 24/7. The schedule below limits when this script is allowed to run.'
+                  ? 'CRYPTO trades 24/7. Run the strategy around the clock, or limit it to set hours.'
                   : 'Configure when this strategy should run. All times are in IST.'}
               </p>
-
-              {/* Time Inputs */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="startTime">Start Time (IST)</Label>
-                  <Input
-                    id="startTime"
-                    type="time"
-                    value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                    className={errors.startTime ? 'border-red-500' : ''}
-                  />
-                  {errors.startTime && <p className="text-sm text-red-500">{errors.startTime}</p>}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="stopTime">Stop Time (IST)</Label>
-                  <Input
-                    id="stopTime"
-                    type="time"
-                    value={stopTime}
-                    onChange={(e) => setStopTime(e.target.value)}
-                    className={errors.stopTime ? 'border-red-500' : ''}
-                  />
-                  {errors.stopTime && <p className="text-sm text-red-500">{errors.stopTime}</p>}
-                </div>
-              </div>
-
-              {/* Day Selection */}
-              <div className="space-y-2">
-                <Label>Schedule Days</Label>
-                <div className="flex flex-wrap gap-2">
-                  {SCHEDULE_DAYS.map((day) => (
-                    <button
-                      type="button"
-                      key={day.value}
-                      className={`flex items-center gap-2 px-3 py-2 border rounded-lg cursor-pointer transition-colors ${
-                        selectedDays.includes(day.value)
-                          ? 'bg-primary text-primary-foreground border-primary'
-                          : 'hover:bg-muted'
-                      }`}
-                      onClick={() => handleDayToggle(day.value)}
-                    >
-                      <div
-                        className={`h-4 w-4 rounded border flex items-center justify-center ${
-                          selectedDays.includes(day.value)
-                            ? 'bg-primary-foreground border-primary-foreground'
-                            : 'border-current'
-                        }`}
-                      >
-                        {selectedDays.includes(day.value) && (
-                          <svg
-                            className="h-3 w-3 text-primary"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="3"
-                          >
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        )}
-                      </div>
-                      <span className="text-sm">{day.label}</span>
-                    </button>
-                  ))}
-                </div>
-                {errors.days && <p className="text-sm text-red-500">{errors.days}</p>}
-                <p className="text-xs text-muted-foreground">
-                  Select the days when this strategy should run. Weekends can be enabled for special
-                  trading sessions.
-                </p>
-              </div>
             </div>
 
-            {/* Submit */}
-            <div className="flex gap-3 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                className="flex-1"
-                onClick={() => navigate('/python')}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" className="flex-1" disabled={loading}>
-                {loading ? 'Uploading...' : 'Upload Strategy'}
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+            {isCrypto && <RunAllDaySwitch checked={runAllDay} onCheckedChange={setRunAllDay} />}
 
-      {/* Example Strategy */}
-      <Collapsible open={showExample} onOpenChange={setShowExample}>
-        <Card>
-          <CardHeader>
-            <CollapsibleTrigger asChild>
-              <Button variant="ghost" className="w-full justify-between p-0">
-                <CardTitle className="text-lg flex items-center gap-2">
-                  <FileCode className="h-5 w-5" />
-                  Example Strategy Template
-                </CardTitle>
-                <span className="text-muted-foreground">{showExample ? 'Hide' : 'Show'}</span>
-              </Button>
-            </CollapsibleTrigger>
-          </CardHeader>
+            {/* Times and days: a 24/7 strategy has neither. */}
+            {!allDay && (
+              <>
+                <div className="grid grid-cols-2 gap-3 md:gap-4">
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <Label htmlFor="startTime">Start Time (IST)</Label>
+                    <Input
+                      id="startTime"
+                      type="time"
+                      value={startTime}
+                      onChange={(e) => setStartTime(e.target.value)}
+                      className={cn(FIELD, 'font-mono', errors.startTime && 'border-loss')}
+                    />
+                    {errors.startTime && <p className={FIELD_ERROR}>{errors.startTime}</p>}
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <Label htmlFor="stopTime">Stop Time (IST)</Label>
+                    <Input
+                      id="stopTime"
+                      type="time"
+                      value={stopTime}
+                      onChange={(e) => setStopTime(e.target.value)}
+                      className={cn(FIELD, 'font-mono', errors.stopTime && 'border-loss')}
+                    />
+                    {errors.stopTime && <p className={FIELD_ERROR}>{errors.stopTime}</p>}
+                  </div>
+                </div>
+
+                {/* Day Selection */}
+                <div className="flex flex-col gap-2">
+                  <Label>Schedule Days</Label>
+                  <DayChips selected={selectedDays} onToggle={handleDayToggle} />
+                  {errors.days && <p className={FIELD_ERROR}>{errors.days}</p>}
+                  <p className={FIELD_HINT}>
+                    Select the days when this strategy should run. Weekends can be enabled for
+                    special trading sessions.
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {tabletUp ? submitBar : null}
+
+        {/* Example Strategy */}
+        <Collapsible
+          open={showExample}
+          onOpenChange={setShowExample}
+          className={cn('border-b border-line', RULE)}
+        >
+          <CollapsibleTrigger asChild>
+            <Button
+              variant="ghost"
+              className={cn(
+                'h-14 w-full justify-between rounded-none md:h-10 hover:bg-raised',
+                INSET
+              )}
+            >
+              <span className="text-foreground flex items-center gap-2 text-sm leading-5 font-semibold">
+                <FileCode aria-hidden="true" className="text-text-2 h-4 w-4" />
+                Example Strategy Template
+              </span>
+              <span className="text-text-2 flex items-center gap-1 text-sm font-normal">
+                {showExample ? 'Hide' : 'Show'}
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    'h-4 w-4 transition-transform duration-120 motion-reduce:transition-none',
+                    showExample && 'rotate-180'
+                  )}
+                />
+              </span>
+            </Button>
+          </CollapsibleTrigger>
           <CollapsibleContent>
-            <CardContent>
-              <pre className="p-4 bg-muted rounded-lg overflow-x-auto text-xs font-mono">
+            <div className={cn('flex flex-col items-start gap-3 pb-3 md:pb-4', INSET)}>
+              <pre className="bg-raised border-line text-foreground w-full overflow-x-auto rounded-md border p-3 font-mono text-xs leading-5 md:p-4">
                 {EXAMPLE_STRATEGY}
               </pre>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
-                className="mt-4"
+                className="h-11 px-4 max-md:w-full md:h-7 md:px-[9px]"
                 onClick={() => {
                   navigator.clipboard.writeText(EXAMPLE_STRATEGY)
                   showToast.success('Copied to clipboard', 'clipboard')
@@ -427,10 +484,12 @@ export default function NewPythonStrategy() {
               >
                 Copy Template
               </Button>
-            </CardContent>
+            </div>
           </CollapsibleContent>
-        </Card>
-      </Collapsible>
+        </Collapsible>
+
+        {tabletUp ? null : submitBar}
+      </form>
     </div>
   )
 }

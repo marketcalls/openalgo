@@ -1,13 +1,15 @@
 /**
  * Draggable dividers between the charts of a multi-chart grid.
  *
- * They live in the gaps the grid already leaves between charts, so they cost
- * the plot nothing: a divider is the 8px gap itself, made something to grab.
- * Drag to resize the charts either side, double-click to put every chart back
- * to the layout's own sizes. A divider is also a focusable separator, moved
- * with the arrow keys.
+ * The charts tile edge to edge, 1px apart, and a divider is that gap: it
+ * draws the hairline between two charts (dashed in Analyze, as every boundary
+ * between panels is), and an invisible layer either side of the line makes it
+ * something to grab without costing the plot a pixel. Drag to resize the
+ * charts either side, double-click to put every chart back to the layout's
+ * own sizes. A divider is also a focusable separator, moved with the arrow
+ * keys.
  */
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   type DividerSegment,
   dividerSegments,
@@ -16,9 +18,9 @@ import {
 } from '@/lib/trading/gridSizes'
 import { cn } from '@/lib/utils'
 
-/** Must match the grid's `p-2` and `gap-2`. */
-const PAD = 8
-const GAP = 8
+/** Must match the grid, which has no padding and a `gap-px`. */
+const PAD = 0
+const GAP = 1
 /** The smallest a chart is allowed to be dragged to. */
 const MIN_TRACK_PX = 120
 /** How far one arrow key moves a divider. */
@@ -63,7 +65,11 @@ export function GridDividers({ cells, weights, onChange, onCommit, onReset }: Pr
   const [box, setBox] = useState<Box | null>(null)
   const segments = useMemo(() => dividerSegments(cells), [cells])
   const latest = useRef({ weights, onChange, onCommit, onReset })
-  latest.current = { weights, onChange, onCommit, onReset }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    latest.current = { weights, onChange, onCommit, onReset }
+  })
 
   // Measured before paint, so the dividers are in place in the first frame.
   useLayoutEffect(() => {
@@ -134,9 +140,14 @@ export function GridDividers({ cells, weights, onChange, onCommit, onReset }: Pr
               aria-valuemax={100}
               aria-valuenow={Math.round(share)}
               data-divider={`${segment.axis}-${segment.index}`}
+              // The hairline is the divider's own border, which fills its 1px.
+              // The grab layer reaches 4px past the line on either side,
+              // measured from inside that border, so it is centred on the line.
               className={cn(
-                'group pointer-events-auto absolute flex touch-none items-center justify-center outline-none',
-                vertical ? 'cursor-col-resize' : 'cursor-row-resize'
+                "group pointer-events-auto absolute flex touch-none items-center justify-center border-line outline-none [--tw-border-style:var(--rule-style)] before:absolute before:content-['']",
+                vertical
+                  ? 'cursor-col-resize border-l before:inset-y-0 before:-right-1 before:-left-[5px]'
+                  : 'cursor-row-resize border-t before:inset-x-0 before:-top-[5px] before:-bottom-1'
               )}
               style={
                 vertical
@@ -192,7 +203,7 @@ export function GridDividers({ cells, weights, onChange, onCommit, onReset }: Pr
               <span
                 aria-hidden="true"
                 className={cn(
-                  'rounded-full bg-primary/0 transition-colors group-hover:bg-primary/60 group-focus-visible:bg-primary',
+                  'rounded-full bg-transparent transition-colors duration-120 ease-out group-hover:bg-brand/60 group-focus-visible:bg-brand motion-reduce:transition-none',
                   vertical ? 'h-10 max-h-full w-[3px]' : 'h-[3px] w-10 max-w-full'
                 )}
               />

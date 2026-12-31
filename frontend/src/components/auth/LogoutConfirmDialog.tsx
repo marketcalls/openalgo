@@ -39,10 +39,10 @@ export function LogoutConfirmDialog({ open, onOpenChange, onConfirm }: LogoutCon
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
           <AlertDialogAction
             onClick={onConfirm}
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90 max-md:h-11"
           >
             Yes, Logout
           </AlertDialogAction>

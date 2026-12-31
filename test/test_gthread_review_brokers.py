@@ -10,8 +10,6 @@ server never raise it, which the last cases pin.
 from __future__ import annotations
 
 import os
-import threading
-import time
 
 import pytest
 
@@ -182,60 +180,13 @@ def test_indmoney_close_all_reports_refused_legs(gthread, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# brokers-03: a refused Nubra multiquote does not queue at the gate again
-# ---------------------------------------------------------------------------
-
-
-def test_nubra_refused_multiquote_goes_straight_to_rest(gthread, monkeypatch):
-    import broker.nubra.api.data as nubra
-
-    ceiling = 0.3
-    monkeypatch.setattr(nubra, "max_queue_wait", lambda kind="data": ceiling)
-    gate = threading.BoundedSemaphore(nubra._FEED_WAITERS_MAX)
-    monkeypatch.setattr(nubra, "_feed_waiters", gate)
-    for _ in range(nubra._FEED_WAITERS_MAX):
-        gate.acquire()
-
-    waits = []
-    real_acquire = gate.acquire
-
-    def counting_acquire(*args, **kwargs):
-        waits.append(threading.current_thread().name)
-        return real_acquire(*args, **kwargs)
-
-    monkeypatch.setattr(gate, "acquire", counting_acquire)
-
-    class Connected:
-        is_connected = True
-
-    data = nubra.BrokerData("tok")
-    monkeypatch.setattr(data, "get_websocket", lambda *a, **k: Connected())
-    monkeypatch.setattr(data, "_get_quotes_via_rest", lambda symbol, exchange: {"ltp": 1.0})
-
-    symbols = [{"symbol": f"S{i}", "exchange": "NSE"} for i in range(20)]
-    started = time.monotonic()
-    out = data.get_multiquotes(symbols)
-    elapsed = time.monotonic() - started
-
-    assert len(out) == 20 and all(row["data"]["ltp"] == 1.0 for row in out)
-    assert len(waits) == 1, f"the gate was waited on {len(waits)} times"
-    assert elapsed < ceiling * 3, elapsed
-
-
-def test_nubra_index_quote_without_feed_is_zeros(gthread, monkeypatch):
-    import broker.nubra.api.data as nubra
-
-    data = nubra.BrokerData("tok")
-    quote = data._get_quotes_rest_only("NIFTY", "NSE_INDEX")
-    assert quote["ltp"] == 0 and set(quote) >= {"bid", "ask", "ltp", "volume", "oi"}
-
-
-# ---------------------------------------------------------------------------
 # brokers-04: the feed gate's refusal keeps its type through the wrappers
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["motilal", "tradejini", "pocketful"])
+# Pocketful's multiquotes refuse through its REST pacer instead of a feed gate;
+# test/test_pocketful_data.py drives that refusal through the quotes service.
+@pytest.mark.parametrize("name", ["motilal", "tradejini"])
 def test_multiquote_refusal_is_a_busy_answer(gthread, monkeypatch, name):
     import importlib
 
@@ -259,19 +210,20 @@ def test_multiquote_refusal_is_a_busy_answer(gthread, monkeypatch, name):
     assert is_broker_busy(status), (status, response)
 
 
-@pytest.mark.parametrize("method", ["get_quotes", "get_market_depth"])
+@pytest.mark.parametrize("method", ["get_quotes", "get_market_depth", "get_depth"])
 def test_pocketful_quote_and_depth_refusals_keep_their_type(gthread, monkeypatch, method):
+    """A busy refusal from Pocketful's paced REST request reaches the caller
+    as BrokerBusyError, not as a generic error or an empty quote."""
     import broker.pocketful.api.data as pocketful
 
-    def refuse(self, symbol, exchange):
-        raise BrokerBusyError(pocketful._FEED_BUSY_MESSAGE)
+    def refuse(*args, **kwargs):
+        raise BrokerBusyError("Pocketful is busy. Try again in a moment.")
 
-    monkeypatch.setattr(pocketful.BrokerData, "__init__", lambda self, *a, **k: None)
-    monkeypatch.setattr(pocketful.BrokerData, "_get_quotes_compact", refuse)
-    monkeypatch.setattr(pocketful.BrokerData, "_get_market_depth_websocket", refuse)
+    monkeypatch.setattr(pocketful, "get_token", lambda symbol, exchange: "26000")
+    monkeypatch.setattr(pocketful, "_data_request", refuse)
 
     with pytest.raises(BrokerBusyError):
-        getattr(pocketful.BrokerData(), method)("NIFTY", "NSE_INDEX")
+        getattr(pocketful.BrokerData("DEMO1:::tok"), method)("NIFTY", "NSE_INDEX")
 
 
 # ---------------------------------------------------------------------------

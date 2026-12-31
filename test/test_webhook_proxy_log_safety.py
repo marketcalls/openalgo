@@ -1,6 +1,9 @@
 """Shipped deployments must never write URL webhook credentials to access logs."""
 
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,7 +29,7 @@ FRESH_CONFIG_GUARDS = {
 
 GUARD = re.compile(
     r"set \$openalgo_loggable 1;\s*"
-    r"if \(\$uri ~ \^/\(strategy\|flow\|chartink\)/webhook/\) \{\s*"
+    r"if \(\$uri ~ \^/\(strategy\|flow\|chartink\|agent\)/webhook/\) \{\s*"
     r"set \$openalgo_loggable 0;\s*}",
     flags=re.MULTILINE,
 )
@@ -37,7 +40,7 @@ def test_every_proxy_template_suppresses_all_url_secret_routes(relative_path):
     text = (ROOT / relative_path).read_text(encoding="utf-8")
 
     assert "OPENALGO_WEBHOOK_LOG_GUARD" in text
-    assert "strategy|flow|chartink" in text
+    assert "strategy|flow|chartink|agent" in text
     assert "webhook" in text
     assert "access_log" in text
     assert "if=\\$openalgo_loggable" in text or "access_log off" in text
@@ -69,13 +72,34 @@ def test_update_migration_renders_validates_and_rolls_back_the_same_guard() -> N
 
     for rendered_line in (
         'print indent "set $openalgo_loggable 1;"',
-        'print indent "if ($uri ~ ^/(strategy|flow|chartink)/webhook/) {"',
+        'print indent "if ($uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {"',
         'print indent "    set $openalgo_loggable 0;"',
         'print indent "access_log /var/log/nginx/openalgo_access.log combined if=$openalgo_loggable;"',
     ):
         assert rendered_line in text
     assert "restore_nginx_log_guard_backups" in text
     assert "sudo nginx -t" in text
+
+
+def test_update_widens_a_guard_that_lacks_the_agent_webhook() -> None:
+    text = (ROOT / "install/update.sh").read_text(encoding="utf-8")
+    widen = re.search(r"sed '(s#[^']+)'", text)
+    assert widen is not None
+    sed = shutil.which("sed")
+    # Git for Windows' sed gets its arguments rewritten by the MSYS runtime when
+    # a Windows process starts it, so the expression it runs is not this one.
+    if sed is None or sys.platform == "win32":
+        pytest.skip("needs the sed of a POSIX system")
+
+    widened = subprocess.run(
+        [sed, widen.group(1)],
+        input="    if ($uri ~ ^/(strategy|flow|chartink)/webhook/) {\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+    assert widened == "    if ($uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {\n"
 
 
 @pytest.mark.parametrize(

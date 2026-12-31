@@ -19,6 +19,55 @@ import websocket
 from database.auth_db import get_auth_token
 from utils.logging import get_logger
 
+# Caps on one HSM subscribe frame. Measured on OpenAlgo Desktop (same HSM
+# protocol, Dec 2026): a frame of up to 250 topics streamed, 300 or more
+# streamed nothing although Fyers acknowledged the subscribe, and a 500 + 100
+# request streamed only the 100. A server limit near 4096 bytes per subscribe
+# message is suspected, not proven. 2048 bytes is below the largest frame that
+# streamed in every measurement and half the suspected limit; 100 topics keeps
+# a frame of long if| index names under it as well.
+MAX_TOPICS_PER_FRAME = 100
+MAX_FRAME_BYTES = 2048
+
+# Bytes of a subscribe frame besides its topics: u16 length, request type,
+# field count, field 1 id + u16 length + u16 topic count, field 2 id + u16
+# length + channel. Each topic adds one length byte and its own bytes.
+SUBSCRIBE_FRAME_OVERHEAD = 13
+
+# Gap between the frames of one subscribe call, so Fyers does not receive a
+# burst of frames at once. Only the caller's thread waits; the reconnect replay
+# on the reader thread sends back to back.
+SUBSCRIBE_FRAME_GAP_SEC = 0.05
+
+
+def _topic_cost(topic: str) -> int:
+    return 1 + len(str(topic).encode("ascii"))
+
+
+def _chunk_topics(topics: list[str]) -> list[list[str]]:
+    """Split topics into subscribe frames within both caps, in order.
+
+    A chunk closes when one more topic would exceed MAX_TOPICS_PER_FRAME or
+    make the built frame larger than MAX_FRAME_BYTES. Every topic lands in
+    exactly one chunk.
+    """
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    size = SUBSCRIBE_FRAME_OVERHEAD
+    for topic in topics:
+        cost = _topic_cost(topic)
+        if current and (
+            len(current) >= MAX_TOPICS_PER_FRAME or size + cost > MAX_FRAME_BYTES
+        ):
+            chunks.append(current)
+            current = []
+            size = SUBSCRIBE_FRAME_OVERHEAD
+        current.append(topic)
+        size += cost
+    if current:
+        chunks.append(current)
+    return chunks
+
 
 class FyersHSMWebSocket:
     """
@@ -741,78 +790,46 @@ class FyersHSMWebSocket:
             field_count = struct.unpack("B", data[offset : offset + 1])[0]
             offset += 1
 
-            # Determine data type based on topic ID
-            if topic_id in self.subscriptions:
-                topic_name = self.subscriptions[topic_id]
-
-                if topic_name.startswith("sf|") and topic_id in self.scrips_data:
-                    # Update scrip data
-                    for index in range(field_count):
-                        if offset + 4 > len(data):
-                            break
-
-                        value = struct.unpack(">i", data[offset : offset + 4])[0]
-                        offset += 4
-
-                        if value != -2147483648 and index < len(self.DATA_FIELDS):
-                            old_value = self.scrips_data[topic_id].get(self.DATA_FIELDS[index])
-                            if old_value != value:
-                                self.scrips_data[topic_id][self.DATA_FIELDS[index]] = value
-
-                                # Send update to callback
-                                if self.on_message_callback:
-                                    update_data = self.scrips_data[topic_id].copy()
-                                    update_data["update_type"] = "live"
-                                    self.logger.debug(
-                                        f"Sending live update: {update_data.get('symbol', 'Unknown')} LTP={update_data.get('ltp', 'N/A')}"
-                                    )
-                                    self.on_message_callback(update_data)
-
-                elif topic_name.startswith("if|") and topic_id in self.index_data:
-                    # Update index data
-                    for index in range(field_count):
-                        if offset + 4 > len(data):
-                            break
-
-                        value = struct.unpack(">i", data[offset : offset + 4])[0]
-                        offset += 4
-
-                        if value != -2147483648 and index < len(self.INDEX_FIELDS):
-                            old_value = self.index_data[topic_id].get(self.INDEX_FIELDS[index])
-                            if old_value != value:
-                                self.index_data[topic_id][self.INDEX_FIELDS[index]] = value
-
-                                # Send update to callback
-                                if self.on_message_callback:
-                                    update_data = self.index_data[topic_id].copy()
-                                    update_data["update_type"] = "live"
-                                    self.on_message_callback(update_data)
-
-                elif topic_name.startswith("dp|") and topic_id in self.depth_data:
-                    # Update depth data
-                    for index in range(field_count):
-                        if offset + 4 > len(data):
-                            break
-
-                        value = struct.unpack(">i", data[offset : offset + 4])[0]
-                        offset += 4
-
-                        if value != -2147483648 and index < len(self.DEPTH_FIELDS):
-                            old_value = self.depth_data[topic_id].get(self.DEPTH_FIELDS[index])
-                            if old_value != value:
-                                self.depth_data[topic_id][self.DEPTH_FIELDS[index]] = value
-
-                                # Send update to callback
-                                if self.on_message_callback:
-                                    update_data = self.depth_data[topic_id].copy()
-                                    update_data["update_type"] = "live"
-                                    self.logger.debug(
-                                        f"Sending live depth update: {update_data.get('symbol', 'Unknown')}"
-                                    )
-                                    self.on_message_callback(update_data)
+            # Pick the stored state this topic updates
+            topic_name = self.subscriptions.get(topic_id, "")
+            if topic_name.startswith("sf|"):
+                store, fields = self.scrips_data, self.DATA_FIELDS
+            elif topic_name.startswith("if|"):
+                store, fields = self.index_data, self.INDEX_FIELDS
+            elif topic_name.startswith("dp|"):
+                store, fields = self.depth_data, self.DEPTH_FIELDS
             else:
-                # Skip unknown data
-                offset += field_count * 4
+                store, fields = None, ()
+
+            state = store.get(topic_id) if store is not None else None
+            if state is None:
+                # Unknown topic, or no snapshot yet: skip its fields
+                return offset + field_count * 4
+
+            # An update frame is one incremental change to the scrip. Apply
+            # every field first and send the merged state once, as the
+            # official SDK does. Sending after each field published the new
+            # LTP with the previous tick's volume, bid and ask (issue #2318).
+            changed = False
+            for index in range(field_count):
+                if offset + 4 > len(data):
+                    break
+
+                value = struct.unpack(">i", data[offset : offset + 4])[0]
+                offset += 4
+
+                if value != -2147483648 and index < len(fields):
+                    if state.get(fields[index]) != value:
+                        state[fields[index]] = value
+                        changed = True
+
+            if changed and self.on_message_callback:
+                update_data = state.copy()
+                update_data["update_type"] = "live"
+                self.logger.debug(
+                    f"Sending live update: {update_data.get('symbol', 'Unknown')} LTP={update_data.get('ltp', 'N/A')}"
+                )
+                self.on_message_callback(update_data)
 
         except Exception as e:
             self.logger.error(f"Error parsing update data: {e}")
@@ -1126,14 +1143,51 @@ class FyersHSMWebSocket:
                 self.logger.error("Cannot resubscribe - not authenticated")
                 return
 
-            # Resubscribe using stored symbols and mappings
-            sub_msg = self._create_subscription_message(self._pending_hsm_symbols, channel=11)
-            self.ws.send(sub_msg, opcode=websocket.ABNF.OPCODE_BINARY)
+            with self.lock:
+                hsm_symbols = list(self._pending_hsm_symbols)
 
-            self.logger.info(f"Resubscription sent for {len(self._pending_hsm_symbols)} symbols")
+            # This runs on the reader thread, so frames go back to back and no
+            # acknowledgement is awaited.
+            frame_sizes = self._send_subscription_frames(
+                self.ws, _chunk_topics(hsm_symbols), paced=False
+            )
+            self._log_subscription("resubscribe",len(hsm_symbols), frame_sizes)
 
         except Exception as e:
             self.logger.error(f"Error during resubscription: {e}")
+
+    def _pause_between_frames(self) -> None:
+        time.sleep(SUBSCRIBE_FRAME_GAP_SEC)
+
+    def _send_subscription_frames(
+        self, ws: Any, chunks: list[list[str]], paced: bool
+    ) -> list[int]:
+        """Send one subscribe frame per chunk and return the sizes sent.
+
+        Stops early when the socket is replaced or loses authentication
+        mid-call: the topics are already in _pending_hsm_symbols, so the
+        reconnect replay sends the rest.
+        """
+        frame_sizes: list[int] = []
+        for index, chunk in enumerate(chunks):
+            if index and paced:
+                self._pause_between_frames()
+                if self.ws is not ws or not self.authenticated:
+                    self.logger.info(
+                        f"HSM subscribe stopped after {index} of {len(chunks)} frames: "
+                        "connection changed, reconnect replay will resend"
+                    )
+                    break
+            sub_msg = self._create_subscription_message(chunk, channel=11)
+            ws.send(sub_msg, opcode=websocket.ABNF.OPCODE_BINARY)
+            frame_sizes.append(len(sub_msg))
+        return frame_sizes
+
+    def _log_subscription(self, action: str, topic_count: int, frame_sizes: list[int]) -> None:
+        self.logger.info(
+            f"HSM {action}: {topic_count} topics in {len(frame_sizes)} frames, "
+            f"largest frame {max(frame_sizes, default=0)} bytes"
+        )
 
     def disconnect(self):
         """Disconnect from HSM WebSocket and cleanup all resources"""
@@ -1221,14 +1275,12 @@ class FyersHSMWebSocket:
                     self._pending_hsm_symbols.append(symbol)
                     existing_symbols.add(symbol)
 
-        # Create and send subscription message
-        sub_msg = self._create_subscription_message(hsm_symbols, channel=11)
-        self.ws.send(sub_msg, opcode=websocket.ABNF.OPCODE_BINARY)
-
-        # self.logger.info(f"\nSent subscription request for {len(hsm_symbols)} HSM symbols")
-        for i, symbol in enumerate(hsm_symbols, 1):
-            mapped_symbol = symbol_mappings.get(symbol, "Unknown") if symbol_mappings else "N/A"
-            # self.logger.info(f"  {i}. {symbol} => {mapped_symbol}")
+        # Called from the adapter's batch-flush thread, never the reader
+        # thread, so pacing the frames here does not delay incoming ticks.
+        frame_sizes = self._send_subscription_frames(
+            self.ws, _chunk_topics(hsm_symbols), paced=True
+        )
+        self._log_subscription("subscribe", len(hsm_symbols), frame_sizes)
         self.logger.debug(f"Total active subscriptions in HSM: {len(self._pending_hsm_symbols)}")
 
     def is_connected(self) -> bool:

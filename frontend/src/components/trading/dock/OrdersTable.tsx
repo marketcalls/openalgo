@@ -8,15 +8,19 @@ import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import { type DockOrder, isWorking } from './blotter'
 import {
+  ACTION_TOUCH,
   EmptyRows,
   isActiveRow,
   isRowClick,
+  placeholderClass,
   ROW,
   ROW_ACTIVE,
+  SideTag,
   StatusBadge,
   SymbolCell,
-  sideClass,
+  TABLE,
   TD,
+  TD_CODE,
   TD_NUM,
   TH,
   TH_NUM,
@@ -41,7 +45,7 @@ function priceText(order: DockOrder): string {
   if (order.pricetype === 'MARKET' || order.pricetype === 'SL-M') {
     return order.average_price ? fmt2(order.average_price) : 'MKT'
   }
-  return order.price ? fmt2(order.price) : '-'
+  return order.price ? fmt2(order.price) : '--'
 }
 
 export function OrdersTable({
@@ -53,7 +57,7 @@ export function OrdersTable({
   isLoading,
 }: Props) {
   return (
-    <table className="w-full border-collapse text-sm">
+    <table className={TABLE}>
       <thead>
         <tr>
           <th scope="col" className={TH}>
@@ -86,14 +90,16 @@ export function OrdersTable({
           <th scope="col" className={TH}>
             Status
           </th>
-          <th scope="col" className={cn(TH, 'text-right')}>
+          <th scope="col" className={TH_NUM}>
             <span className="sr-only">Actions</span>
           </th>
         </tr>
       </thead>
       <tbody>
         {orders.length === 0 && (
-          <EmptyRows colSpan={11}>{isLoading ? 'Loading orders' : 'No orders today.'}</EmptyRows>
+          <EmptyRows colSpan={11} loading={isLoading}>
+            {isLoading ? 'Loading orders' : 'No orders today.'}
+          </EmptyRows>
         )}
         {orders.map((order) => {
           const working = isWorking(order.order_status)
@@ -106,29 +112,32 @@ export function OrdersTable({
                 if (isRowClick(e)) onPick({ symbol: order.symbol, exchange: order.exchange })
               }}
             >
-              <td className={cn(TD, 'tabular-nums text-muted-foreground')}>
-                {formatTime(order.timestamp)}
-              </td>
+              <td className={cn(TD_NUM, 'text-left text-text-2')}>{formatTime(order.timestamp)}</td>
               <SymbolCell
                 symbol={order.symbol}
                 exchange={order.exchange}
                 active={active}
                 onPick={onPick}
               />
-              <td className={cn(TD, 'text-muted-foreground')}>{order.exchange}</td>
-              <td className={cn(TD, 'font-medium', sideClass(order.action))}>{order.action}</td>
-              <td className={TD}>{order.pricetype}</td>
-              <td className={cn(TD, 'text-muted-foreground')}>{order.product}</td>
+              <td className={TD_CODE}>{order.exchange}</td>
+              <td className={TD}>
+                <SideTag action={order.action} />
+              </td>
+              <td className={cn(TD_CODE, 'text-foreground')}>{order.pricetype}</td>
+              <td className={TD_CODE}>{order.product}</td>
               <td className={TD_NUM}>{qtyText(order)}</td>
               <td className={TD_NUM}>{priceText(order)}</td>
-              <td className={cn(TD_NUM, !order.trigger_price && 'text-muted-foreground')}>
-                {order.trigger_price ? fmt2(order.trigger_price) : '-'}
+              <td className={cn(TD_NUM, !order.trigger_price && placeholderClass(active))}>
+                {order.trigger_price ? fmt2(order.trigger_price) : '--'}
               </td>
               <td className={TD}>
                 <StatusBadge status={order.order_status} />
+                {/* The broker's reason, in full: the dock scrolls sideways to a
+                    long one. It is the one lasting place a trader can read why
+                    an order was refused, and a tooltip never opens on touch. */}
                 {order.rejection_reason && (
                   <span
-                    className="ml-1.5 max-w-[220px] truncate align-middle text-[11px] text-muted-foreground"
+                    className="ml-2 align-middle text-xs text-text-2"
                     title={order.rejection_reason}
                   >
                     {order.rejection_reason}
@@ -140,9 +149,9 @@ export function OrdersTable({
                   <span className="inline-flex gap-1">
                     {order.pricetype !== 'MARKET' && (
                       <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 px-2 text-[11px]"
+                        variant="secondary"
+                        size="xs"
+                        className={ACTION_TOUCH}
                         onClick={() => onModify(order)}
                         aria-label={`Modify order ${order.orderid} for ${order.symbol}`}
                       >
@@ -150,9 +159,9 @@ export function OrdersTable({
                       </Button>
                     )}
                     <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 px-2 text-[11px] text-rose-600 hover:text-rose-600 dark:text-rose-400"
+                      variant="danger-outline"
+                      size="xs"
+                      className={ACTION_TOUCH}
                       onClick={() => onCancel(order)}
                       aria-label={`Cancel order ${order.orderid} for ${order.symbol}`}
                     >

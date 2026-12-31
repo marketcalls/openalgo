@@ -287,7 +287,7 @@ class BrokerData:
         # Motilal publishes no historical OHLC API, so no date range can be
         # served. The ONE candle that is available is today's daily bar, which
         # getltpdata returns live (open/high/low/volume + ltp as the running
-        # close) - see get_history. Advertising "D" keeps /trading's timeframe
+        # close) - see get_history. Advertising "D" keeps /charts's timeframe
         # menu populated and today's chart alive; every other interval raises.
         self.timeframe_map = {"D": "D"}
 

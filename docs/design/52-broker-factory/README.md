@@ -44,9 +44,11 @@ Connection pools recognize common authentication failures such as 401, 403, expi
 
 ## Current Plugin Inventory
 
-There are 36 `broker/*/plugin.json` directories:
+There are 40 `broker/*/plugin.json` directories, including Dhan Sandbox and the crypto plugins Delta Exchange and CoinDCX:
 
-`aliceblue`, `angel`, `arrow`, `compositedge`, `definedge`, `deltaexchange`, `dhan`, `dhan_sandbox`, `firstock`, `fivepaisa`, `fivepaisaxts`, `flattrade`, `fyers`, `groww`, `hdfcsecurities`, `hdfcsky`, `ibulls`, `iifl`, `iiflcapital`, `indmoney`, `jainamxts`, `kotak`, `motilal`, `mstock`, `nubra`, `paytm`, `pocketful`, `rmoney`, `samco`, `shoonya`, `tradejini`, `tradesmart`, `upstox`, `wisdom`, `zebu`, and `zerodha`.
+`aliceblue`, `angel`, `arrow`, `coindcx`, `compositedge`, `definedge`, `deltaexchange`, `dhan`, `dhan_sandbox`, `firstock`, `fivepaisa`, `fivepaisaxts`, `flattrade`, `fyers`, `groww`, `hdfcsecurities`, `hdfcsky`, `ibulls`, `iifl`, `iiflcapital`, `indmoney`, `jainamxts`, `kotak`, `motilal`, `mstock`, `nubra`, `nuvama`, `paytm`, `pocketful`, `rmoney`, `rupeezy`, `sahi`, `samco`, `shoonya`, `tradejini`, `tradesmart`, `upstox`, `wisdom`, `zebu`, and `zerodha`.
+
+Only `coindcx` and `deltaexchange` declare `broker_type: crypto` and `leverage_config: true`; the other 38 declare `broker_type: IN_stock` with `leverage_config: false`.
 
 Individual broker symbol limits and depth capabilities are adapter/upstream concerns and must not be inferred from the generic 1000-by-3 pool defaults.
 

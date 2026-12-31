@@ -1,223 +1,171 @@
-import { BookOpen, Menu } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
-import { Button } from '@/components/ui/button'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet'
-import { isActiveRoute, mobileSheetItems, navItems } from '@/config/navigation'
-import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { isActiveRoute, navItems } from '@/config/navigation'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { LG_UP_QUERY, PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { AccountControls } from './AccountControls'
+import { BrandMark } from './BrandMark'
+import { NavMenuSheet } from './NavMenuSheet'
+import { PageHeading } from './PageHeading'
+import { UpdateBadge } from './UpdateBadge'
+
+// Desktop tab: full bar height so the current-page rule lands on the bar's
+// bottom hairline. The hover ground sits on an inner 32px block, as a control
+// on the canvas band fills with the surface.
+const TAB =
+  'group relative flex items-center whitespace-nowrap px-1 text-sm font-medium transition-colors duration-120 ease-out outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2 motion-reduce:transition-none'
+const TAB_GROUND = 'flex h-8 items-center gap-1 rounded-md px-2 group-hover:bg-surface'
+const TAB_IDLE = 'text-text-2 hover:text-foreground'
+const TAB_CURRENT =
+  'text-foreground after:absolute after:inset-x-1 after:-bottom-px after:h-0.5 after:bg-brand'
+
+// Literal class names, so Tailwind sees them when it scans this file.
+const COLLAPSE = { lg: 'hidden lg:flex', xl: 'hidden xl:flex' } as const
+const BREAKPOINT_QUERY = { lg: LG_UP_QUERY, xl: XL_UP_QUERY } as const
 
 interface NavbarProps {
-  /**
-   * Span the full viewport instead of the centred, width-capped container.
-   *
-   * Pages rendered inside Layout share its `container mx-auto`, so the nav
-   * lines up with the content below it and this stays false. Full-bleed pages
-   * under FullWidthLayout render this navbar themselves and have no such
-   * container, so a capped nav floats inset above edge-to-edge content -- on a
-   * 1920px screen Tailwind caps `container` at 1536px, leaving ~192px of gutter
-   * each side while the page fills the width.
-   */
-  fluid?: boolean
+  /** The phone menu's open state, which the frame shares with the bottom bar. */
+  menuOpen: boolean
+  onMenuOpenChange: (open: boolean) => void
 }
 
-export function Navbar({ fluid = false }: NavbarProps = {}) {
+/**
+ * The Top bar navigation style (Profile > Theme): the classic row of text tabs
+ * over the page, restyled. Below 768 it is the same phone bar as the side rail
+ * style, with the menu button and the page title.
+ */
+export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps) {
   const location = useLocation()
-  const [mobileOpen, setMobileOpen] = useState(false)
-
-  // Profile menu filtered by broker capabilities (shared hook, issue #1480)
-  const filteredProfileMenuItems = useProfileMenuItems()
 
   const isActive = (href: string) => isActiveRoute(location.pathname, href)
 
+  const shown = {
+    lg: useMediaQuery(BREAKPOINT_QUERY.lg),
+    xl: useMediaQuery(BREAKPOINT_QUERY.xl),
+  }
+  // A phone has no tabs; its menu button lists every page.
+  const phone = useMediaQuery(PHONE_QUERY)
+  const overflowItems = navItems.filter((item) => item.collapseBelow && !shown[item.collapseBelow])
+  const moreActive = overflowItems.some((item) => isActive(item.href))
+
   return (
-    <nav className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+    <nav
+      aria-label="Main"
+      className="sticky top-0 z-40 w-full border-b border-line bg-canvas [--tw-border-style:var(--rule-style)]"
+    >
       <div
         data-testid="navbar-row"
-        className={cn('px-4 flex h-14 items-center', fluid ? 'w-full' : 'container mx-auto')}
+        className="flex h-12 w-full items-center gap-1 pr-1 pl-0.5 md:gap-4 md:pr-3 md:pl-4"
       >
-        {/* Mobile Menu */}
-        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetTrigger asChild className="md:hidden">
-            <Button variant="ghost" size="icon" className="mr-2 min-h-[44px] min-w-[44px]">
-              <Menu className="h-5 w-5" />
-              <span className="sr-only">Toggle menu</span>
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="left" className="w-72 overflow-y-auto">
-            {/* Visually hidden but accessible for screen readers */}
-            <SheetHeader className="sr-only">
-              <SheetTitle>Navigation Menu</SheetTitle>
-              <SheetDescription>Main navigation and quick access links</SheetDescription>
-            </SheetHeader>
-            <div className="flex flex-col gap-4 py-4">
-              <Link
-                to="/dashboard"
-                className="flex items-center gap-2 px-2"
-                onClick={() => setMobileOpen(false)}
-              >
-                <img src="/logo.png" alt="OpenAlgo" className="h-8 w-8" />
-                <span className="font-semibold">OpenAlgo</span>
-              </Link>
-
-              {/* Secondary nav items (not in bottom nav) */}
-              <nav className="flex flex-col gap-1">
-                <div className="px-3 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Navigation
-                </div>
-                {mobileSheetItems.map((item) => {
-                  const active = isActive(item.href)
-                  const cls = cn(
-                    'flex items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors min-h-[44px] touch-manipulation',
-                    active ? 'bg-primary text-primary-foreground' : 'hover:bg-muted active:bg-muted'
-                  )
-                  const inner = (
-                    <>
-                      <item.icon className="h-4 w-4" />
-                      {item.label}
-                    </>
-                  )
-                  return item.external ? (
-                    <a
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setMobileOpen(false)}
-                      className={cls}
-                      aria-current={active ? 'page' : undefined}
-                    >
-                      {inner}
-                    </a>
-                  ) : (
-                    <Link
-                      key={item.href}
-                      to={item.href}
-                      onClick={() => setMobileOpen(false)}
-                      className={cls}
-                      aria-current={active ? 'page' : undefined}
-                    >
-                      {inner}
-                    </Link>
-                  )
-                })}
-              </nav>
-
-              {/* Profile menu items for mobile access */}
-              <nav className="flex flex-col gap-1 border-t pt-4">
-                <div className="px-3 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Quick Access
-                </div>
-                {filteredProfileMenuItems.map((item) => {
-                  const active = isActive(item.href)
-                  return (
-                    <Link
-                      key={item.href}
-                      to={item.href}
-                      onClick={() => setMobileOpen(false)}
-                      className={cn(
-                        'flex items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors min-h-[44px] touch-manipulation',
-                        active
-                          ? 'bg-primary text-primary-foreground'
-                          : 'hover:bg-muted active:bg-muted'
-                      )}
-                      aria-current={active ? 'page' : undefined}
-                    >
-                      <item.icon className="h-4 w-4" />
-                      {item.label}
-                    </Link>
-                  )
-                })}
-                <a
-                  href="https://docs.openalgo.in"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors min-h-[44px] touch-manipulation hover:bg-muted active:bg-muted"
-                  onClick={() => setMobileOpen(false)}
-                >
-                  <BookOpen className="h-4 w-4" />
-                  Docs
-                </a>
-              </nav>
-            </div>
-          </SheetContent>
-        </Sheet>
+        <NavMenuSheet open={menuOpen} onOpenChange={onMenuOpenChange} />
 
         {/* Logo */}
-        <Link to="/dashboard" className="flex items-center gap-2 mr-6">
-          <img src="/logo.png" alt="OpenAlgo" className="h-8 w-8" />
-          <span className="hidden font-semibold sm:inline-block">OpenAlgo</span>
+        <Link
+          to="/dashboard"
+          className="hidden shrink-0 items-center gap-2 rounded-md outline-ring outline-offset-2 focus-visible:outline-2 md:flex"
+        >
+          {/* The tabs need the room first; the wordmark waits for 1440. */}
+          <BrandMark wordmarkClassName="hidden min-[1440px]:inline-block" readWordmark />
         </Link>
 
-        {/* Desktop Navigation.
-            Icon-only between md and xl so all 9 items fit portrait monitors
-            and small laptops (768-1280px wide) without squashing or pushing
-            the profile menu off-screen; full labels from xl up (issue #1384).
+        <PageHeading className="flex-1 md:hidden" />
 
-            From xl the labels appear but the bar does not grow to match: inside
-            Layout it shares the page `container`, which Tailwind caps at 1280px
-            for every viewport from 1280px to 1535px. Nine labelled items are
-            986px and the logo plus the right-hand controls take 394px, so the
-            row needed 1412px and had 1248px (issue #1507). Below 2xl the items
-            therefore use px-1.5 with tighter gaps, and the right-hand controls
-            keep their tighter gap and the short mode wording already used below
-            lg (203px instead of 255px). The padding is deliberately tighter
-            than it needs to be on the fonts we develop against: this row is
-            laid out with fixed spacing but rendered in whatever the OS resolves
-            for `system-ui`, and the widest common face (DejaVu Sans, a Linux
-            default) runs ~7% wider than macOS. px-2 left only 2px of slack
-            there; px-1.5 leaves ~38px. At 2xl and above nothing changes, and
-            e2e/navbar-fit.spec.ts asserts the row never overflows. */}
-        <nav className="hidden md:flex items-center gap-0.5 2xl:gap-1">
+        {/* Desktop Navigation: text tabs, the current page ruled on the
+            bar's bottom edge.
+
+            Labels only, no icons. Nine icon-and-label items were 986px and
+            overflowed twice (issues #1384 and #1507); before that the bar fell
+            back to bare icons below xl, which nobody could tell apart. Instead
+            each item names the breakpoint it needs (`collapseBelow` in
+            config/navigation.ts) and below that it moves under More: three
+            items from md, six from lg, all ten from xl, where More goes away.
+
+            The row is laid out with fixed spacing but rendered in whatever the
+            OS resolves for the font stack while the web font loads, and the
+            widest common face (DejaVu Sans, a Linux default) runs ~7% wider
+            than macOS; keep slack for it. e2e/navbar-fit.spec.ts asserts the
+            row never overflows. */}
+        <nav aria-label="Pages" className="hidden md:flex self-stretch">
           {navItems.map((item) => {
             const active = isActive(item.href)
             const className = cn(
-              'flex items-center gap-1.5 2xl:gap-2 rounded-md px-1.5 2xl:px-3 py-2 text-sm font-medium transition-colors',
-              active
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              TAB,
+              item.collapseBelow && COLLAPSE[item.collapseBelow],
+              active ? TAB_CURRENT : TAB_IDLE
             )
-            const content = (
-              <>
-                <item.icon className="h-4 w-4 shrink-0" />
-                <span className="hidden xl:inline">{item.label}</span>
-              </>
-            )
-            // Flask-served pages (e.g. /trading) need a full page load,
+            // Flask-served pages (e.g. /charts) need a full page load,
             // not client-side routing.
             return item.external ? (
               <a
                 key={item.href}
                 href={item.href}
-                title={item.label}
                 className={className}
                 aria-current={active ? 'page' : undefined}
               >
-                {content}
+                <span className={TAB_GROUND}>{item.label}</span>
               </a>
             ) : (
               <Link
                 key={item.href}
                 to={item.href}
-                title={item.label}
                 className={className}
                 aria-current={active ? 'page' : undefined}
               >
-                {content}
+                <span className={TAB_GROUND}>{item.label}</span>
               </Link>
             )
           })}
+
+          {/* Hidden by CSS from xl, where every item is in the bar. Its list is
+              worked out from the same breakpoints in script, so the menu never
+              holds an entry that is also showing in the bar. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={cn(TAB, 'xl:hidden', moreActive ? TAB_CURRENT : TAB_IDLE)}
+              >
+                <span className={cn(TAB_GROUND, 'pr-1.5 group-data-[state=open]:bg-pressed')}>
+                  More
+                  <ChevronDown aria-hidden="true" className="size-4 text-text-3" />
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-44">
+              {overflowItems.map((item) => {
+                const active = isActive(item.href)
+                const className = cn('cursor-pointer', active && 'bg-pressed font-medium')
+                return (
+                  <DropdownMenuItem key={item.href} asChild className={className}>
+                    {item.external ? (
+                      <a href={item.href} aria-current={active ? 'page' : undefined}>
+                        {item.label}
+                      </a>
+                    ) : (
+                      <Link to={item.href} aria-current={active ? 'page' : undefined}>
+                        {item.label}
+                      </Link>
+                    )}
+                  </DropdownMenuItem>
+                )
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </nav>
 
         {/* Right Side: shared with the charting terminal's toolbar row. */}
-        <div className="ml-auto flex items-center gap-1 2xl:gap-2">
-          <AccountControls />
+        <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-3">
+          <UpdateBadge />
+          <div className="flex items-center md:gap-1">
+            <AccountControls menu={phone ? 'account' : 'pages'} />
+          </div>
         </div>
       </div>
     </nav>

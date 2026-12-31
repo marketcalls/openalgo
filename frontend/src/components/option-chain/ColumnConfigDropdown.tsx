@@ -1,4 +1,4 @@
-import { RotateCcw, Settings2 } from 'lucide-react'
+import { ChevronRight, RotateCcw, Settings2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -10,17 +10,21 @@ import {
 } from '@/components/ui/dropdown-menu'
 import type { ColumnKey } from '@/types/option-chain'
 import { LOGICAL_COLUMNS } from '@/types/option-chain'
+import { SHEET_ROW } from './chainFormat'
 
 interface ColumnConfigDropdownProps {
   visibleColumns: ColumnKey[]
   onToggleColumn: (columnKey: ColumnKey | ColumnKey[]) => void
   onResetToDefaults: () => void
+  /** icon on the control band; row in the phone's chain settings sheet. */
+  trigger?: 'icon' | 'row'
 }
 
 export function ColumnConfigDropdown({
   visibleColumns,
   onToggleColumn,
   onResetToDefaults,
+  trigger = 'icon',
 }: ColumnConfigDropdownProps) {
   // The chain is mirrored, so each entry covers the CALL and PUT column
   // together. Listing them per side meant unchecking Delta twice to get it off
@@ -33,10 +37,18 @@ export function ColumnConfigDropdown({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className="h-9 w-9">
-          <Settings2 className="h-4 w-4" />
-          <span className="sr-only">Column settings</span>
-        </Button>
+        {trigger === 'row' ? (
+          <Button variant="ghost" className={SHEET_ROW}>
+            <Settings2 className="text-text-2 size-5" />
+            <span className="flex-1 text-left">Column settings</span>
+            <ChevronRight className="text-text-3 size-4" />
+          </Button>
+        ) : (
+          <Button variant="ghost" size="icon" className="text-text-2 hover:text-foreground size-8">
+            <Settings2 className="size-4" />
+            <span className="sr-only">Column settings</span>
+          </Button>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52 max-h-[70vh] overflow-y-auto">
         {groups.map((group, index) => {

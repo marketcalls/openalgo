@@ -24,8 +24,9 @@ from database.action_center_db import (
     update_broker_status,
 )
 from database.auth_db import get_order_mode, update_order_mode, upsert_api_key
+from database.order_mode import OrderMode
 from services.action_center_service import get_action_center_data
-from services.order_router_service import queue_order, should_route_to_pending
+from services.order_router_service import hold_for_approval, queue_order
 
 
 @pytest.fixture(autouse=True)
@@ -81,7 +82,7 @@ class TestOrderModeDatabase:
     def test_get_order_mode_default(self):
         """Test default order mode is 'auto'"""
         mode = get_order_mode(self.user_id)
-        assert mode == "auto", "Default order mode should be 'auto'"
+        assert mode is OrderMode.AUTO, "Default order mode should be 'auto'"
 
     def test_update_order_mode_to_semi_auto(self):
         """Test updating order mode to semi_auto"""
@@ -89,7 +90,7 @@ class TestOrderModeDatabase:
         assert success is True, "Should successfully update to semi_auto"
 
         mode = get_order_mode(self.user_id)
-        assert mode == "semi_auto", "Order mode should be updated to semi_auto"
+        assert mode is OrderMode.SEMI_AUTO, "Order mode should be updated to semi_auto"
 
     def test_update_order_mode_to_auto(self):
         """Test updating order mode back to auto"""
@@ -98,7 +99,7 @@ class TestOrderModeDatabase:
         assert success is True, "Should successfully update to auto"
 
         mode = get_order_mode(self.user_id)
-        assert mode == "auto", "Order mode should be updated to auto"
+        assert mode is OrderMode.AUTO, "Order mode should be updated to auto"
 
     def test_update_order_mode_invalid(self):
         """Test updating order mode with invalid value"""
@@ -225,11 +226,19 @@ class TestPendingOrdersDatabase:
 class TestOrderRouterService:
     """Test order routing service"""
 
-    def test_should_route_to_pending_auto_mode(self):
-        """Test routing check in auto mode"""
-        # Assuming test user is in auto mode
-        result = should_route_to_pending("test-api-key")
-        assert result is False, "Should not route to pending in auto mode"
+    def test_an_order_in_auto_mode_is_not_held(self):
+        upsert_api_key("action_center_router_test", "action-center-router-key")
+
+        assert (
+            hold_for_approval("action-center-router-key", {"symbol": "SBIN"}, "placeorder") is None
+        )
+
+    def test_an_order_from_a_key_of_no_account_is_refused(self):
+        assert hold_for_approval("test-api-key", {"symbol": "SBIN"}, "placeorder") == (
+            False,
+            {"status": "error", "message": "Invalid openalgo apikey"},
+            403,
+        )
 
     def test_queue_order(self):
         """Test queuing an order"""

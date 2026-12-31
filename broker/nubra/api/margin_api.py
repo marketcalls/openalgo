@@ -45,7 +45,7 @@ def calculate_margin_api(positions, auth):
     # Prepare JSON payload
     payload = json.dumps(payload_data)
 
-    logger.info(f"Nubra margin calculation payload: {payload}")
+    logger.debug(f"Nubra margin calculation payload: {payload}")
 
     # Get the shared httpx client with connection pooling
     client = get_httpx_client()

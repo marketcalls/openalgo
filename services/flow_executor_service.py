@@ -116,8 +116,8 @@ _MISSING_ORDER_VALUE = object()
 
 #: MCX products that list options in the master contract.
 #:
-#: MCX has no spot instrument, so an option's ATM reference is the near-month
-#: future rather than an index level, and there is no separate derivatives
+#: MCX has no spot instrument, so an option's ATM reference is the future it
+#: is written on rather than an index level, and there is no separate derivatives
 #: segment the way NFO is to NSE -- the future, the option and the quote all
 #: live on MCX. option_symbol_service resolves that future itself for every
 #: exchange in its NO_SPOT_EXCHANGES set.
@@ -227,7 +227,7 @@ _locks_mutex = threading.Lock()
 # it: the websocket client is a process-wide singleton whose subscription set
 # outlives every run, so a workflow reading `{{webhook.symbol}}` accumulated one
 # per distinct symbol until the adapter ceiling (1000 x 3) was reached, after
-# which new subscriptions from /trading, the sandbox engine and the API began
+# which new subscriptions from /charts, the sandbox engine and the API began
 # failing. Deactivating or deleting the workflow now gives them back.
 _workflow_subscriptions: dict[int, set[tuple[str, str, str]]] = {}
 _workflow_subscriptions_lock = threading.Lock()
@@ -2106,6 +2106,7 @@ class NodeExecutor:
         `strategy` defaults to this workflow's name, which is also the tag its
         order nodes apply, so the common case needs no configuration.
         """
+        from database.strategy_book_undecided import how_to_settle
         from services.strategy_pnl_service import get_strategy_pnl
 
         strategy = self.get_str(node_data, "strategy", "") or self.default_strategy
@@ -2115,14 +2116,21 @@ class NodeExecutor:
             return result
 
         self.log(
-            f"Strategy P&L [{strategy}]: realized={result.get('realized')} "
-            f"unrealized={result.get('unrealized')} total={result.get('total')} "
-            f"openQty={result.get('open_quantity')}"
+            f"Strategy P&L [{strategy}, {result['mode'].title()}]: "
+            f"realized={result.get('realized')} unrealized={result.get('unrealized')} "
+            f"total={result.get('total')} openQty={result.get('open_quantity')}"
         )
         if result.get("unpriced_legs"):
             self.log(
                 f"{result['unpriced_legs']} open leg(s) had no live price and were "
                 "excluded from unrealized P&L",
+                "warning",
+            )
+        if result.get("undecided_legs"):
+            self.log(
+                f"{result['undecided_legs']} leg(s) from before Live and Sandbox trades were kept "
+                "apart are included and may hold trades of the other mode. "
+                f"{how_to_settle(strategy)}",
                 "warning",
             )
         self.store_output(node_data, result)
@@ -3075,6 +3083,31 @@ class NodeExecutor:
         self.log(
             f"Telegram result: {result}", "info" if result.get("status") == "success" else "error"
         )
+        return result
+
+    def execute_slack_alert(self, node_data: dict) -> dict:
+        """Execute Slack Alert node: post to the webhook saved on /slack."""
+        return self._execute_webhook_alert("Slack", self.client.slack, node_data)
+
+    def execute_discord_alert(self, node_data: dict) -> dict:
+        """Execute Discord Alert node: post to the webhook saved on /discord."""
+        return self._execute_webhook_alert("Discord", self.client.discord, node_data)
+
+    # The run log keeps a preview, not the message: one variable can make a
+    # message as long as the channel allows, and every run's log is stored.
+    LOG_PREVIEW_CHARS = 200
+
+    def _execute_webhook_alert(self, label: str, send, node_data: dict) -> dict:
+        message = self.context.interpolate(node_data.get("message", ""))
+        text = str(message)
+        preview = (
+            text
+            if len(text) <= self.LOG_PREVIEW_CHARS
+            else f"{text[: self.LOG_PREVIEW_CHARS]}... ({len(text)} characters)"
+        )
+        self.log(f"Sending {label} alert: {preview}")
+        result = send(message=message)
+        self.log(f"{label} result: {result}", "info" if result.get("status") == "success" else "error")
         return result
 
     # The editor's timeout box is labelled "Timeout (ms)" and its own fallback is
@@ -4487,6 +4520,10 @@ def execute_node_chain(
         result = executor.execute_telegram_alert(node_data)
     elif node_type == "whatsappAlert":
         result = executor.execute_whatsapp_alert(node_data)
+    elif node_type == "slackAlert":
+        result = executor.execute_slack_alert(node_data)
+    elif node_type == "discordAlert":
+        result = executor.execute_discord_alert(node_data)
     elif node_type == "httpRequest":
         result = executor.execute_http_request(node_data)
     elif node_type == "positionCheck":

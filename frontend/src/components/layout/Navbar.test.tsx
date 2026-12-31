@@ -1,8 +1,11 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Navbar } from './Navbar'
+
+vi.mock('./UpdateBadge', () => ({ UpdateBadge: () => null }))
 
 vi.mock('@/hooks/useProfileMenuItems', () => ({
   useProfileMenuItems: () => [
@@ -14,10 +17,16 @@ vi.mock('@/hooks/useProfileMenuItems', () => ({
   ],
 }))
 
-function renderNavbar(pathname: string, props: { fluid?: boolean } = {}) {
+/** Holds the phone menu's open state, as the app frame does. */
+function FramedNavbar() {
+  const [menuOpen, setMenuOpen] = useState(false)
+  return <Navbar menuOpen={menuOpen} onMenuOpenChange={setMenuOpen} />
+}
+
+function renderNavbar(pathname: string) {
   return render(
     <MemoryRouter initialEntries={[pathname]}>
-      <Navbar {...props} />
+      <FramedNavbar />
     </MemoryRouter>
   )
 }
@@ -47,17 +56,17 @@ describe('Navbar', () => {
 
   it('marks only the active sheet navigation link as current', async () => {
     const user = userEvent.setup()
-    renderNavbar('/trading')
+    renderNavbar('/charts')
 
     await user.click(screen.getByRole('button', { name: 'Toggle menu' }))
 
     const sheet = await screen.findByRole('dialog', { name: 'Navigation Menu' })
-    const trading = within(sheet).getByRole('link', { name: 'Trading' })
+    const charts = within(sheet).getByRole('link', { name: 'Charts' })
     const platforms = within(sheet).getByRole('link', { name: 'Platforms' })
 
-    expect(trading).toHaveAttribute('aria-current', 'page')
+    expect(charts).toHaveAttribute('aria-current', 'page')
     expect(platforms).not.toHaveAttribute('aria-current')
-    expect(currentLinks(sheet)).toEqual([trading])
+    expect(currentLinks(sheet)).toEqual([charts])
   })
 
   it('marks the active quick-access sheet link as current', async () => {
@@ -68,21 +77,84 @@ describe('Navbar', () => {
 
     const sheet = await screen.findByRole('dialog', { name: 'Navigation Menu' })
     const profile = within(sheet).getByRole('link', { name: 'Profile' })
-    const trading = within(sheet).getByRole('link', { name: 'Trading' })
+    const charts = within(sheet).getByRole('link', { name: 'Charts' })
 
     expect(profile).toHaveAttribute('aria-current', 'page')
-    expect(trading).not.toHaveAttribute('aria-current')
+    expect(charts).not.toHaveAttribute('aria-current')
     expect(currentLinks(sheet)).toEqual([profile])
+  })
+})
+
+describe('Navbar More menu', () => {
+  const originalMatchMedia = window.matchMedia
+
+  /** Answer the navbar's lg and xl queries as a screen this wide would. */
+  function screenWidth(px: number) {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches:
+        (query === '(min-width: 64rem)' && px >= 1024) ||
+        (query === '(min-width: 80rem)' && px >= 1280),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+  }
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia
+  })
+
+  async function moreMenuLabels() {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    const menu = await screen.findByRole('menu')
+    return within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent)
+  }
+
+  it('lists only the pages a small laptop bar leaves out', async () => {
+    screenWidth(1024)
+    renderNavbar('/dashboard')
+
+    expect(await moreMenuLabels()).toEqual(['Platforms', 'Strategies', 'Logs', 'Tools'])
+  })
+
+  it('takes Tradebook, Trading and Agent as well below lg', async () => {
+    screenWidth(800)
+    renderNavbar('/dashboard')
+
+    expect(await moreMenuLabels()).toEqual([
+      'Tradebook',
+      'Charts',
+      'Agent',
+      'Platforms',
+      'Strategies',
+      'Logs',
+      'Tools',
+    ])
+  })
+
+  it('is underlined only when the current page is inside it', () => {
+    screenWidth(1024)
+    const { unmount } = renderNavbar('/logs')
+    expect(screen.getByRole('button', { name: 'More' })).toHaveClass('text-foreground')
+    unmount()
+
+    // Tradebook is in the bar at this width, so More is not the current tab.
+    renderNavbar('/tradebook')
+    expect(screen.getByRole('button', { name: 'More' })).not.toHaveClass('text-foreground')
   })
 })
 
 describe('Navbar width', () => {
   /**
-   * The bar itself is always w-full; what changes is the inner wrapper. Pages
-   * under Layout share its `container mx-auto`, so the default has to keep
-   * that or every ordinary page's nav stops lining up with its content.
-   * Full-bleed pages like /trading render this navbar themselves with no such
-   * container, and a capped nav floats inset above an edge-to-edge chart.
+   * The bar itself is always w-full, and so is the inner wrapper: no page sits
+   * in a centred container, so the bar spans the width.
    */
   function innerWrapper(container: HTMLElement) {
     const nav = container.querySelector('nav')
@@ -90,19 +162,11 @@ describe('Navbar width', () => {
     return nav.firstElementChild as HTMLElement
   }
 
-  it('is centred and width-capped by default, matching Layout', () => {
+  it('spans the full width, as every page does', () => {
     const { container } = renderNavbar('/dashboard')
     const inner = innerWrapper(container)
 
-    expect(inner.className).toContain('container')
-    expect(inner.className).toContain('mx-auto')
-    expect(inner.className).not.toContain('w-full')
-  })
-
-  it('spans the viewport when fluid, for full-bleed pages', () => {
-    const { container } = renderNavbar('/trading', { fluid: true })
-    const inner = innerWrapper(container)
-
+    // No page sits in `container mx-auto`.
     expect(inner.className).toContain('w-full')
     expect(inner.className).not.toContain('container')
     expect(inner.className).not.toContain('mx-auto')

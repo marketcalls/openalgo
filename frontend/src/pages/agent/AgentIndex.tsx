@@ -18,20 +18,22 @@
  * behind it.
  *
  * The route lives under `FullWidthLayout`, which renders no navigation of its
- * own, so this page renders `Navbar` itself exactly as /trading does. The
- * layout gives it an `h-screen` flex column with `overflow-hidden`, so
- * everything below the nav is one `flex-1 min-h-0` region: the height comes
- * from the viewport rather than from a `calc()` that has to guess how tall the
- * chrome above it is.
+ * own, so this page renders the app frame (`AppChrome`) itself. The layout
+ * gives it an `h-screen` flex column with `overflow-hidden`, so everything
+ * inside the frame is one `flex-1 min-h-0` region: the height comes from the
+ * viewport rather than from a `calc()` that has to guess how tall the chrome
+ * around it is.
  */
 
 import type { ReactNode } from 'react'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
-import { Navbar } from '@/components/layout/Navbar'
+import { ChatGptSignInAgainBanner } from '@/components/agent/ChatGptSignInAgainBanner'
+import { AppChrome } from '@/components/layout/AppChrome'
+import { useEngineSetupReason } from '@/lib/agent/engines'
 import AgentChat from './AgentChat'
 
 /**
- * The nav plus the one region everything else fills.
+ * The frame plus the one region everything else fills.
  *
  * `min-h-0` is load-bearing: a flex item's default `min-height: auto` refuses
  * to shrink below its content, so without it a long thread grows this region
@@ -40,23 +42,24 @@ import AgentChat from './AgentChat'
  */
 function AgentShell({ children }: { children: ReactNode }) {
   return (
-    <>
-      {/* Full-bleed page: the nav spans the viewport rather than Layout's
-          centred container. See NavbarProps.fluid. */}
-      <Navbar fluid />
+    // The chat keeps its width with the rail folded, and its height on phones
+    // with no bottom bar.
+    <AppChrome fill railCollapsed bottomBar={false}>
+      <ChatGptSignInAgainBanner />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
-    </>
+    </AppChrome>
   )
 }
 
 export default function AgentIndex() {
   const { configured, loading } = useAgentConfigured()
+  const engineReason = useEngineSetupReason(!loading && !configured)
 
   if (loading) {
     return (
       <AgentShell>
         <div className="flex min-h-0 flex-1 items-center justify-center">
-          <span className="text-sm text-muted-foreground">Checking agent configuration</span>
+          <span className="text-sm text-text-2">Checking agent configuration</span>
         </div>
       </AgentShell>
     )
@@ -68,7 +71,7 @@ export default function AgentIndex() {
         {/* Scrolls on a short viewport rather than clipping, which the
             layout's overflow-hidden would otherwise do. */}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <AgentSetupGate />
+          <AgentSetupGate reason={engineReason} />
         </div>
       </AgentShell>
     )

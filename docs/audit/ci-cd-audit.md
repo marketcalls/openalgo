@@ -31,7 +31,7 @@
 | frontend-build | Vite + TypeScript | OK |
 | frontend-test | Vitest unit tests | OK |
 | frontend-e2e | Playwright (Chromium) | OK |
-| security-scan | Bandit + pip-audit | OK |
+| security.yml (weekly) | Bandit, pip-audit, npm audit; not on every push | OK |
 | root-css-build | Tailwind CSS | OK |
 | commit-dist | Auto-commit dist/ | OK |
 | docker-build | Docker + Trivy | Issue Found |

@@ -1,13 +1,16 @@
 import type {
   ApiResponse,
+  BookMode,
   GttOrder,
   Holding,
   MarginData,
   Order,
   OrderStats,
+  OrderStrategies,
   PlaceOrderRequest,
   PortfolioStats,
   Position,
+  PositionStrategies,
   Trade,
 } from '@/types/trading'
 import { apiClient, webClient } from './client'
@@ -146,11 +149,48 @@ export const tradingApi = {
   },
 
   /**
-   * Get positions
+   * Get positions. `mode` is `analyze` for the Sandbox book and absent for the broker's.
    */
   getPositions: async (apiKey: string): Promise<ApiResponse<Position[]>> => {
     const response = await apiClient.post<ApiResponse<Position[]>>('/positionbook', {
       apikey: apiKey,
+    })
+    return response.data
+  },
+
+  /**
+   * Get what each strategy holds in one mode (uses session auth)
+   */
+  getPositionStrategies: async (mode: BookMode): Promise<PositionStrategies> => {
+    const response = await webClient.get<PositionStrategies>('/positions/strategies', {
+      params: { mode },
+    })
+    return response.data
+  },
+
+  /**
+   * Say which mode a strategy's undecided legs belong to (uses session auth with CSRF)
+   */
+  settleUndecidedStrategy: async (strategy: string, mode: BookMode): Promise<ApiResponse<void>> => {
+    const response = await webClient.post<ApiResponse<void>>('/positions/strategies/undecided', {
+      strategy,
+      mode,
+    })
+    return response.data
+  },
+
+  /**
+   * Get which strategy sent each order, or the order of each trade (uses session auth with CSRF)
+   */
+  getOrderStrategies: async (
+    mode: BookMode,
+    orderids: string[],
+    trades: boolean
+  ): Promise<OrderStrategies> => {
+    const response = await webClient.post<OrderStrategies>('/orders/strategies', {
+      mode,
+      orderids,
+      trades,
     })
     return response.data
   },
@@ -254,27 +294,30 @@ export const tradingApi = {
   },
 
   /**
-   * Close a specific position (uses session auth with CSRF)
+   * Close a specific position (uses session auth with CSRF). With `mode`, the
+   * server closes nothing and answers 409 `mode_changed` when it is in the other.
    */
   closePosition: async (
     symbol: string,
     exchange: string,
-    product: string
+    product: string,
+    mode?: BookMode
   ): Promise<ApiResponse<void>> => {
     // Uses the web route which handles session-based auth with CSRF
     const response = await webClient.post<ApiResponse<void>>('/close_position', {
       symbol,
       exchange,
       product,
+      mode,
     })
     return response.data
   },
 
   /**
-   * Close all positions (uses session auth with CSRF)
+   * Close all positions (uses session auth with CSRF). `mode` as in closePosition.
    */
-  closeAllPositions: async (): Promise<ApiResponse<void>> => {
-    const response = await webClient.post<ApiResponse<void>>('/close_all_positions', {})
+  closeAllPositions: async (mode?: BookMode): Promise<ApiResponse<void>> => {
+    const response = await webClient.post<ApiResponse<void>>('/close_all_positions', { mode })
     return response.data
   },
 

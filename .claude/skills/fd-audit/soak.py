@@ -5,21 +5,23 @@ OpenAlgo resource-leak soak test.
 Drives a code path repeatedly against a RUNNING instance while sampling file
 descriptors and RSS, then classifies the trend: leak, cache fill, or clean.
 
-Stdlib only -- no install step, runs anywhere the app runs.
+Stdlib only -- no install step. Linux and macOS only: it reads /proc, lsof and
+ps. On Windows it stops before touching any process; run it inside WSL against
+an app running there.
 
     # Passive: just watch the worker for 10 minutes
-    python .claude/skills/fd-audit/soak.py --duration 600
+    uv run python .claude/skills/fd-audit/soak.py --duration 600
 
     # Drive a public endpoint 300 times
-    python .claude/skills/fd-audit/soak.py --url http://127.0.0.1:5000/ -n 300
+    uv run python .claude/skills/fd-audit/soak.py --url http://127.0.0.1:5000/ -n 300
 
     # Drive an authenticated /api/v1 endpoint
-    python .claude/skills/fd-audit/soak.py \\
+    uv run python .claude/skills/fd-audit/soak.py \\
         --url http://127.0.0.1:5000/api/v1/quotes \\
         --api-key YOUR_KEY --json '{"symbol":"RELIANCE","exchange":"NSE"}' -n 300
 
     # Drive an arbitrary command instead of HTTP
-    python .claude/skills/fd-audit/soak.py --cmd "uv run python myscript.py" -n 50
+    uv run python .claude/skills/fd-audit/soak.py --cmd "uv run python myscript.py" -n 50
 
 Read-only with respect to the app: it never restarts or reconfigures anything.
 Point it at a DEV instance -- an authenticated run places real API calls if you
@@ -271,6 +273,13 @@ def main():
     ap.add_argument("--settle", type=float, default=2.0,
                     help="seconds to wait before the final sample, for GC/close")
     args = ap.parse_args()
+
+    # On Windows os.kill(pid, 0) is not a liveness probe: signal 0 is
+    # CTRL_C_EVENT there, so it would send Ctrl+C to the target's console.
+    if platform.system() == "Windows":
+        print("soak.py runs on Linux and macOS only; on Windows run it inside WSL "
+              "against an app running there.", file=sys.stderr)
+        return 2
 
     pid = args.pid or find_pid()
     if not pid:

@@ -452,6 +452,8 @@ def blocking_download(monkeypatch):
     monkeypatch.setattr(auth_utils, "_master_contract_running", set())
     yield types.SimpleNamespace(started=started, release=release, runs=runs)
     release.set()
+    for broker in set(runs):
+        assert _wait_until_idle(broker), f"the fake {broker} download outlived its test"
 
 
 def test_a_second_start_while_one_runs_is_refused(blocking_download):
@@ -618,8 +620,13 @@ def test_a_forced_download_while_one_runs_is_refused_and_says_so(
     assert status_row.resets == ["zerodha", "zerodha"]
 
 
-def _log_in(monkeypatch, should_download):
-    """Run handle_auth_success for a JSON login with its side effects stubbed."""
+def _log_in(monkeypatch, should_download, symbols_loaded=False):
+    """Run handle_auth_success for a JSON login with its side effects stubbed.
+
+    ``symbols_loaded`` is whether the symbol cache already holds the broker's
+    contract. Stated, not read from the process: an earlier test in the same
+    interpreter may have left the cache loaded.
+    """
     from datetime import timedelta
 
     from flask import Flask
@@ -631,8 +638,11 @@ def _log_in(monkeypatch, should_download):
     monkeypatch.setattr(
         auth_utils, "should_download_master_contract", lambda broker: (should_download, "test")
     )
+    monkeypatch.setattr(auth_utils, "symbols_already_loaded", lambda broker: symbols_loaded)
     monkeypatch.setattr(auth_utils, "set_session_login_time", lambda: None)
-    monkeypatch.setattr(auth_utils, "get_session_expiry_time", lambda: timedelta(hours=1))
+    monkeypatch.setattr(
+        auth_utils, "get_session_expiry_time", lambda broker=None: timedelta(hours=1)
+    )
     monkeypatch.setattr(auth_utils, "get_real_ip", lambda: "127.0.0.1")
     monkeypatch.setattr(auth_db, "register_session", lambda **kwargs: None)
     monkeypatch.setattr(auth_db, "get_active_sessions", lambda username: [])
@@ -679,6 +689,93 @@ def test_a_login_on_a_fresh_cache_resets_the_row_and_loads_it_as_before(monkeypa
     assert status == 200
     assert loaded.wait(5)
     assert status_row.resets == ["zerodha"]
+
+
+def test_a_login_with_the_symbols_already_loaded_keeps_them(monkeypatch, status_row):
+    """A second device, or any later login that day, rebuilt the whole cache.
+
+    About 170,000 symbols, seconds of the one worker, to end up with the cache
+    it already had (issue #2533). The row stays ready and nothing is loaded.
+    """
+    loads = []
+    downloads = []
+    monkeypatch.setattr(auth_utils, "load_existing_master_contract", loads.append)
+    monkeypatch.setattr(auth_utils, "_download_master_contract", downloads.append)
+    monkeypatch.setattr(auth_utils, "_master_contract_running", set())
+    catch_up = threading.Event()
+    monkeypatch.setattr(auth_utils, "_run_catch_up_tasks_quietly", catch_up.set)
+
+    status, body = _log_in(monkeypatch, should_download=False, symbols_loaded=True)
+    assert status == 200 and body["status"] == "success"
+    # The work, if started, runs on threads: give them their time first.
+    caught_up = catch_up.wait(5)
+    assert loads == [] and downloads == [], "the login rebuilt the cache it already had"
+    assert caught_up, "the sandbox catch-up a login runs did not run"
+    assert status_row.resets == []
+    assert status_row.row == {"status": "success", "is_ready": True}
+
+
+def test_a_login_on_a_fresh_cache_during_a_download_leaves_it_alone(
+    monkeypatch, status_row, download_in_its_tail
+):
+    """The cached path reset the row and loaded the table while it was rewritten.
+
+    With today's download already done, a forced re-download in flight and a
+    login taking the cached path reset the running download's row to pending,
+    then marked the contract ready and loaded the symbol cache from a table the
+    download had half rebuilt (issue #2111).
+    """
+    loads = []
+    monkeypatch.setattr(auth_utils, "load_existing_master_contract", loads.append)
+    assert auth_utils.try_start_master_contract_download("zerodha", reset_status=True) is True
+    assert download_in_its_tail.in_tail.wait(5)
+    status_row.resets.clear()
+
+    status, body = _log_in(monkeypatch, should_download=False)
+    assert status == 200 and body["status"] == "success"
+    assert status_row.resets == [], "the login reset the running download's row"
+    assert loads == [], "the login loaded the saved copy during the download"
+    assert status_row.row == {"status": "success", "is_ready": True}
+    assert len(download_in_its_tail.runs) == 1
+
+
+def test_a_download_is_refused_while_the_saved_copy_loads(monkeypatch, status_row):
+    started = threading.Event()
+    release = threading.Event()
+    downloads = []
+
+    def slow_load(broker):
+        started.set()
+        release.wait(10)
+        return True
+
+    monkeypatch.setattr(auth_utils, "load_existing_master_contract", slow_load)
+    monkeypatch.setattr(auth_utils, "_download_master_contract", downloads.append)
+    monkeypatch.setattr(auth_utils, "_master_contract_running", set())
+    try:
+        assert auth_utils.try_start_cached_master_contract_load("zerodha") is True
+        assert started.wait(5)
+        assert auth_utils.try_start_master_contract_download("zerodha", reset_status=True) is False
+        assert status_row.resets == ["zerodha"]
+    finally:
+        release.set()
+    assert _wait_until_idle("zerodha")
+    assert downloads == []
+    assert auth_utils.try_start_master_contract_download("zerodha") is True
+    assert _wait_until_idle("zerodha")
+    assert downloads == ["zerodha"]
+
+
+def test_a_failed_cached_load_releases_its_claim(monkeypatch, status_row):
+    def broken_load(broker):
+        raise RuntimeError("cache load crashed")
+
+    monkeypatch.setattr(auth_utils, "load_existing_master_contract", broken_load)
+    monkeypatch.setattr(auth_utils, "_master_contract_running", set())
+    assert auth_utils._claim_master_contract_download("zerodha") is True
+    with pytest.raises(RuntimeError):
+        auth_utils._run_claimed_cached_load("zerodha")
+    assert auth_utils.is_master_contract_download_running("zerodha") is False
 
 
 # --- .env writes and the version check ---------------------------------------

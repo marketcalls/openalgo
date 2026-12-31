@@ -35,6 +35,13 @@ from utils.logging import get_logger
 # Import our HSM implementation
 from .fyers_adapter import FyersAdapter
 from .fyers_mapping import FyersDataMapper
+from .fyers_plan_limits import (
+    FyersLimitsConfigError,
+    SymbolBudget,
+    budget_for,
+    current_profile,
+    load_profiles,
+)
 from .fyers_tbt_websocket import FyersTbtWebSocket
 
 
@@ -78,8 +85,9 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self._hsm_batch_timer: threading.Timer | None = None
         self._hsm_batch_lock = threading.Lock()
 
-        # Shared dispatcher registry, keyed by f"{data_type}_{full_symbol}"
-        # (same shape FyersAdapter uses for its `subscription_callbacks` keys).
+        # Shared dispatcher registry, keyed by (mode, full_symbol) so LTP and
+        # Quote on one symbol, which share FyersAdapter's SymbolUpdate slot,
+        # keep a callback each.
         # Every flush WRITES into this single dict and every dispatcher READS
         # from it, so when reconnect bursts produce multiple flushes the later
         # dispatchers can still resolve symbols owned by earlier flushes.
@@ -89,7 +97,47 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # causing ticks to land in the wrong row on the option chain.
         self._hsm_callback_registry: dict = {}
 
+        # The user's plan budget (fyers_plan_limits), set by initialize().
+        self._budget: SymbolBudget | None = None
+
         self.logger.info("Fyers WebSocket Adapter initialized")
+
+    # 50-level depth is requested as "<symbol>:50". The plan budget counts it as
+    # the same instrument as "<symbol>"; the ConnectionPool keys on the raw
+    # symbol string, so it sees one pool symbol per spelling.
+    _TBT_SUFFIX = ":50"
+    _SPELLINGS_PER_INSTRUMENT = ("", _TBT_SUFFIX)
+
+    @classmethod
+    def pool_limits(cls) -> tuple[int, int] | None:
+        """(symbols per connection, connections) for the pool, from the saved plan.
+
+        The plan budget (``_admit``) is the limit the trader meets, with the
+        FYERS_PLAN_LIMIT answer naming the plan and the counts. The pool's own
+        check runs first, before the adapter is called, so its ceiling must be
+        one the pool cannot reach while the budget still has room or is about
+        to refuse. The pool counts one symbol per distinct (symbol, exchange)
+        it holds, whatever the modes on it (an upgrade or a covered lower mode
+        adds nothing), and nothing for an unsubscribed symbol. One budget
+        instrument therefore occupies at most one pool symbol per spelling in
+        ``_SPELLINGS_PER_INSTRUMENT``. A connection carrying its full share of
+        the plan (``per_connection_cap`` instruments) holds at most
+        ``len(spellings) * per_connection_cap`` pool symbols, and the pool
+        refuses only when a connection holds ``max_symbols`` already, so one
+        more than that is the smallest ceiling that always leaves the next new
+        symbol to the budget. The pool stays a backstop and never the gate.
+
+        None when the limits file is missing or invalid: the pool then keeps
+        its default size and initialize() refuses to start the feed with the
+        problem named.
+        """
+        try:
+            profile = current_profile()
+        except FyersLimitsConfigError as exc:
+            get_logger("fyers_websocket_adapter").error(f"Fyers feed limits not loaded: {exc}")
+            return None
+        ceiling = len(cls._SPELLINGS_PER_INSTRUMENT) * profile.per_connection_cap + 1
+        return ceiling, profile.max_connections
 
     def initialize(
         self, broker_name: str, user_id: str, auth_data: dict[str, str] | None = None
@@ -108,6 +156,18 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
         try:
             self.user_id = user_id
             self.broker_name = broker_name
+
+            # The plan limits come first: with a missing or invalid limits
+            # file the feed does not start, rather than stream with guesses.
+            try:
+                load_profiles()
+            except FyersLimitsConfigError as exc:
+                raise FyersLimitsConfigError(
+                    f"The Fyers feed did not start because its limits file has a problem: "
+                    f"{exc}. Fix the file or restore the shipped copy, then restart."
+                ) from exc
+            self._budget = budget_for(user_id)
+            self._budget.attach(id(self))
 
             # self.logger.info(f"Initializing Fyers adapter for user: {user_id}")
 
@@ -218,6 +278,8 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 if subscription_count > 0:
                     self.logger.debug(f"Cleared {subscription_count} active subscriptions")
 
+            self._release_budget()
+
             # Disconnect from TBT WebSocket (50-level depth)
             self._disconnect_tbt()
 
@@ -268,9 +330,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # stale token via keyword match and rebuild this adapter against
             # a freshly-read auth_db token.
             needs_reconnect = (
-                not self.connected
-                or not self.fyers_adapter
-                or not self.fyers_adapter.connected
+                not self.connected or not self.fyers_adapter or not self.fyers_adapter.connected
             )
             if needs_reconnect:
                 self.logger.info("Not connected to Fyers - attempting to reconnect...")
@@ -283,7 +343,25 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     return {"status": "error", "message": err}
                 self.logger.info("Successfully reconnected to Fyers WebSocket")
 
+            if mode not in (1, 2, 3):
+                self.logger.error(f"Unsupported subscription mode: {mode}")
+                return {"status": "error", "message": f"Unsupported subscription mode: {mode}"}
+
+            # The plan's symbol total is checked here, before anything is
+            # queued: the real subscribe happens later in _flush_hsm_batch, so
+            # a refusal after queueing would have told the client success.
+            budget_key = self._instrument_key(exchange, symbol)
+            refusal = self._admit(budget_key)
+            if refusal is not None:
+                return refusal
+        except Exception as e:
+            self.logger.error(f"Subscription error: {e}")
+            return {"status": "error", "message": f"Subscription failed: {str(e)}"}
+
+        try:
             with self.lock:
+                # Set when 50-level depth falls back to 5 levels, so the client is told.
+                actual_depth: int | None = None
                 # Convert to OpenAlgo format
                 symbol_info = [{"exchange": exchange, "symbol": symbol}]
 
@@ -330,14 +408,9 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 # Depth) go through the batch queue so back-to-back subscribes
                 # from the UI collapse into one FyersAdapter.subscribe_symbols
                 # call (and thus one Fyers symbol-token POST).
-                if mode == 1:  # LTP
+                if mode in (1, 2):  # LTP / Quote share the symbol feed (sf/if)
                     self._enqueue_hsm_subscribe(
-                        "SymbolUpdate", exchange, symbol, data_callback
-                    )
-                    success = True
-                elif mode == 2:  # Quote
-                    self._enqueue_hsm_subscribe(
-                        "SymbolUpdate", exchange, symbol, data_callback
+                        "SymbolUpdate", exchange, symbol, data_callback, mode
                     )
                     success = True
                 elif mode == 3:  # Depth
@@ -361,6 +434,18 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                             actual_symbol, exchange, data_callback, original_symbol
                         )
                         if success:
+                            # The TBT feed carries only the book. Subscribe the
+                            # scrip's symbol feed too, so every 50-level depth
+                            # message carries the quote (LTP, OHLC, volume),
+                            # as the 5-level path does. This registration only
+                            # fills the quote snapshot; it publishes nothing.
+                            self._enqueue_hsm_subscribe(
+                                "SymbolUpdate",
+                                exchange,
+                                actual_symbol,
+                                self._quote_feed_only,
+                                self._QUOTE_FEED_FOR_TBT,
+                            )
                             self.logger.info(
                                 f"Subscribed to 50-level depth (TBT) for {exchange}:{actual_symbol}"
                             )
@@ -370,21 +455,19 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                                 f"TBT unavailable, falling back to 5-level depth for {exchange}:{actual_symbol}"
                             )
                             self._enqueue_hsm_subscribe(
-                                "DepthUpdate", exchange, actual_symbol, data_callback
+                                "DepthUpdate", exchange, actual_symbol, data_callback, mode
                             )
                             success = True
+                            actual_depth = 5
                     else:
                         # 5-level depth (HSM WebSocket) via batch queue
                         self._enqueue_hsm_subscribe(
-                            "DepthUpdate", exchange, actual_symbol, data_callback
+                            "DepthUpdate", exchange, actual_symbol, data_callback, mode
                         )
                         success = True
                         self.logger.debug(
                             f"Queued 5-level depth (HSM) for {exchange}:{actual_symbol}"
                         )
-                else:
-                    self.logger.error(f"Unsupported subscription mode: {mode}")
-                    return {"status": "error", "message": f"Unsupported subscription mode: {mode}"}
 
                 if success:
                     # Track subscription
@@ -397,13 +480,17 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     }
 
                     self.logger.debug(f"Subscribed to {exchange}:{symbol} (mode: {mode})")
-                    return {
+                    response = {
                         "status": "success",
                         "message": f"Subscribed to {exchange}:{symbol}",
                         "mode": mode,
                     }
+                    if actual_depth is not None:
+                        response["actual_depth"] = actual_depth
+                    return response
                 else:
                     self.logger.error(f"Failed to subscribe to {exchange}:{symbol}")
+                    self._release_unsent(exchange, symbol, budget_key)
                     return {
                         "status": "error",
                         "message": f"Failed to subscribe to {exchange}:{symbol}",
@@ -411,6 +498,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
         except Exception as e:
             self.logger.error(f"Subscription error: {e}")
+            self._release_unsent(exchange, symbol, budget_key)
             return {"status": "error", "message": f"Subscription failed: {str(e)}"}
 
     def unsubscribe(self, symbol: str, exchange: str, mode: int = 2):
@@ -440,23 +528,30 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     if hasattr(self, "active_callbacks") and key in self.active_callbacks:
                         del self.active_callbacks[key]
 
-                    # Drop the dispatcher-registry entry for THIS mode only —
-                    # popping both sides would also kill a still-active sibling
-                    # subscription on the same symbol (e.g. unsubscribing Depth
-                    # while Quote is still live). Also pop the matching entry
-                    # in FyersAdapter.subscription_callbacks; otherwise the
-                    # stale `_dispatch` closure left there would keep the
-                    # routing layer treating this symbol as if the unsubscribed
-                    # side were still wired up — for indices that asymmetry
-                    # caused Quote-only subscribers to receive depth-shaped
-                    # ticks (issue #1093).
+                    # Drop the dispatcher-registry entry for THIS mode only:
+                    # LTP, Quote and Depth on one symbol are tracked apart, so
+                    # unsubscribing one leaves the others publishing.
                     full_symbol = f"{exchange}:{symbol}"
+                    self._hsm_callback_registry.pop((mode, full_symbol), None)
+
+                    # The FyersAdapter slot for the feed is released only when
+                    # no mode still uses it: LTP and Quote share the
+                    # SymbolUpdate slot, Depth has its own. A stale `_dispatch`
+                    # left there would keep the routing layer treating the
+                    # unsubscribed side as wired up; for indices that caused
+                    # Quote-only subscribers to receive depth-shaped ticks
+                    # (issue #1093). The symbol feed itself keeps streaming
+                    # into the depth's quote snapshot either way (HSM has no
+                    # selective unsubscribe).
                     data_type_key = "DepthUpdate" if mode == 3 else "SymbolUpdate"
-                    self._hsm_callback_registry.pop(
-                        f"{data_type_key}_{full_symbol}", None
+                    slot_modes = (3,) if mode == 3 else (1, 2)
+                    slot_in_use = any(
+                        f"{exchange}:{symbol}:{m}" in self.subscriptions for m in slot_modes
                     )
-                    if self.fyers_adapter and hasattr(
-                        self.fyers_adapter, "subscription_callbacks"
+                    if (
+                        not slot_in_use
+                        and self.fyers_adapter
+                        and hasattr(self.fyers_adapter, "subscription_callbacks")
                     ):
                         self.fyers_adapter.subscription_callbacks.pop(
                             f"{data_type_key}_{full_symbol}", None
@@ -465,6 +560,13 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     # Clean up TBT subscriptions if this was a depth subscription
                     if mode == 3:
                         self._unsubscribe_tbt_depth(symbol, exchange)
+
+                    # The plan budget lets the instrument go once no mode of it
+                    # (50-level depth included) remains; Fyers keeps counting it
+                    # until this socket closes, and so does the budget.
+                    budget = getattr(self, "_budget", None)
+                    if budget is not None and not self._instrument_in_use(exchange, symbol):
+                        budget.let_go(id(self), self._instrument_key(exchange, symbol))
 
                     # If no more subscriptions, disconnect completely to stop background data
                     # This is needed for Fyers HSM which doesn't support selective unsubscription
@@ -481,6 +583,9 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                                 # Don't set to None - keep the adapter instance for reuse
                                 # self.fyers_adapter = None
                             self.connected = False
+                            budget = getattr(self, "_budget", None)
+                            if budget is not None:
+                                budget.socket_reset(id(self))
 
                             # Clear all callbacks
                             if hasattr(self, "active_callbacks"):
@@ -523,7 +628,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
             return {"status": "error", "message": f"Unsubscription failed: {str(e)}"}
 
     def _enqueue_hsm_subscribe(
-        self, data_type: str, exchange: str, symbol: str, callback
+        self, data_type: str, exchange: str, symbol: str, callback, mode: int
     ) -> None:
         """Queue a single HSM subscribe and arm the batch flush timer."""
         with self._hsm_batch_lock:
@@ -533,14 +638,117 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     "exchange": exchange,
                     "symbol": symbol,
                     "callback": callback,
+                    "mode": mode,
                 }
             )
-            if self._hsm_batch_timer is None:
-                self._hsm_batch_timer = threading.Timer(
-                    self.HSM_BATCH_DELAY_SEC, self._flush_hsm_batch
+            self._arm_hsm_flush_locked()
+
+    def _arm_hsm_flush_locked(self) -> None:
+        """Start the batch flush timer if none is running; caller holds _hsm_batch_lock."""
+        if self._hsm_batch_timer is None:
+            self._hsm_batch_timer = threading.Timer(self.HSM_BATCH_DELAY_SEC, self._flush_hsm_batch)
+            self._hsm_batch_timer.daemon = True
+            self._hsm_batch_timer.start()
+
+    @classmethod
+    def _instrument_key(cls, exchange: str, symbol: str) -> str:
+        """The plan budget's unit: one instrument, whatever the mode or depth."""
+        return f"{exchange}:{cls._base_symbol(symbol)}"
+
+    @classmethod
+    def _base_symbol(cls, symbol: str) -> str:
+        """The symbol without its 50-level depth spelling."""
+        return symbol.removesuffix(cls._TBT_SUFFIX)
+
+    def _instrument_in_use(self, exchange: str, symbol: str) -> bool:
+        """Whether any mode of the instrument (50-level depth included) is still subscribed."""
+        base = self._base_symbol(symbol)
+        return any(
+            f"{exchange}:{base}{spelling}:{m}" in self.subscriptions
+            for spelling in self._SPELLINGS_PER_INSTRUMENT
+            for m in (1, 2, 3)
+        )
+
+    def _admit(self, budget_key: str) -> dict | None:
+        """Ask the plan budget for ``budget_key``; the error answer when refused."""
+        budget = getattr(self, "_budget", None)
+        if budget is None:
+            return None
+        refusal = budget.admit(id(self), budget_key)
+        if refusal is None:
+            return None
+        # The first refusal of a burst is logged at once; the flush then logs
+        # one summary for the whole burst. Arm it even when nothing else is
+        # queued, or an all-refused burst would never be summarised.
+        with self._hsm_batch_lock:
+            self._arm_hsm_flush_locked()
+        if refusal.first_in_burst:
+            self.logger.warning(refusal.message)
+        return refusal.response()
+
+    def _release_unsent(self, exchange: str, symbol: str, budget_key: str) -> None:
+        """Give back an admitted slot whose subscribe failed before it was queued."""
+        budget = getattr(self, "_budget", None)
+        if budget is not None and not self._instrument_in_use(exchange, symbol):
+            budget.release_unsent(id(self), budget_key)
+
+    def _release_budget(self) -> None:
+        """This adapter's sockets are gone: the budget forgets its holds and its place."""
+        budget = getattr(self, "_budget", None)
+        if budget is not None:
+            budget.socket_closed(id(self))
+
+    # OpenAlgo modes served by each FyersAdapter feed slot
+    _SLOT_MODES = {"SymbolUpdate": (1, 2), "DepthUpdate": (3,)}
+
+    # Registry key for a symbol-feed subscription made only so 50-level (TBT)
+    # depth can borrow the quote. It is not an OpenAlgo mode, so the symbol
+    # feed's dispatcher (modes 1 and 2) never publishes for it.
+    _QUOTE_FEED_FOR_TBT = 0
+
+    @staticmethod
+    def _quote_feed_only(_data) -> None:
+        """Callback for the TBT quote-feed registration: nothing to publish."""
+
+    def _release_tbt_quote_feed(self, exchange: str, actual_symbol: str) -> None:
+        """Drop the quote-feed registration of a 50-level depth subscription.
+
+        The FyersAdapter symbol-feed slot is released only when no LTP or Quote
+        subscription for the scrip still uses it. HSM has no selective
+        unsubscribe, so the feed itself keeps streaming either way.
+        """
+        full_symbol = f"{exchange}:{actual_symbol}"
+        self._hsm_callback_registry.pop((self._QUOTE_FEED_FOR_TBT, full_symbol), None)
+
+        # A depth unsubscribed before the batch flush still has its quote-feed
+        # request queued; drop it, or the flush would subscribe a feed that
+        # nothing needs any more.
+        with self._hsm_batch_lock:
+            self._hsm_batch_queue = [
+                item
+                for item in self._hsm_batch_queue
+                if not (
+                    item["mode"] == self._QUOTE_FEED_FOR_TBT
+                    and item["exchange"] == exchange
+                    and item["symbol"] == actual_symbol
                 )
-                self._hsm_batch_timer.daemon = True
-                self._hsm_batch_timer.start()
+            ]
+
+        still_used = any(f"{exchange}:{actual_symbol}:{m}" in self.subscriptions for m in (1, 2))
+        if (
+            not still_used
+            and self.fyers_adapter
+            and hasattr(self.fyers_adapter, "subscription_callbacks")
+        ):
+            self.fyers_adapter.subscription_callbacks.pop(f"SymbolUpdate_{full_symbol}", None)
+
+        # With nothing else reading the scrip's quote, forget the stored one, so
+        # a later 50-level subscription merges only a quote from its own feed.
+        quote_still_read = still_used or f"{exchange}:{actual_symbol}:3" in self.subscriptions
+        if not quote_still_read and self.fyers_adapter:
+            forget = getattr(self.fyers_adapter, "forget_quote", None)
+            if forget:
+                forget(exchange, actual_symbol)
 
     def _flush_hsm_batch(self) -> None:
         """
@@ -549,13 +757,16 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
         FyersAdapter takes a single callback and stores it for every symbol in
         the call, so each flush installs a tiny dispatcher under that data_type.
-        The dispatcher routes each tick back to the original per-symbol closure
-        (which sets symbol/exchange/mode for the ZeroMQ topic before calling
-        _send_data). The lookup goes through `self._hsm_callback_registry`,
-        which is shared across flushes — so when reconnect bursts produce more
-        than one flush within the timer window, every symbol still resolves
-        correctly regardless of which flush registered the dispatcher that the
-        broker adapter happened to keep.
+        The dispatcher routes each tick back to the original per-symbol,
+        per-mode closure (which sets symbol/exchange/mode for the ZeroMQ topic
+        before calling _send_data). LTP (1) and Quote (2) share the symbol
+        feed slot, so its dispatcher hands each tick to both when both are
+        subscribed, each publishing under its own mode. The lookup goes through
+        `self._hsm_callback_registry`, keyed (mode, full_symbol) and shared
+        across flushes, so when reconnect bursts produce more than one flush
+        within the timer window every symbol still resolves correctly
+        regardless of which flush registered the dispatcher that the broker
+        adapter happened to keep.
         """
         try:
             with self._hsm_batch_lock:
@@ -563,48 +774,58 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self._hsm_batch_queue = []
                 self._hsm_batch_timer = None
 
+            budget = getattr(self, "_budget", None)
+            summary = budget.drain_refused() if budget is not None else None
+            if summary:
+                self.logger.warning(summary)
+
             if not pending:
                 return
 
             if not self.fyers_adapter or not self.connected:
                 self.logger.warning(
-                    f"Dropping batch of {len(pending)} HSM subscribes — adapter not connected"
+                    f"Dropping batch of {len(pending)} HSM subscribes - adapter not connected"
                 )
                 return
 
-            # Group by data_type, dedupe by full_symbol (last writer wins —
-            # matches the single-call semantics where the latest callback
-            # registration overwrites the prior one).
+            # Group by data_type. Within a group the wire subscription is
+            # deduped by full_symbol; the callbacks are kept per mode (latest
+            # registration of a mode wins).
             grouped: dict[str, dict[str, dict]] = {}
+            callbacks: dict[str, dict[tuple[int, str], object]] = {}
             for item in pending:
                 full_symbol = f"{item['exchange']}:{item['symbol']}"
                 grouped.setdefault(item["data_type"], {})[full_symbol] = item
+                callbacks.setdefault(item["data_type"], {})[(item["mode"], full_symbol)] = item[
+                    "callback"
+                ]
 
             for data_type, items in grouped.items():
                 symbol_info = [
-                    {"exchange": it["exchange"], "symbol": it["symbol"]}
-                    for it in items.values()
+                    {"exchange": it["exchange"], "symbol": it["symbol"]} for it in items.values()
                 ]
 
                 # Populate the SHARED registry BEFORE registering the dispatcher.
                 # Once subscribe_*() returns, ticks may start arriving immediately,
                 # and the dispatcher needs the registry entries to be visible.
-                for full_symbol, it in items.items():
-                    self._hsm_callback_registry[f"{data_type}_{full_symbol}"] = it[
-                        "callback"
-                    ]
+                self._hsm_callback_registry.update(callbacks[data_type])
 
-                # Capture data_type via default-arg to avoid Python's late-binding
+                # Capture the modes via default-arg to avoid Python's late-binding
                 # gotcha when this loop is iterated for multiple data_types.
-                def _dispatch(data, _data_type=data_type):
+                def _dispatch(data, _modes=self._SLOT_MODES.get(data_type, ())):
                     if not data:
                         return
                     full_symbol = f"{data.get('exchange')}:{data.get('symbol')}"
-                    cb = self._hsm_callback_registry.get(
-                        f"{_data_type}_{full_symbol}"
-                    )
-                    if cb:
-                        cb(data)
+                    targets = [
+                        cb
+                        for cb in (
+                            self._hsm_callback_registry.get((m, full_symbol)) for m in _modes
+                        )
+                        if cb
+                    ]
+                    for cb in targets:
+                        # Each callback stamps its own subscription_mode
+                        cb(dict(data) if len(targets) > 1 else data)
 
                 try:
                     if data_type == "DepthUpdate":
@@ -614,10 +835,10 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     self.logger.debug(
                         f"Flushed HSM batch: {len(symbol_info)} symbols ({data_type})"
                     )
-                except Exception as e:
-                    self.logger.error(f"HSM batch subscribe failed for {data_type}: {e}")
-        except Exception as e:
-            self.logger.error(f"Error in _flush_hsm_batch: {e}")
+                except Exception:
+                    self.logger.exception(f"HSM batch subscribe failed for {data_type}")
+        except Exception:
+            self.logger.exception("Error in _flush_hsm_batch")
 
     def _subscribe_tbt_depth(
         self, symbol: str, exchange: str, callback, original_symbol: str = None
@@ -637,6 +858,9 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # Use original_symbol for topic matching, default to symbol if not provided
         topic_symbol = original_symbol if original_symbol else symbol
         try:
+            if self._tbt_cap_reached(f"{exchange}:{topic_symbol}"):
+                return False
+
             # Initialize TBT client if needed
             if not self.tbt_client:
                 # The TBT socket and its URL lookup authenticate with
@@ -702,6 +926,21 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
             self.logger.error(f"TBT subscription error: {e}")
             return False
 
+    def _tbt_cap_reached(self, subscription_key: str) -> bool:
+        """Whether this adapter's one TBT socket already carries the plan's TBT symbols."""
+        if getattr(self, "_budget", None) is None or subscription_key in self.tbt_subscriptions:
+            return False
+        profile = current_profile()
+        tbt = profile.tbt
+        if tbt is None or len(self.tbt_subscriptions) < tbt.symbols_per_connection:
+            return False
+        self.logger.warning(
+            f"Fyers {profile.display_name} plan allows "
+            f"{tbt.symbols_per_connection} symbol(s) of 50-level depth on a connection; "
+            f"{len(self.tbt_subscriptions)} in use, so {subscription_key} gets 5-level depth."
+        )
+        return True
+
     def _unsubscribe_tbt_depth(self, symbol: str, exchange: str) -> bool:
         """
         Unsubscribe from 50-level depth via TBT WebSocket and cleanup mappings
@@ -724,6 +963,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
             subscription = self.tbt_subscriptions[subscription_key]
             fyers_ticker = subscription.get("ticker")
+            self._release_tbt_quote_feed(exchange, subscription.get("actual_symbol", symbol))
 
             # Unsubscribe from TBT client
             if self.tbt_client and fyers_ticker:
@@ -840,6 +1080,28 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
             if not mapped_data:
                 self.logger.warning(f"Failed to map TBT depth data for {ticker}")
                 return
+
+            # TBT depth carries no LTP, OHLC or volume. Merge the latest quote
+            # from the scrip's symbol feed (subscribed with the depth), so a
+            # quote client receiving this depth topic is not blanked. Before
+            # the first symbol-feed message the fields are left out, never a
+            # bid/ask midpoint or a 0.
+            actual_symbol = subscription.get("actual_symbol", symbol)
+            quote_fields = (
+                self.fyers_adapter.get_latest_quote(exchange, actual_symbol)
+                if self.fyers_adapter
+                else None
+            )
+            if quote_fields:
+                mapped_data.update(quote_fields)
+            else:
+                ltp = (
+                    self.fyers_adapter.get_last_ltp(exchange, actual_symbol)
+                    if self.fyers_adapter
+                    else None
+                )
+                if ltp:
+                    mapped_data["ltp"] = ltp
 
             # Add subscription mode for proper topic generation
             mapped_data["subscription_mode"] = 3  # Depth mode
@@ -1117,6 +1379,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Clear subscriptions
             with self.lock:
                 self.subscriptions.clear()
+            self._release_budget()
 
             # Cleanup TBT client
             self._disconnect_tbt()
@@ -1156,6 +1419,7 @@ class FyersWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
             if hasattr(self, "subscriptions"):
                 self.subscriptions.clear()
+            self._release_budget()
 
             # Force cleanup TBT
             if hasattr(self, "tbt_client") and self.tbt_client:

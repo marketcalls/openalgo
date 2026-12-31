@@ -1,0 +1,30 @@
+meta {
+  name: Unsubscribe Depth 200 Levels (Mode 3)
+  type: websocket
+  seq: 15
+}
+
+websocket {
+  url: ws://127.0.0.1:8765
+  description: Unsubscribe from 200-level Market Depth (Dhan Pro plan)
+}
+
+message:json {
+  {
+    "action": "unsubscribe",
+    "symbol": "RELIANCE:200",
+    "exchange": "NSE",
+    "mode": 3,
+    "depth": 200
+  }
+}
+
+docs {
+  Unsubscribe from 200-level Market Depth data for a specific symbol.
+  Use the :200 suffix on the symbol for 200-level depth subscriptions.
+
+  Server responds with:
+  {"type": "unsubscribe", "status": "success", "symbol": "RELIANCE:200", "exchange": "NSE"}
+
+  Note: This is for Dhan with the Data APIs Pro plan
+}

@@ -1,10 +1,24 @@
-import { Activity, ArrowLeft, Download, Filter, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { Activity, Download, Filter, RefreshCw } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { webClient } from '@/api/client'
+import {
+  HEAD,
+  LIST_ROWS,
+  Missing,
+  MONITOR_CELL,
+  PageBand,
+  StatCell,
+} from '@/components/log-pages/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import {
   Select,
   SelectContent,
@@ -12,6 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -21,6 +36,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 interface TrafficLog {
@@ -55,6 +72,29 @@ interface TrafficStats {
   >
 }
 
+function StatusTag({ code }: { code: number }) {
+  return (
+    <Badge variant={code >= 400 ? 'loss' : 'secondary'} className="font-mono">
+      {code}
+    </Badge>
+  )
+}
+
+/** The share of an endpoint's calls that did not fail, toned in three bands. */
+function successRate(data: { total: number; errors: number }) {
+  if (data.total === 0) return { text: 'N/A', variant: 'outline' as const }
+  const share = (data.total - data.errors) / data.total
+  return {
+    text: (share * 100).toFixed(1),
+    variant:
+      share >= 0.95
+        ? ('secondary' as const)
+        : share >= 0.8
+          ? ('outline' as const)
+          : ('loss' as const),
+  }
+}
+
 export default function TrafficDashboard() {
   const [isLoading, setIsLoading] = useState(true)
   const [logs, setLogs] = useState<TrafficLog[]>([])
@@ -62,6 +102,7 @@ export default function TrafficDashboard() {
   const [activeTab, setActiveTab] = useState<'all' | 'api'>('all')
   const [filter, setFilter] = useState<'all' | 'error' | 'success'>('all')
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const listRows = useMediaQuery(LIST_ROWS)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only initial fetch + fixed 30s auto-refresh interval; fetchData is recreated each render and adding it would tear down/recreate the interval on every render
   useEffect(() => {
@@ -90,8 +131,11 @@ export default function TrafficDashboard() {
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
-    await fetchData()
-    setIsRefreshing(false)
+    try {
+      await fetchData()
+    } finally {
+      setIsRefreshing(false)
+    }
     showToast.success('Data refreshed', 'monitoring')
   }
 
@@ -115,225 +159,387 @@ export default function TrafficDashboard() {
   })
 
   const currentStats = activeTab === 'api' ? stats?.api : stats?.overall
+  const hasEndpoints = !!stats?.endpoints && Object.keys(stats.endpoints).length > 0
+  const endpointRows = hasEndpoints
+    ? Object.entries(stats.endpoints)
+        .filter(([, data]) => data.total > 0)
+        .sort((a, b) => b[1].total - a[1].total)
+    : []
 
-  const getMethodBadgeVariant = (
-    method: string
-  ): 'default' | 'secondary' | 'destructive' | 'outline' => {
-    switch (method) {
-      case 'GET':
-        return 'default'
-      case 'POST':
-        return 'secondary'
-      case 'DELETE':
-        return 'destructive'
-      default:
-        return 'outline'
-    }
-  }
+  const statValue = (render: () => ReactNode) =>
+    isLoading ? <Skeleton className="my-1 h-4 w-20" /> : render()
 
-  if (isLoading) {
+  const endpointPanel = hasEndpoints && (
+    <EndpointStatistics endpointRows={endpointRows} listRows={listRows} />
+  )
+
+  return (
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <PageBand
+        heading="Traffic Dashboard"
+        description="Monitor HTTP traffic and API requests"
+        back={{ to: '/dashboard', label: 'Back to Dashboard' }}
+        actions={
+          <>
+            <Button
+              variant="outline"
+              onClick={handleRefresh}
+              disabled={isLoading || isRefreshing}
+              className="max-md:h-11"
+            >
+              <RefreshCw className={cn(isRefreshing && 'animate-spin')} />
+              Refresh
+            </Button>
+            <Button onClick={handleExport} disabled={isLoading} className="max-md:h-11">
+              <Download />
+              Export to CSV
+            </Button>
+          </>
+        }
+      />
+
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as typeof activeTab)}
+        className="gap-0"
+      >
+        {/* The scope sits above the counts it drives. */}
+        <TabsList className="h-11 w-full bg-surface px-0 md:h-10 md:px-1 xl:px-2">
+          <TabsTrigger value="all" disabled={isLoading} className="md:flex-none">
+            All Traffic
+          </TabsTrigger>
+          <TabsTrigger value="api" disabled={isLoading} className="md:flex-none">
+            API Traffic
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value={activeTab} className="flex flex-col">
+          <div className="overflow-hidden">
+            <div className="-mr-px grid grid-cols-3">
+              <StatCell
+                label="Total Requests"
+                value={statValue(() =>
+                  currentStats?.total_requests == null ? <Missing /> : currentStats.total_requests
+                )}
+              />
+              <StatCell
+                label="Error Requests"
+                tone={currentStats?.error_requests ? 'text-loss' : undefined}
+                value={statValue(() =>
+                  currentStats?.error_requests == null ? <Missing /> : currentStats.error_requests
+                )}
+              />
+              <StatCell
+                label="Avg Duration"
+                value={statValue(() =>
+                  currentStats?.avg_duration == null ? (
+                    <Missing />
+                  ) : (
+                    `${currentStats.avg_duration.toFixed(2)}ms`
+                  )
+                )}
+              />
+            </div>
+          </div>
+
+          {/* On a narrow screen the short endpoint summary comes before the long request list. */}
+          {listRows && endpointPanel}
+
+          <Card className="gap-0 rounded-none border-x-0 border-t-0 bg-surface">
+            <CardHeader className="flex min-h-10 flex-row items-center gap-3 py-1.5">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-baseline md:gap-3">
+                <CardTitle>Traffic Logs</CardTitle>
+                {!isLoading && (
+                  <CardDescription className="text-xs leading-4 text-text-3">
+                    {filteredLogs.length} requests
+                  </CardDescription>
+                )}
+              </div>
+              <CardAction className="flex items-center gap-2">
+                <Filter aria-hidden="true" className="size-4 text-text-2 max-md:hidden" />
+                <Select
+                  value={filter}
+                  onValueChange={(v) => setFilter(v as typeof filter)}
+                  disabled={isLoading}
+                >
+                  <SelectTrigger size="sm" className="w-[140px] max-md:h-11 max-md:text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All</SelectItem>
+                    <SelectItem value="error">Errors Only</SelectItem>
+                    <SelectItem value="success">Success Only</SelectItem>
+                  </SelectContent>
+                </Select>
+              </CardAction>
+            </CardHeader>
+            <CardContent className="p-0">
+              <TrafficLogsBody isLoading={isLoading} listRows={listRows} logs={filteredLogs} />
+            </CardContent>
+          </Card>
+
+          {!listRows && endpointPanel}
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}
+
+function TrafficHeader() {
+  return (
+    <TableHeader>
+      <TableRow className="hover:bg-transparent">
+        <TableHead className={cn(HEAD, 'w-44')}>Timestamp</TableHead>
+        <TableHead className={cn(HEAD, 'w-18')}>Method</TableHead>
+        <TableHead className={cn(HEAD, 'w-56')}>Path</TableHead>
+        <TableHead className={cn(HEAD, 'w-16')}>Status</TableHead>
+        <TableHead className={cn(HEAD, 'w-24 text-right')}>Duration</TableHead>
+        <TableHead className={cn(HEAD, 'w-34')}>Client IP</TableHead>
+        <TableHead className={cn(HEAD, 'w-42')}>Host</TableHead>
+      </TableRow>
+    </TableHeader>
+  )
+}
+
+/** The request list: a table from 1024 up, rows below it. */
+function TrafficLogsBody({
+  isLoading,
+  listRows,
+  logs,
+}: {
+  isLoading: boolean
+  listRows: boolean
+  logs: TrafficLog[]
+}) {
+  const noLogs = (
+    <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+      <Activity aria-hidden="true" className="size-6 text-text-3" />
+      <p className="text-sm leading-5 font-medium">No traffic logs found</p>
+    </div>
+  )
+  if (isLoading && listRows) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      <div className="flex flex-col">
+        {Array.from({ length: 8 }, (_, row) => (
+          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder rows with no content of their own
+          <div key={row} className="flex flex-col gap-2 border-b border-grid px-3 py-3">
+            <Skeleton className="h-3 w-40" />
+            <Skeleton className="h-3 w-56" />
+            <Skeleton className="h-3 w-32" />
+          </div>
+        ))}
       </div>
     )
   }
-
-  return (
-    <div className="py-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <Link to="/dashboard" className="text-muted-foreground hover:text-foreground">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Activity className="h-6 w-6" />
-              Traffic Dashboard
-            </h1>
-          </div>
-          <p className="text-muted-foreground">Monitor HTTP traffic and API requests</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={handleRefresh} disabled={isRefreshing}>
-            <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
-          <Button onClick={handleExport}>
-            <Download className="h-4 w-4 mr-2" />
-            Export to CSV
-          </Button>
-        </div>
-      </div>
-
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">{currentStats?.total_requests || 0}</p>
-            <p className="text-sm text-muted-foreground">Total Requests</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-destructive">
-              {currentStats?.error_requests || 0}
-            </p>
-            <p className="text-sm text-muted-foreground">Error Requests</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">{currentStats?.avg_duration?.toFixed(2) || 0}ms</p>
-            <p className="text-sm text-muted-foreground">Avg Duration</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Traffic Logs */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>Traffic Logs</CardTitle>
-              <CardDescription>{filteredLogs.length} requests</CardDescription>
-            </div>
+  return isLoading ? (
+    <Table>
+      <TrafficHeader />
+      <TableBody>
+        {Array.from({ length: 12 }, (_, row) => (
+          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder rows with no content of their own
+          <TableRow key={row} className="hover:bg-transparent">
+            {[28, 10, 48, 8, 14, 20, 24].map((width, cell) => (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder cells with no content of their own
+              <TableCell key={cell} className={MONITOR_CELL}>
+                <Skeleton className="h-3" style={{ width: `${width * 4}px` }} />
+              </TableCell>
+            ))}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  ) : listRows ? (
+    logs.length === 0 ? (
+      noLogs
+    ) : (
+      <ul className="flex flex-col">
+        {logs.map((log, index) => (
+          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the server sends these rows with no id, and a row holds no state: every cell renders from its log line
+          <li
+            key={index}
+            className="flex flex-col gap-1.5 border-b border-grid px-3 py-2.5 last:border-b-0"
+          >
             <div className="flex items-center gap-2">
-              <Select value={filter} onValueChange={(v) => setFilter(v as typeof filter)}>
-                <SelectTrigger className="w-[140px]">
-                  <Filter className="h-4 w-4 mr-2" />
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="error">Errors Only</SelectItem>
-                  <SelectItem value="success">Success Only</SelectItem>
-                </SelectContent>
-              </Select>
+              <span className="min-w-0 flex-1 truncate font-mono text-sm leading-5 font-medium">
+                {log.path}
+              </span>
+              <StatusTag code={log.status_code} />
             </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as typeof activeTab)}>
-            <TabsList className="mb-4">
-              <TabsTrigger value="all">All Traffic</TabsTrigger>
-              <TabsTrigger value="api">API Traffic</TabsTrigger>
-            </TabsList>
-
-            <TabsContent value={activeTab}>
-              <div className="border rounded-md">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Timestamp</TableHead>
-                      <TableHead>Method</TableHead>
-                      <TableHead>Path</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Duration</TableHead>
-                      <TableHead>Client IP</TableHead>
-                      <TableHead>Host</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredLogs.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
-                          No traffic logs found
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      filteredLogs.map((log, index) => (
-                        <TableRow key={index}>
-                          <TableCell className="text-sm">{log.timestamp}</TableCell>
-                          <TableCell>
-                            <Badge variant={getMethodBadgeVariant(log.method)}>{log.method}</Badge>
-                          </TableCell>
-                          <TableCell className="max-w-xs truncate font-mono text-sm">
-                            {log.path}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={log.status_code >= 400 ? 'destructive' : 'secondary'}>
-                              {log.status_code}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>{log.duration_ms.toFixed(2)}ms</TableCell>
-                          <TableCell className="font-mono text-sm">{log.client_ip}</TableCell>
-                          <TableCell className="max-w-xs truncate text-sm">
-                            {log.host || '-'}
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </TabsContent>
-          </Tabs>
-        </CardContent>
-      </Card>
-
-      {/* Endpoint Stats */}
-      {stats?.endpoints && Object.keys(stats.endpoints).length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>API Endpoint Statistics</CardTitle>
-            <CardDescription>Performance breakdown by endpoint</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="border rounded-md">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Endpoint</TableHead>
-                    <TableHead>Total Requests</TableHead>
-                    <TableHead>Errors</TableHead>
-                    <TableHead>Avg Duration</TableHead>
-                    <TableHead>Success Rate</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {Object.entries(stats.endpoints)
-                    .filter(([, data]) => data.total > 0)
-                    .sort((a, b) => b[1].total - a[1].total)
-                    .map(([endpoint, data]) => (
-                      <TableRow key={endpoint}>
-                        <TableCell className="font-mono">/api/v1/{endpoint}</TableCell>
-                        <TableCell>{data.total}</TableCell>
-                        <TableCell>
-                          {data.errors > 0 ? (
-                            <Badge variant="destructive">{data.errors}</Badge>
-                          ) : (
-                            <span className="text-muted-foreground">0</span>
-                          )}
-                        </TableCell>
-                        <TableCell>{data.avg_duration.toFixed(2)}ms</TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              data.total === 0
-                                ? 'outline'
-                                : (data.total - data.errors) / data.total >= 0.95
-                                  ? 'secondary'
-                                  : (data.total - data.errors) / data.total >= 0.8
-                                    ? 'outline'
-                                    : 'destructive'
-                            }
-                          >
-                            {data.total === 0
-                              ? 'N/A'
-                              : (((data.total - data.errors) / data.total) * 100).toFixed(1)}
-                            %
-                          </Badge>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                </TableBody>
-              </Table>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
+              <Badge variant="secondary" className="font-mono">
+                {log.method}
+              </Badge>
+              <span className="font-mono">{log.duration_ms.toFixed(2)}ms</span>
+              <span className="font-mono text-text-3">{log.timestamp}</span>
             </div>
-          </CardContent>
-        </Card>
-      )}
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-4">
+              <span>
+                <span className="text-text-3">Client IP</span>{' '}
+                <span className="font-mono">{log.client_ip}</span>
+              </span>
+              <span className="min-w-0 truncate">
+                <span className="text-text-3">Host</span>{' '}
+                {log.host ? <span className="font-mono">{log.host}</span> : <Missing />}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    )
+  ) : (
+    // The panel ends at the fold and scrolls inside, so the endpoint figures are one scroll away.
+    <div className="[&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_[data-slot=table-container]]:max-h-[max(20rem,calc(100dvh-var(--frame-h)-13.25rem))]">
+      <Table>
+        <TrafficHeader />
+        <TableBody>
+          {logs.length === 0 ? (
+            <TableRow className="hover:bg-transparent">
+              <TableCell colSpan={7} className="p-0">
+                {noLogs}
+              </TableCell>
+            </TableRow>
+          ) : (
+            logs.map((log, index) => (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the server sends these rows with no id, and a row holds no state: every cell renders from its log line
+              <TableRow key={index}>
+                <TableCell className={cn(MONITOR_CELL, 'font-mono')}>{log.timestamp}</TableCell>
+                <TableCell className={MONITOR_CELL}>
+                  <Badge variant="secondary" className="font-mono">
+                    {log.method}
+                  </Badge>
+                </TableCell>
+                <TableCell className={cn(MONITOR_CELL, 'max-w-0 font-mono')}>
+                  <span className="block truncate" title={log.path}>
+                    {log.path}
+                  </span>
+                </TableCell>
+                <TableCell className={MONITOR_CELL}>
+                  <StatusTag code={log.status_code} />
+                </TableCell>
+                <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
+                  {log.duration_ms.toFixed(2)}ms
+                </TableCell>
+                <TableCell className={cn(MONITOR_CELL, 'font-mono')}>{log.client_ip}</TableCell>
+                <TableCell className={cn(MONITOR_CELL, 'max-w-[168px] font-mono text-text-2')}>
+                  {log.host ? (
+                    <span className="block truncate" title={log.host}>
+                      {log.host}
+                    </span>
+                  ) : (
+                    <Missing />
+                  )}
+                </TableCell>
+              </TableRow>
+            ))
+          )}
+        </TableBody>
+      </Table>
     </div>
+  )
+}
+
+/** Each /api/v1 endpoint with its count, errors, average and success rate. */
+function EndpointStatistics({
+  endpointRows,
+  listRows,
+}: {
+  endpointRows: [string, TrafficStats['endpoints'][string]][]
+  listRows: boolean
+}) {
+  return (
+    <Card className="gap-0 rounded-none border-x-0 border-t-0 bg-surface">
+      <CardHeader className="flex min-h-10 flex-col gap-0.5 py-2.5 md:flex-row md:items-baseline md:gap-3">
+        <CardTitle>API Endpoint Statistics</CardTitle>
+        <CardDescription className="text-xs leading-4 text-text-3">
+          Performance breakdown by endpoint
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="p-0">
+        {listRows ? (
+          <ul className="flex flex-col">
+            {endpointRows.map(([endpoint, data]) => {
+              const rate = successRate(data)
+              return (
+                <li
+                  key={endpoint}
+                  className="flex flex-col gap-1 border-b border-grid px-3 py-2.5 last:border-b-0"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-mono text-sm leading-5">
+                      /api/v1/{endpoint}
+                    </span>
+                    <Badge variant={rate.variant} className="font-mono">
+                      {rate.text}%
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-4">
+                    <span>
+                      <span className="text-text-3">Total Requests</span>{' '}
+                      <span className="font-mono">{data.total}</span>
+                    </span>
+                    <span>
+                      <span className="text-text-3">Errors</span>{' '}
+                      <span
+                        className={cn('font-mono', data.errors > 0 ? 'text-loss' : 'text-text-3')}
+                      >
+                        {data.errors}
+                      </span>
+                    </span>
+                    <span>
+                      <span className="text-text-3">Avg Duration</span>{' '}
+                      <span className="font-mono">{data.avg_duration.toFixed(2)}ms</span>
+                    </span>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, 'w-56')}>Endpoint</TableHead>
+                <TableHead className={cn(HEAD, 'w-32 text-right')}>Total Requests</TableHead>
+                <TableHead className={cn(HEAD, 'w-24 text-right')}>Errors</TableHead>
+                <TableHead className={cn(HEAD, 'w-32 text-right')}>Avg Duration</TableHead>
+                <TableHead className={cn(HEAD, 'w-32 text-right')}>Success Rate</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {endpointRows.map(([endpoint, data]) => {
+                const rate = successRate(data)
+                return (
+                  <TableRow key={endpoint}>
+                    <TableCell className={cn(MONITOR_CELL, 'font-mono')}>
+                      /api/v1/{endpoint}
+                    </TableCell>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
+                      {data.total}
+                    </TableCell>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right')}>
+                      {data.errors > 0 ? (
+                        <Badge variant="loss" className="font-mono">
+                          {data.errors}
+                        </Badge>
+                      ) : (
+                        <span className="font-mono text-text-3">0</span>
+                      )}
+                    </TableCell>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
+                      {data.avg_duration.toFixed(2)}ms
+                    </TableCell>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right')}>
+                      <Badge variant={rate.variant} className="font-mono">
+                        {rate.text}%
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
   )
 }

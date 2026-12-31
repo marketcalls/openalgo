@@ -8,7 +8,19 @@
  * choice.
  */
 import { useEffect, useId, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import type { DataExportOptions } from '@/lib/trading/chartDataExport'
+import { cn } from '@/lib/utils'
+import {
+  FOOTER,
+  MICRO,
+  PANEL,
+  RADIO,
+  SCRIM,
+  TITLE,
+  TOUCH,
+  TOUCH_BUTTON,
+} from './dialogs/dialogLook'
 import { TickBox } from './TickBox'
 
 interface Props {
@@ -50,11 +62,14 @@ export function ChartDataDialog({ source, studies, comparisons, onDownload, onCl
       setError(cause instanceof Error ? cause.message : 'The chart data could not be exported')
     }
   }
-  const row = 'flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-xs hover:bg-accent'
+  const row = cn(
+    '-mx-1 flex min-h-7 cursor-pointer items-center gap-2 rounded-md px-1 text-sm leading-5 text-foreground transition-colors duration-120 hover:bg-raised',
+    TOUCH
+  )
 
   return (
     <div
-      className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/45"
+      className={cn(SCRIM, 'pointer-events-auto')}
       role="presentation"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
@@ -62,19 +77,19 @@ export function ChartDataDialog({ source, studies, comparisons, onDownload, onCl
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}
-        className="flex max-h-[calc(100%-24px)] w-[320px] max-w-[calc(100%-24px)] flex-col rounded-lg border bg-popover shadow-xl"
+        className={cn(PANEL, 'max-h-[calc(100%-24px)] w-[320px]')}
       >
-        <div className="px-4 pb-2 pt-3">
-          <h4 id={`${id}-title`} className="text-sm font-medium">
+        <div className="shrink-0 px-5 pt-5">
+          <h4 id={`${id}-title`} className={TITLE}>
             Download chart data
           </h4>
-          <p className="text-xs text-muted-foreground">{source}</p>
         </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-3">
-          <fieldset className="space-y-0.5">
-            <legend className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-              Bars
-            </legend>
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-3 pb-5">
+          {/* The symbol and interval the file holds. It wraps rather than
+              cuts, so a long contract name keeps its interval in view. */}
+          <p className="font-mono text-xs leading-4 break-words text-text-2">{source}</p>
+          <fieldset className="m-0 flex min-w-0 flex-col border-0 p-0">
+            <legend className={cn(MICRO, 'mb-1 p-0')}>Bars</legend>
             {(
               [
                 ['all', 'All loaded bars'],
@@ -88,18 +103,16 @@ export function ChartDataDialog({ source, studies, comparisons, onDownload, onCl
                   value={value}
                   checked={range === value}
                   onChange={() => setRange(value)}
-                  className="accent-primary"
+                  className={RADIO}
                 />
                 {label}
               </label>
             ))}
           </fieldset>
-          <fieldset className="space-y-0.5">
-            <legend className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-              Studies
-            </legend>
+          <fieldset className="m-0 flex min-w-0 flex-col border-0 p-0">
+            <legend className={cn(MICRO, 'mb-1 p-0')}>Studies</legend>
             {studies.length === 0 && (
-              <p className="px-1 text-xs text-muted-foreground">No studies on this chart</p>
+              <p className="py-1 text-xs leading-4 text-text-2">No studies on this chart</p>
             )}
             {studies.map((study) => (
               <label key={study.id} className={row}>
@@ -125,26 +138,18 @@ export function ChartDataDialog({ source, studies, comparisons, onDownload, onCl
             </label>
           )}
           {error && (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="text-xs leading-4 text-loss">
               {error}
             </p>
           )}
         </div>
-        <div className="flex justify-end gap-2 border-t px-4 py-2.5">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded border border-border px-3 py-1.5 text-xs hover:bg-accent"
-          >
+        <div className={cn(FOOTER, 'justify-end')}>
+          <Button type="button" variant="outline" onClick={onClose} className={TOUCH_BUTTON}>
             Cancel
-          </button>
-          <button
-            type="button"
-            onClick={download}
-            className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
-          >
+          </Button>
+          <Button type="button" onClick={download} className={TOUCH_BUTTON}>
             Download CSV
-          </button>
+          </Button>
         </div>
       </div>
     </div>

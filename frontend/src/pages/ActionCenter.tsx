@@ -1,21 +1,28 @@
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowLeft,
-  ArrowUp,
   Check,
   ChevronDown,
   ChevronUp,
   Info,
-  PlayCircle,
   RefreshCw,
   Settings,
   Trash2,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { SummaryStrip } from '@/components/books-b/BookParts'
+import {
+  MICRO,
+  MISSING,
+  PHONE_TOOL,
+  RULE,
+  SKELETON_REFLOW_ROW,
+  sideVariant,
+  TABLET_TOOL,
+} from '@/components/books-b/bookStyles'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import { useKeepReconnecting } from '@/components/socket/useKeepReconnecting'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -30,9 +37,9 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
+import { SkeletonRows } from '@/components/ui/data-parts'
 import {
   Table,
   TableBody,
@@ -42,6 +49,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { cn } from '@/lib/utils'
 import { useAlertStore } from '@/stores/alertStore'
 import { showToast } from '@/utils/toast'
 
@@ -126,7 +136,67 @@ interface ActionCenterResponse {
   }
 }
 
+/*
+ * From 1280 a row is 48 high. Below 1280 an order is the same tr laid out in
+ * lines. From 768: symbol, side and the tags, then quantity and price at the
+ * right; then strategy and created, with the actions at the right. On a phone: symbol, side and
+ * exchange, then quantity; type and product, then price; the strategy on its
+ * own line; created, then the actions. The row's ::before ends the first line.
+ */
+const ROW =
+  'xl:[&>td]:py-1 max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:gap-x-2 max-xl:gap-y-1.5 max-xl:px-3 max-xl:py-2.5 max-xl:[&>td]:p-0! max-xl:before:basis-full max-xl:before:order-[8] max-md:before:order-[5]'
+
+// Row actions: 28 on desktop, 36 on a tablet and 44 on a phone.
+const ROW_ACTION = 'md:max-xl:size-9 max-md:size-11 max-md:[&_svg:not([class*=size-])]:size-5'
+
+const TAB = 'flex-none max-md:px-2'
+
+/** The column's word in front of a figure once the header row is hidden. */
+function ReflowLabel({ children }: { children: string }) {
+  return <span className="text-text-2 font-sans text-xs xl:hidden">{children} </span>
+}
+
+/** The name of an icon-only row action, longer on a phone. */
+function ActionName({ children }: { children: string }) {
+  return (
+    <>
+      <span className="sr-only">{children}</span>
+      <span className="sr-only md:hidden"> order</span>
+    </>
+  )
+}
+
+/** "Multiple" is a word the server writes for a basket; codes are mono. */
+const isWord = (value: unknown) => String(value) === 'Multiple'
+const codeFont = (value: unknown) => (isWord(value) ? undefined : 'font-mono')
+
+/**
+ * A split order's quantity reads "1000 (split: 250)"; the note goes under the
+ * total in the table and beside it once the row is laid out in lines.
+ */
+function QuantityText({ value }: { value: number | string }) {
+  const text = String(value)
+  const at = text.indexOf(' (')
+  if (at < 0) return <>{text}</>
+  return (
+    <>
+      {text.slice(0, at)}
+      <span className="text-text-2 font-sans text-xs xl:block"> {text.slice(at + 1)}</span>
+    </>
+  )
+}
+
+/**
+ * The server sends "0" or "-" when no price was set (a MARKET order), shown
+ * as --. Any other price keeps the server's own text.
+ */
+const priceText = (value: number | string) =>
+  isWord(value) || Number(value) ? String(value) : MISSING
+
 export default function ActionCenterPage() {
+  // The phone width the band lays out for: it mounts Approve All in one place
+  // per width, so keyboard and screen-reader order follow what is drawn.
+  const phone = useMediaQuery(PHONE_QUERY)
   const [orders, setOrders] = useState<PendingOrder[]>([])
   const [stats, setStats] = useState<OrderStats>({
     total_pending: 0,
@@ -223,6 +293,9 @@ export default function ActionCenterPage() {
   // Realtime order updates, on the app-wide connection SocketProvider owns.
   // This page used to open a second connection of its own, which the server had
   // to keep waiting alongside the first for as long as the page was open.
+  // The handlers refresh with the current filter without being attached again
+  // each time the filter changes.
+  const refreshOnEvent = useEffectEvent(fetchData)
   useEffect(() => {
     if (!socket) return
 
@@ -241,13 +314,13 @@ export default function ActionCenterPage() {
       })
 
       // Refresh data to show new order (always do this regardless of toast settings)
-      fetchData()
+      refreshOnEvent()
     }
 
     // Listen for order updates (approved, rejected, deleted)
     const onUpdated = () => {
       // Refresh data
-      fetchData()
+      refreshOnEvent()
     }
 
     socket.on('pending_order_created', onCreated)
@@ -259,7 +332,7 @@ export default function ActionCenterPage() {
       socket.off('pending_order_created', onCreated)
       socket.off('pending_order_updated', onUpdated)
     }
-  }, [socket, fetchData])
+  }, [socket])
 
   // The connection this page used to own never stopped trying to reconnect, so
   // a trader waiting here for orders to approve got them again after a server
@@ -381,33 +454,6 @@ export default function ActionCenterPage() {
     })
   }
 
-  const getExchangeBadgeVariant = (exchange: string): 'default' | 'secondary' | 'outline' => {
-    switch (exchange) {
-      case 'NSE':
-        return 'default'
-      case 'NFO':
-        return 'secondary'
-      default:
-        return 'outline'
-    }
-  }
-
-  const getPriceTypeBadgeVariant = (
-    priceType: string
-  ): 'default' | 'secondary' | 'destructive' | 'outline' => {
-    switch (priceType) {
-      case 'MARKET':
-        return 'default'
-      case 'LIMIT':
-        return 'secondary'
-      case 'SL':
-      case 'SL-M':
-        return 'destructive'
-      default:
-        return 'outline'
-    }
-  }
-
   const getRelativeTime = (istTimestamp: string): string => {
     if (!istTimestamp) return ''
     try {
@@ -432,407 +478,456 @@ export default function ActionCenterPage() {
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
-    )
-  }
+  // Until the first answer the counts are unknown, not zero.
+  const count = (value: number) => (isLoading ? MISSING : value)
+  const showApproveAll = activeFilter === 'pending' && stats.total_pending > 0
+
+  /*
+   * From 768 Approve All sits on the band's first line, before Refresh; on a
+   * phone it is a full-width row under the tabs. It mounts in
+   * one place only, so keyboard and screen-reader order follow the screen.
+   */
+  const approveAll = (
+    <div
+      className={cn(
+        'col-span-full row-start-3 flex items-center border-b border-line px-3 py-3 md:col-span-1 md:col-start-2 md:row-start-1 md:border-0 md:p-0 md:pl-4',
+        RULE
+      )}
+    >
+      {/* The page's one primary; full width on a phone. */}
+      <Button
+        className={cn('w-full max-md:h-11 md:w-auto', TABLET_TOOL)}
+        onClick={handleApproveAll}
+        disabled={isApprovingAll}
+      >
+        {isApprovingAll ? <RefreshCw className="animate-spin" /> : <Check />}
+        Approve All ({stats.total_pending})
+      </Button>
+    </div>
+  )
 
   return (
-    <div className="py-6 space-y-6">
-      {/* Info Alert */}
-      <Alert>
-        <Info className="h-4 w-4" />
-        <AlertTitle>OpenAlgo Action Center</AlertTitle>
-        <AlertDescription>
-          Centralized hub for managing semi-automated trading orders. When Semi-Auto mode is enabled
-          in API Key settings, all incoming orders are queued here for manual approval before broker
-          execution.
-        </AlertDescription>
-      </Alert>
+    <div data-page-flush className="flex min-w-0 flex-col">
+      {/* The top bar carries the title; the h1 stays for assistive technology. */}
+      <h1 className="sr-only">Action Center</h1>
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <Link to="/dashboard" className="text-muted-foreground hover:text-foreground">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <PlayCircle className="h-6 w-6" />
-              Action Center
-            </h1>
+      {/* Filter Tabs, under the band. Changing tab reads that tab's orders. */}
+      <Tabs
+        value={activeFilter}
+        onValueChange={(v) => setActiveFilter(v as typeof activeFilter)}
+        className="gap-0"
+      >
+        {/*
+         * From 768 the back link and description, Approve All, and Refresh
+         * with Toggle Order Mode share the band, and the tabs take the next
+         * line. On a phone Approve All is a full-width row under the tabs.
+         * The DOM follows that order at each width.
+         */}
+        <div className="bg-surface grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_auto_auto]">
+          <div
+            aria-hidden="true"
+            className={cn('col-span-full row-start-1 border-b border-line', RULE)}
+          />
+          <div
+            aria-hidden="true"
+            className={cn('col-span-full row-start-2 border-b border-line', RULE)}
+          />
+          <div className="col-start-1 row-start-1 flex min-h-14 min-w-0 items-center gap-1 pl-1.5 md:pl-2 xl:pl-3">
+            <Button asChild variant="ghost" size="icon" className="shrink-0 max-md:size-11">
+              <Link to="/dashboard" aria-label="Back to Dashboard">
+                <ArrowLeft />
+              </Link>
+            </Button>
+            <p className="text-text-2 min-w-0 text-sm leading-5">
+              Review and manage pending orders
+            </p>
           </div>
-          <p className="text-muted-foreground">Review and manage pending orders</p>
-        </div>
-        <div className="flex gap-2">
-          {activeFilter === 'pending' && stats.total_pending > 0 && (
-            <Button
-              variant="default"
-              className="bg-green-500 hover:bg-green-600"
-              onClick={handleApproveAll}
-              disabled={isApprovingAll}
-            >
-              {isApprovingAll ? (
-                <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <Check className="h-4 w-4 mr-2" />
-              )}
-              Approve All ({stats.total_pending})
-            </Button>
-          )}
-          <Button variant="outline" onClick={handleRefresh} disabled={isRefreshing}>
-            <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
-          <Link to="/apikey">
-            <Button variant="outline">
-              <Settings className="h-4 w-4 mr-2" />
-              Toggle Order Mode
-            </Button>
-          </Link>
-        </div>
-      </div>
 
-      {/* Filter Tabs */}
-      <Tabs value={activeFilter} onValueChange={(v) => setActiveFilter(v as typeof activeFilter)}>
-        <TabsList>
-          <TabsTrigger value="pending" className="relative">
-            Pending
-            {stats.total_pending > 0 && (
-              <Badge variant="destructive" className="ml-2 animate-pulse">
-                {stats.total_pending}
-              </Badge>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="approved">
-            Approved
-            {stats.total_approved > 0 && (
-              <Badge variant="secondary" className="ml-2 bg-green-500">
-                {stats.total_approved}
-              </Badge>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="rejected">
-            Rejected
-            {stats.total_rejected > 0 && (
-              <Badge variant="destructive" className="ml-2">
-                {stats.total_rejected}
-              </Badge>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="all">All Orders</TabsTrigger>
-        </TabsList>
+          {showApproveAll && !phone && approveAll}
+
+          <div className="col-start-2 row-start-1 flex items-center gap-1 pr-1.5 md:col-start-3 md:gap-2 md:pr-3 md:pl-2 xl:pr-4">
+            <Button
+              variant="outline"
+              className={cn(PHONE_TOOL, TABLET_TOOL)}
+              onClick={handleRefresh}
+              disabled={isRefreshing || isLoading}
+            >
+              <RefreshCw className={cn(isRefreshing && 'animate-spin')} />
+              <span className="max-md:sr-only">Refresh</span>
+            </Button>
+            <Link to="/apikey">
+              <Button variant="outline" className={cn(PHONE_TOOL, TABLET_TOOL)}>
+                <Settings />
+                <span className="max-md:sr-only">Toggle Order Mode</span>
+              </Button>
+            </Link>
+          </div>
+
+          <TabsList className="col-span-full row-start-2 h-11 border-transparent max-md:w-full max-md:overflow-x-auto md:h-10 md:pl-1 xl:pl-2">
+            <TabsTrigger value="pending" disabled={isLoading} className={TAB}>
+              Pending
+              {stats.total_pending > 0 && (
+                // Warning, not alarm: it asks for attention and does not pulse.
+                <Badge variant="count" className="bg-warning-soft text-warning">
+                  {stats.total_pending}
+                </Badge>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="approved" disabled={isLoading} className={TAB}>
+              Approved
+              {stats.total_approved > 0 && <Badge variant="count">{stats.total_approved}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="rejected" disabled={isLoading} className={TAB}>
+              Rejected
+              {stats.total_rejected > 0 && <Badge variant="count">{stats.total_rejected}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="all" disabled={isLoading} className={TAB}>
+              All Orders
+            </TabsTrigger>
+          </TabsList>
+
+          {showApproveAll && phone && approveAll}
+        </div>
       </Tabs>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-yellow-500">{stats.total_pending}</p>
-            <p className="text-sm text-muted-foreground">Pending Approval</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-green-500">{stats.total_buy_orders}</p>
-            <p className="text-sm text-muted-foreground">Buy Orders</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-red-500">{stats.total_sell_orders}</p>
-            <p className="text-sm text-muted-foreground">Sell Orders</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-green-500">{stats.total_approved}</p>
-            <p className="text-sm text-muted-foreground">Approved</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-red-500">{stats.total_rejected}</p>
-            <p className="text-sm text-muted-foreground">Rejected</p>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Stats Grid: every record, whatever the tab. */}
+      <SummaryStrip
+        columns="grid-cols-5"
+        items={[
+          {
+            label: 'Pending Approval',
+            value: count(stats.total_pending),
+            warn: !isLoading && stats.total_pending > 0,
+          },
+          { label: 'Buy Orders', value: count(stats.total_buy_orders) },
+          { label: 'Sell Orders', value: count(stats.total_sell_orders) },
+          { label: 'Approved', value: count(stats.total_approved) },
+          { label: 'Rejected', value: count(stats.total_rejected) },
+        ]}
+      />
 
       {/* Orders Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Orders</CardTitle>
-          <CardDescription>{orders.length} orders</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="border rounded-md">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Strategy</TableHead>
-                  <TableHead>Symbol</TableHead>
-                  <TableHead>Exchange</TableHead>
-                  <TableHead>Action</TableHead>
-                  <TableHead className="text-right">Quantity</TableHead>
-                  <TableHead className="text-right">Price</TableHead>
-                  <TableHead>Order Type</TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Created</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {orders.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={10} className="text-center text-muted-foreground py-8">
-                      <div className="space-y-2">
-                        <p>No orders found</p>
-                        <p className="text-sm">
-                          Enable Semi-Auto mode in{' '}
-                          <Link to="/apikey" className="text-primary hover:underline">
-                            API Key settings
-                          </Link>{' '}
-                          to queue orders here
-                        </p>
+      <section aria-labelledby="action-center-orders">
+        <div
+          className={cn(
+            'bg-surface flex h-10 items-center gap-2 border-b border-line px-3 xl:px-4',
+            RULE
+          )}
+        >
+          <h2 id="action-center-orders" className="text-sm leading-5 font-semibold">
+            Orders
+          </h2>
+          {!isLoading && <span className="text-text-2 text-xs">{orders.length} orders</span>}
+        </div>
+        <Table className="max-xl:block">
+          {/* Below 1280 the header is hidden from sight only: each cell keeps its column name. */}
+          <TableHeader className="max-xl:sr-only">
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-[120px]">Strategy</TableHead>
+              <TableHead className="2xl:w-32">Symbol</TableHead>
+              <TableHead className="w-[88px]">Exchange</TableHead>
+              <TableHead className="w-[72px]">Action</TableHead>
+              <TableHead className="w-[120px] text-right">Quantity</TableHead>
+              <TableHead className="w-20 text-right">Price</TableHead>
+              <TableHead className="w-[88px]">Order Type</TableHead>
+              <TableHead className="w-[72px]">Product</TableHead>
+              <TableHead className="w-[184px]">Created</TableHead>
+              <TableHead className="w-[176px]">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody className="max-xl:block">
+            {isLoading ? (
+              <SkeletonRows
+                rows={6}
+                rowClassName={cn(SKELETON_REFLOW_ROW, 'h-12 max-xl:block max-xl:h-auto')}
+                blockClassName="h-3"
+                widths={[
+                  'w-20',
+                  'w-24',
+                  'w-10',
+                  'w-9',
+                  'w-10',
+                  'w-10',
+                  'w-14',
+                  'w-9',
+                  'w-36',
+                  'w-24',
+                ]}
+              />
+            ) : orders.length === 0 ? (
+              <TableRow className="hover:bg-transparent max-xl:block">
+                <TableCell
+                  colSpan={10}
+                  className="py-10 text-center whitespace-normal max-xl:block"
+                >
+                  <div className="space-y-1">
+                    <p className="text-foreground text-sm leading-5 font-medium">No orders found</p>
+                    <p className="text-text-2 text-sm leading-5">
+                      Enable Semi-Auto mode in{' '}
+                      <Link
+                        to="/apikey"
+                        className="text-foreground underline decoration-current/45 underline-offset-4 hover:decoration-current"
+                      >
+                        API Key settings
+                      </Link>{' '}
+                      to queue orders here
+                    </p>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : (
+              orders.map((order) => (
+                <>
+                  <TableRow key={order.id} className={ROW}>
+                    <TableCell className="max-xl:order-[9] max-xl:flex max-xl:items-center max-xl:gap-2 max-md:basis-full">
+                      <Badge variant="outline">{order.strategy}</Badge>
+                      <div className="text-text-2 mt-0.5 text-xs leading-4 max-xl:mt-0">
+                        {order.api_type}
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-mono font-medium max-xl:order-[1]">
+                      {order.symbol}
+                    </TableCell>
+                    <TableCell className="max-xl:order-[3]">
+                      <Badge variant="secondary" className={codeFont(order.exchange)}>
+                        {order.exchange}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="max-xl:order-[2]">
+                      <Badge variant={sideVariant(order.action)} className={codeFont(order.action)}>
+                        {order.action}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right font-mono tabular-nums max-xl:order-[6] max-xl:ml-auto max-md:order-[4]">
+                      <ReflowLabel>Quantity</ReflowLabel>
+                      <QuantityText value={order.quantity} />
+                    </TableCell>
+                    <TableCell
+                      className={cn(
+                        'text-right tabular-nums max-xl:order-[7] max-md:order-[8] max-md:ml-auto',
+                        isWord(order.price) ? 'text-text-2' : 'font-mono'
+                      )}
+                    >
+                      <ReflowLabel>Price</ReflowLabel>
+                      {priceText(order.price)}
+                    </TableCell>
+                    <TableCell className="max-xl:order-[4] max-md:order-[6]">
+                      <Badge variant="secondary" className={codeFont(order.price_type)}>
+                        {order.price_type}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="max-xl:order-[5] max-md:order-[7]">
+                      <Badge variant="secondary" className={codeFont(order.product_type)}>
+                        {order.product_type}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="max-xl:order-[10] md:max-xl:flex md:max-xl:items-baseline md:max-xl:gap-2">
+                      <div className="font-mono text-xs leading-4">{order.created_at_ist}</div>
+                      <div className="text-text-2 text-xs">
+                        {getRelativeTime(order.created_at_ist)}
+                      </div>
+                    </TableCell>
+                    <TableCell className="max-xl:order-[11] max-xl:ml-auto">
+                      <div className="flex items-center gap-1 max-xl:gap-2">
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          className={ROW_ACTION}
+                          onClick={() => toggleExpanded(order.id)}
+                          aria-label={
+                            expandedOrders.has(order.id)
+                              ? 'Collapse order details'
+                              : 'Expand order details'
+                          }
+                        >
+                          {expandedOrders.has(order.id) ? <ChevronUp /> : <ChevronDown />}
+                        </Button>
+
+                        {isSending(order, readAt, now) && <Badge variant="info">Sending</Badge>}
+
+                        {isSendNotConfirmed(order, readAt, now) && (
+                          <Badge variant="warning">Status unclear</Badge>
+                        )}
+
+                        {/* The decisions sit together at the cell's right edge. */}
+                        <div className="ml-auto flex items-center gap-1 pl-1 max-xl:gap-2">
+                          {order.status === 'pending' ? (
+                            <>
+                              <Button
+                                size="icon-sm"
+                                variant="outline"
+                                className={ROW_ACTION}
+                                onClick={() => handleApprove(order.id)}
+                                disabled={isApproving === order.id}
+                              >
+                                {isApproving === order.id ? (
+                                  <RefreshCw className="animate-spin" />
+                                ) : (
+                                  <Check />
+                                )}
+                                <ActionName>Approve</ActionName>
+                              </Button>
+                              <Button
+                                size="icon-sm"
+                                variant="danger-outline"
+                                className={ROW_ACTION}
+                                onClick={() => handleReject(order.id)}
+                                disabled={isRejecting === order.id}
+                              >
+                                {isRejecting === order.id ? (
+                                  <RefreshCw className="animate-spin" />
+                                ) : (
+                                  <X />
+                                )}
+                                <ActionName>Reject</ActionName>
+                              </Button>
+                            </>
+                          ) : (
+                            <Button
+                              size="icon-sm"
+                              variant="danger-outline"
+                              className={ROW_ACTION}
+                              onClick={() => setOrderToDelete(order)}
+                            >
+                              <Trash2 />
+                              <ActionName>Delete</ActionName>
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     </TableCell>
                   </TableRow>
-                ) : (
-                  orders.map((order) => (
-                    <>
-                      <TableRow key={order.id}>
-                        <TableCell>
-                          <Badge variant="outline">{order.strategy}</Badge>
-                          <div className="text-xs text-muted-foreground mt-1">{order.api_type}</div>
-                        </TableCell>
-                        <TableCell className="font-medium">{order.symbol}</TableCell>
-                        <TableCell>
-                          <Badge variant={getExchangeBadgeVariant(order.exchange)}>
-                            {order.exchange}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            className={`gap-1 ${
-                              order.action === 'BUY'
-                                ? 'bg-green-500 hover:bg-green-600'
-                                : order.action === 'SELL'
-                                  ? 'bg-red-500 hover:bg-red-600'
-                                  : 'bg-muted text-muted-foreground hover:bg-muted'
-                            }`}
-                          >
-                            {order.action === 'BUY' ? (
-                              <ArrowUp className="h-3 w-3" />
-                            ) : order.action === 'SELL' ? (
-                              <ArrowDown className="h-3 w-3" />
-                            ) : null}
-                            {order.action}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right font-mono">{order.quantity}</TableCell>
-                        <TableCell className="text-right font-mono">{order.price || 0}</TableCell>
-                        <TableCell>
-                          <Badge variant={getPriceTypeBadgeVariant(order.price_type)}>
-                            {order.price_type}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="secondary">{order.product_type}</Badge>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-sm font-mono">{order.created_at_ist}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {getRelativeTime(order.created_at_ist)}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex gap-1 flex-wrap">
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-8 w-8"
-                              onClick={() => toggleExpanded(order.id)}
-                              aria-label={
-                                expandedOrders.has(order.id)
-                                  ? 'Collapse order details'
-                                  : 'Expand order details'
-                              }
-                            >
-                              {expandedOrders.has(order.id) ? (
-                                <ChevronUp className="h-4 w-4" />
-                              ) : (
-                                <ChevronDown className="h-4 w-4" />
-                              )}
-                            </Button>
 
-                            {isSending(order, readAt, now) && (
-                              <Badge variant="outline" className="h-8">
-                                Sending
-                              </Badge>
-                            )}
+                  {/* A long send may still be running or have been interrupted. */}
+                  {isSendNotConfirmed(order, readAt, now) && (
+                    <TableRow className="hover:bg-transparent max-xl:block">
+                      <TableCell
+                        colSpan={10}
+                        className="px-3 pt-0 pb-3 whitespace-normal max-xl:block xl:px-4"
+                      >
+                        <Alert variant="warning">
+                          <AlertTriangle className="h-4 w-4" />
+                          <AlertTitle>This order may still be sending</AlertTitle>
+                          <AlertDescription>
+                            OpenAlgo has no broker answer recorded. A split or basket order can take
+                            longer than two minutes. Sending may still be in progress, or an
+                            interruption may have left its outcome unknown. Check your broker's
+                            order book and refresh this page. Do not place this order again while
+                            its status is unclear.
+                          </AlertDescription>
+                        </Alert>
+                      </TableCell>
+                    </TableRow>
+                  )}
 
-                            {isSendNotConfirmed(order, readAt, now) && (
-                              <Badge
-                                variant="outline"
-                                className="h-8 border-amber-500 text-amber-700 dark:text-amber-400"
-                              >
-                                Status unclear
-                              </Badge>
-                            )}
+                  {/* Expanded Details Row */}
+                  {expandedOrders.has(order.id) && (
+                    <TableRow className="hover:bg-transparent max-xl:block">
+                      <TableCell
+                        colSpan={10}
+                        className="bg-raised p-3 whitespace-normal max-xl:block xl:p-4"
+                      >
+                        <Collapsible open={true}>
+                          <CollapsibleContent>
+                            <div className="space-y-3">
+                              <h4 className="text-sm leading-5 font-semibold">Order Details</h4>
 
-                            {order.status === 'pending' ? (
-                              <>
-                                <Button
-                                  size="sm"
-                                  className="bg-green-500 hover:bg-green-600 h-8"
-                                  onClick={() => handleApprove(order.id)}
-                                  disabled={isApproving === order.id}
-                                >
-                                  {isApproving === order.id ? (
-                                    <RefreshCw className="h-4 w-4 animate-spin" />
-                                  ) : (
-                                    <Check className="h-4 w-4" />
-                                  )}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="destructive"
-                                  className="h-8"
-                                  onClick={() => handleReject(order.id)}
-                                  disabled={isRejecting === order.id}
-                                >
-                                  {isRejecting === order.id ? (
-                                    <RefreshCw className="h-4 w-4 animate-spin" />
-                                  ) : (
-                                    <X className="h-4 w-4" />
-                                  )}
-                                </Button>
-                              </>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-8 text-destructive hover:text-destructive"
-                                onClick={() => setOrderToDelete(order)}
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-
-                      {/* A long send may still be running or have been interrupted. */}
-                      {isSendNotConfirmed(order, readAt, now) && (
-                        <TableRow>
-                          <TableCell colSpan={10} className="p-2">
-                            <Alert variant="warning">
-                              <AlertTriangle className="h-4 w-4" />
-                              <AlertTitle>This order may still be sending</AlertTitle>
-                              <AlertDescription>
-                                OpenAlgo has no broker answer recorded. A split or basket order can
-                                take longer than two minutes. Sending may still be in progress, or
-                                an interruption may have left its outcome unknown. Check your
-                                broker's order book and refresh this page. Do not place this order
-                                again while its status is unclear.
-                              </AlertDescription>
-                            </Alert>
-                          </TableCell>
-                        </TableRow>
-                      )}
-
-                      {/* Expanded Details Row */}
-                      {expandedOrders.has(order.id) && (
-                        <TableRow>
-                          <TableCell colSpan={10} className="bg-muted/50 p-4">
-                            <Collapsible open={true}>
-                              <CollapsibleContent>
-                                <div className="space-y-4">
-                                  <h4 className="font-semibold">Order Details</h4>
-
-                                  {/* Order Type Specific Details */}
-                                  {order.api_type === 'basketorder' &&
-                                  order.raw_order_data.orders ? (
-                                    <div className="space-y-3">
-                                      <p className="text-sm text-muted-foreground">
-                                        Basket Order with{' '}
-                                        {Array.isArray(order.raw_order_data.orders)
-                                          ? order.raw_order_data.orders.length
-                                          : 0}{' '}
-                                        orders
-                                      </p>
-                                      {Array.isArray(order.raw_order_data.orders) &&
-                                        order.raw_order_data.orders.map(
-                                          (basketOrder: Record<string, unknown>, idx: number) => (
-                                            <Card key={idx}>
-                                              <CardContent className="p-3">
-                                                <div className="flex items-center gap-2 mb-2">
-                                                  <Badge variant="outline">Order {idx + 1}</Badge>
-                                                  <span className="font-medium">
-                                                    {String(basketOrder.symbol || '')}
-                                                  </span>
-                                                  <Badge
-                                                    className={
-                                                      basketOrder.action === 'BUY'
-                                                        ? 'bg-green-500'
-                                                        : 'bg-red-500'
-                                                    }
-                                                  >
-                                                    {String(basketOrder.action || '')}
-                                                  </Badge>
-                                                </div>
-                                                <div className="grid grid-cols-4 gap-2 text-sm">
-                                                  {Object.entries(basketOrder).map(
-                                                    ([key, value]) => (
-                                                      <div key={key}>
-                                                        <span className="text-muted-foreground">
-                                                          {key}:
-                                                        </span>{' '}
-                                                        <span className="font-medium">
-                                                          {String(value)}
-                                                        </span>
-                                                      </div>
-                                                    )
-                                                  )}
-                                                </div>
-                                              </CardContent>
-                                            </Card>
-                                          )
-                                        )}
-                                    </div>
-                                  ) : (
-                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                      {Object.entries(order.raw_order_data).map(([key, value]) => (
-                                        <div key={key} className="bg-background rounded-lg p-3">
-                                          <p className="text-xs text-muted-foreground uppercase">
-                                            {key}
-                                          </p>
-                                          <p className="font-medium break-all">
-                                            {typeof value === 'object'
-                                              ? JSON.stringify(value, null, 2)
-                                              : String(value)}
-                                          </p>
+                              {/* Order Type Specific Details */}
+                              {order.api_type === 'basketorder' && order.raw_order_data.orders ? (
+                                <div className="space-y-3">
+                                  <p className="text-text-2 text-xs">
+                                    Basket Order with{' '}
+                                    {Array.isArray(order.raw_order_data.orders)
+                                      ? order.raw_order_data.orders.length
+                                      : 0}{' '}
+                                    orders
+                                  </p>
+                                  {Array.isArray(order.raw_order_data.orders) &&
+                                    order.raw_order_data.orders.map(
+                                      (basketOrder: Record<string, unknown>, idx: number) => (
+                                        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the basket's orders are shown in their stored order and labelled by position (Order 1, 2, ...), never reordered or edited here
+                                        <div
+                                          key={idx}
+                                          className="bg-surface rounded-md border border-line p-3"
+                                        >
+                                          <div className="mb-2 flex items-center gap-2">
+                                            <Badge variant="outline">Order {idx + 1}</Badge>
+                                            <span className="font-mono font-medium">
+                                              {String(basketOrder.symbol || '')}
+                                            </span>
+                                            <Badge
+                                              variant={sideVariant(basketOrder.action)}
+                                              className="font-mono"
+                                            >
+                                              {String(basketOrder.action || '')}
+                                            </Badge>
+                                          </div>
+                                          <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
+                                            {Object.entries(basketOrder).map(([key, value]) => (
+                                              <div key={key} className="min-w-0 break-all">
+                                                <span className="text-text-2 text-xs">{key}:</span>{' '}
+                                                <span className="font-mono font-medium">
+                                                  {String(value)}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
                                         </div>
-                                      ))}
-                                    </div>
-                                  )}
+                                      )
+                                    )}
                                 </div>
-                              </CollapsibleContent>
-                            </Collapsible>
-                          </TableCell>
-                        </TableRow>
-                      )}
-                    </>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+                              ) : (
+                                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                                  {Object.entries(order.raw_order_data).map(([key, value]) => (
+                                    <div
+                                      key={key}
+                                      className={cn(
+                                        'bg-surface min-w-0 rounded-md border border-line p-3',
+                                        typeof value === 'object' && 'col-span-full'
+                                      )}
+                                    >
+                                      <p className={MICRO}>{key}</p>
+                                      <p
+                                        className={cn(
+                                          'pt-1 font-mono font-medium break-all',
+                                          typeof value === 'object'
+                                            ? 'text-xs leading-4 whitespace-pre-wrap'
+                                            : 'text-sm leading-5'
+                                        )}
+                                      >
+                                        {typeof value === 'object'
+                                          ? JSON.stringify(value, null, 2)
+                                          : String(value)}
+                                      </p>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </CollapsibleContent>
+                        </Collapsible>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </section>
+
+      {/* Info Alert: read once, so it sits after the work. */}
+      <div className="p-3 xl:p-4">
+        <Alert variant="info">
+          <Info className="h-4 w-4" />
+          <AlertTitle>OpenAlgo Action Center</AlertTitle>
+          <AlertDescription>
+            Centralized hub for managing semi-automated trading orders. When Semi-Auto mode is
+            enabled in API Key settings, all incoming orders are queued here for manual approval
+            before broker execution.
+          </AlertDescription>
+        </Alert>
+      </div>
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={!!orderToDelete} onOpenChange={() => setOrderToDelete(null)}>
@@ -844,8 +939,13 @@ export default function ActionCenterPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} disabled={isDeleting}>
+            <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
+            {/* The final confirm is the one solid danger. */}
+            <AlertDialogAction
+              className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
+              onClick={handleDelete}
+              disabled={isDeleting}
+            >
               {isDeleting ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>
           </AlertDialogFooter>

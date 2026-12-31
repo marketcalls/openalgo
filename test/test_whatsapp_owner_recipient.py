@@ -10,7 +10,7 @@ only through ``whatsapp_users``, which is filled by a phone sending ``/link``.
 So an operator who had paired their device and never messaged the bot was told
 their own username was "not found or not linked to WhatsApp" while the
 /whatsapp page showed the device paired and connected. A chart alert from
-/trading asks for exactly that username, which is how it was found.
+/charts asks for exactly that username, which is how it was found.
 
 The second test is the one that matters more. A self-send with no captured
 owner address used to be reported as delivered: the single-arg "route to owner"
@@ -96,7 +96,7 @@ def test_a_send_that_reached_nobody_is_not_reported_as_success():
     """PORTED DEFECT: every send answered "status": "success".
 
     "Delivered to 0, failed 1" went back under the same status as a message
-    that arrived. Callers key on the status: the chart alert in /trading
+    that arrived. Callers key on the status: the chart alert in /charts
     records the channel as accepted, so the trader is told the alert went out
     when nobody received it.
     """

@@ -23,7 +23,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { AudioLines, Loader2, Mic, MicOff } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { agentQueryKeys, getVoiceConfig } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import {
@@ -96,11 +96,15 @@ export function VoiceButton({
   // Held in a ref, not a dependency: the page rebuilds this callback on most
   // renders, and rebuilding the controller mid-session would drop the call.
   const askRef = useRef(ask)
-  askRef.current = ask
   const spokenLineRef = useRef(onSpokenLine)
-  spokenLineRef.current = onSpokenLine
   const onTranscriptRef = useRef(onTranscript)
-  onTranscriptRef.current = onTranscript
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    askRef.current = ask
+    spokenLineRef.current = onSpokenLine
+    onTranscriptRef.current = onTranscript
+  })
 
   // One controller for the life of the mount. It is rebuilt when the turn's
   // model or the trading ask changes, because those travel with every spoken
@@ -176,12 +180,9 @@ export function VoiceButton({
         ) : status.state === 'speaking' ? (
           <AudioLines className="h-4 w-4" aria-hidden />
         ) : status.state === 'error' ? (
-          <MicOff className="h-4 w-4 text-destructive" aria-hidden />
+          <MicOff className="h-4 w-4 text-loss" aria-hidden />
         ) : (
-          <Mic
-            className={cn('h-4 w-4', status.state === 'listening' && 'text-destructive')}
-            aria-hidden
-          />
+          <Mic className={cn('h-4 w-4', status.state === 'listening' && 'text-loss')} aria-hidden />
         )}
       </Button>
 
@@ -190,8 +191,8 @@ export function VoiceButton({
       <span
         aria-live="polite"
         className={cn(
-          'truncate text-[11px] leading-none',
-          status.state === 'error' ? 'text-destructive' : 'text-muted-foreground'
+          'truncate text-xs leading-none',
+          status.state === 'error' ? 'text-loss' : 'text-text-3'
         )}
       >
         {status.state === 'error' ? (status.error ?? STATE_LABEL.error) : STATE_LABEL[status.state]}
@@ -200,7 +201,7 @@ export function VoiceButton({
       {/* What was heard, so a mishearing is visible before the answer is. */}
       {live && heard && (
         <span
-          className="hidden max-w-[14rem] truncate text-[11px] leading-none text-muted-foreground sm:inline"
+          className="hidden max-w-[14rem] truncate text-xs leading-none text-text-3 sm:inline"
           title={heard.text}
         >
           {heard.role === 'trader' ? 'You: ' : `${name}: `}
