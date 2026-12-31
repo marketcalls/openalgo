@@ -1,5 +1,7 @@
 import json
+import math
 from datetime import datetime, timedelta
+from typing import Any
 
 import pytz
 from sqlalchemy import func
@@ -30,6 +32,20 @@ logger = get_logger(__name__)
 
 # Global variable to track order sequence
 _order_sequence = 0
+
+
+def _finite_number(value: Any) -> float | None:
+    """Return value as a float, or None when it is not a finite number.
+
+    NaN compares false against every range check, so it would pass validation
+    as if it were in range, and infinity passes them too. Both are rejected
+    here instead. Any comes from the JSON request payload.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def generate_order_id():
@@ -114,12 +130,11 @@ def analyze_api_request(order_data):
 
         # Validate quantity
         if "quantity" in order_data:
-            try:
-                quantity = float(order_data["quantity"])
-                if quantity <= 0:
-                    issues.append("Quantity must be greater than 0")
-            except (ValueError, TypeError):
+            quantity = _finite_number(order_data["quantity"])
+            if quantity is None:
                 issues.append("Invalid quantity value")
+            elif quantity <= 0:
+                issues.append("Quantity must be greater than 0")
 
         # Validate exchange
         if "exchange" in order_data:
@@ -142,11 +157,15 @@ def analyze_api_request(order_data):
             issues.append(f"Invalid price type. Must be one of: {', '.join(VALID_PRICE_TYPES)}")
 
         # Validate price values
-        try:
-            price = float(order_data.get("price", DEFAULT_PRICE))
-            trigger_price = float(order_data.get("trigger_price", DEFAULT_TRIGGER_PRICE))
-            disclosed_qty = float(order_data.get("disclosed_quantity", DEFAULT_DISCLOSED_QUANTITY))
+        price = _finite_number(order_data.get("price", DEFAULT_PRICE))
+        trigger_price = _finite_number(order_data.get("trigger_price", DEFAULT_TRIGGER_PRICE))
+        disclosed_qty = _finite_number(
+            order_data.get("disclosed_quantity", DEFAULT_DISCLOSED_QUANTITY)
+        )
 
+        if price is None or trigger_price is None or disclosed_qty is None:
+            issues.append("Invalid numeric value for price, trigger_price, or disclosed_quantity")
+        else:
             if price < 0:
                 issues.append("Price cannot be negative")
             if trigger_price < 0:
@@ -159,9 +178,6 @@ def analyze_api_request(order_data):
                 issues.append("Price is required for LIMIT orders")
             if price_type in ["SL", "SL-M"] and trigger_price == 0:
                 issues.append("Trigger price is required for SL/SL-M orders")
-
-        except ValueError:
-            issues.append("Invalid numeric value for price, trigger_price, or disclosed_quantity")
 
         # Check for potential rate limit issues
         try:
@@ -210,18 +226,15 @@ def analyze_smart_order_request(order_data):
 
         # Validate quantity - Allow zero for smart orders since it's used for position checking
         if "quantity" in order_data:
-            try:
-                quantity = float(order_data["quantity"])
-                if quantity < 0:  # Only check for negative values
-                    issues.append("Quantity cannot be negative")
-            except (ValueError, TypeError):
+            quantity = _finite_number(order_data["quantity"])
+            if quantity is None:
                 issues.append("Invalid quantity value")
+            elif quantity < 0:  # Only check for negative values
+                issues.append("Quantity cannot be negative")
 
         # Validate position_size - Allow any number including zero for position management
         if "position_size" in order_data:
-            try:
-                float(order_data["position_size"])  # Just validate it's a valid number
-            except (ValueError, TypeError):
+            if _finite_number(order_data["position_size"]) is None:
                 issues.append("Invalid position size value")
 
         # Validate exchange
@@ -245,11 +258,15 @@ def analyze_smart_order_request(order_data):
             issues.append(f"Invalid price type. Must be one of: {', '.join(VALID_PRICE_TYPES)}")
 
         # Validate price values
-        try:
-            price = float(order_data.get("price", DEFAULT_PRICE))
-            trigger_price = float(order_data.get("trigger_price", DEFAULT_TRIGGER_PRICE))
-            disclosed_qty = float(order_data.get("disclosed_quantity", DEFAULT_DISCLOSED_QUANTITY))
+        price = _finite_number(order_data.get("price", DEFAULT_PRICE))
+        trigger_price = _finite_number(order_data.get("trigger_price", DEFAULT_TRIGGER_PRICE))
+        disclosed_qty = _finite_number(
+            order_data.get("disclosed_quantity", DEFAULT_DISCLOSED_QUANTITY)
+        )
 
+        if price is None or trigger_price is None or disclosed_qty is None:
+            issues.append("Invalid numeric value for price, trigger_price, or disclosed_quantity")
+        else:
             if price < 0:
                 issues.append("Price cannot be negative")
             if trigger_price < 0:
@@ -262,9 +279,6 @@ def analyze_smart_order_request(order_data):
                 issues.append("Price is required for LIMIT orders")
             if price_type in ["SL", "SL-M"] and trigger_price == 0:
                 issues.append("Trigger price is required for SL/SL-M orders")
-
-        except ValueError:
-            issues.append("Invalid numeric value for price, trigger_price, or disclosed_quantity")
 
         # Check for potential rate limit issues
         try:
@@ -456,17 +470,23 @@ def analyze_modify_order_request(order_data):
                 issues.append(f"Invalid price type. Must be one of: {', '.join(VALID_PRICE_TYPES)}")
 
         # Validate numeric fields
-        try:
-            # Validate quantity
-            if "quantity" in order_data:
-                quantity = float(order_data["quantity"])
-                if quantity <= 0:
-                    issues.append("Quantity must be greater than 0")
+        quantity = _finite_number(order_data["quantity"]) if "quantity" in order_data else None
+        price = _finite_number(order_data.get("price", "0"))
+        trigger_price = _finite_number(order_data.get("trigger_price", "0"))
+        disclosed_qty = _finite_number(order_data.get("disclosed_quantity", "0"))
 
-            # Validate price values
-            price = float(order_data.get("price", "0"))
-            trigger_price = float(order_data.get("trigger_price", "0"))
-            disclosed_qty = float(order_data.get("disclosed_quantity", "0"))
+        if (
+            price is None
+            or trigger_price is None
+            or disclosed_qty is None
+            or ("quantity" in order_data and quantity is None)
+        ):
+            issues.append(
+                "Invalid numeric value for price, trigger_price, quantity, or disclosed_quantity"
+            )
+        else:
+            if quantity is not None and quantity <= 0:
+                issues.append("Quantity must be greater than 0")
 
             if price < 0:
                 issues.append("Price cannot be negative")
@@ -480,11 +500,6 @@ def analyze_modify_order_request(order_data):
                 issues.append("Price is required for LIMIT orders")
             if order_data.get("pricetype") in ["SL", "SL-M"] and trigger_price == 0:
                 issues.append("Trigger price is required for SL/SL-M orders")
-
-        except ValueError:
-            issues.append(
-                "Invalid numeric value for price, trigger_price, quantity, or disclosed_quantity"
-            )
 
         # Check for potential rate limit issues
         try:
