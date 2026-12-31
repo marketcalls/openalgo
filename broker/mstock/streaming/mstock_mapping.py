@@ -25,26 +25,23 @@ class MstockExchangeMapper:
     UNVERIFIED_EXCHANGES = {"MCX"}
 
     @staticmethod
-    def get_exchange_type(exchange):
+    def get_exchange_type(exchange: str) -> int | None:
         """
         Convert exchange code to mstock-specific exchange type
 
         Args:
-            exchange (str): Exchange code (e.g., 'NSE', 'BSE')
+            exchange (str): Exchange code (e.g., 'NSE', 'BSE', 'CDS')
 
         Returns:
-            int: mstock-specific exchange type, defaulting to NSE Cash Market
+            int | None: mstock-specific exchange type, or None if unmapped
         """
         exchange_type = MstockExchangeMapper.EXCHANGE_TYPES.get(exchange)
 
         if exchange_type is None:
-            # Falling back to NSE would silently return the wrong instrument's
-            # data, so make it visible rather than failing quietly.
-            logger.warning(
-                f"Exchange '{exchange}' is not mapped for mStock streaming; "
-                f"falling back to NSE Cash Market (1)"
-            )
-            return 1
+            # Never fall back to NSE cash (1), which would stream a different
+            # instrument that happens to share the same token number.
+            logger.warning(f"Exchange '{exchange}' is not mapped for mStock streaming")
+            return None
 
         if exchange in MstockExchangeMapper.UNVERIFIED_EXCHANGES:
             logger.warning(

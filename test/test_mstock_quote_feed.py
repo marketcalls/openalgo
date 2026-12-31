@@ -140,3 +140,54 @@ def test_same_token_on_two_exchanges_is_subscribed_for_both(monkeypatch):
     nse, bse = (mod.MstockExchangeMapper.get_exchange_type(x) for x in ("NSE", "BSE"))
     assert sent == sorted([(nse, "1594"), (bse, "1594")])
     assert a.token_modes == {f"{nse}|1594": 2, f"{bse}|1594": 2}
+
+
+def test_cds_subscribes_with_currency_exchange_type_when_brexchange_is_nse(monkeypatch):
+    """Master contract stores CDS rows with brexchange='NSE'; lookup must use exchange."""
+    import broker.mstock.streaming.mstock_adapter as mod
+
+    monkeypatch.setattr(
+        mod.SymbolMapper,
+        "get_token_from_symbol",
+        lambda s, e: {"token": "7074", "brexchange": "NSE"},
+    )
+    a = MstockWebSocketAdapter()
+    a.ws_client = _FakeClient()
+    a.running = True
+    a._start_batch_timer = lambda: None
+
+    result = a.subscribe("USDINR01JAN27FUT", "CDS", 2)
+    assert result["status"] == "success"
+
+    a._process_batch_subscriptions()
+    sent = [(mode, pairs) for mode, pairs in a.ws_client.frames]
+    assert sent == [(2, [(13, "7074")])]
+    assert a.token_modes == {"13|7074": 2}
+
+
+def test_unmapped_exchange_is_refused_instead_of_falling_back_to_nse(monkeypatch):
+    """BCD is unmapped in mStock; refusing it prevents streaming NSE cash for the same token."""
+    import broker.mstock.streaming.mstock_adapter as mod
+
+    monkeypatch.setattr(
+        mod.SymbolMapper,
+        "get_token_from_symbol",
+        lambda s, e: {"token": "7074", "brexchange": "BSE"},
+    )
+    a = MstockWebSocketAdapter()
+    a.ws_client = _FakeClient()
+    a.running = True
+    a._start_batch_timer = lambda: None
+
+    result = a.subscribe("USDINR01JAN27FUT", "BCD", 2)
+    assert result["status"] == "error"
+    assert result["error_code"] == "UNSUPPORTED_EXCHANGE"
+    assert a.subscription_queue == []
+    assert a.subscriptions == {}
+
+
+def test_get_exchange_type_returns_none_for_unmapped_exchange():
+    from broker.mstock.streaming.mstock_mapping import MstockExchangeMapper
+
+    assert MstockExchangeMapper.get_exchange_type("CDS") == 13
+    assert MstockExchangeMapper.get_exchange_type("BCD") is None
