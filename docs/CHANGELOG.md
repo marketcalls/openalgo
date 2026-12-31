@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### Strategy Books, Chat Apps and Engines Release
 
-54 commits since 2.0.4.4, excluding automated frontend build commits and
+55 commits since 2.0.4.4, excluding automated frontend build commits and
 including this release. Full notes:
 [version-3.0.0.0-released.md](releases/version-3.0.0.0-released.md).
 Positions, Order Book and Trade Book name the strategy behind every row; the
@@ -95,7 +95,9 @@ migrations and brings the freeze limits and the holidays up to date.
 - Tests keep each file's rate limiter hits and module stores inside the file
   (#2751); the platform checks may take 40 minutes (#2978); tests no longer
   reach Nubra or a broker or depend on an expired contract (#2905, #2907,
-  #2927, #2933, #3005); and eval follow-ups (#2878).
+  #2927, #2933, #3005); eval follow-ups (#2878); and the Grok Build SDK,
+  Firstock GTT and Sandbox tests run on every system GitHub checks, with what
+  does not start on Windows yet kept as a known failure (#3012).
 
 ### Contributors
 

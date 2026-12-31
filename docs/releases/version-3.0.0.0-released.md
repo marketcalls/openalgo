@@ -4,7 +4,7 @@
 
 **This release shows which strategy holds each position, order and trade, in Live and in the Sandbox. Your bots now answer on Slack and Discord as well as Telegram and WhatsApp, each bot has one approval level for all its tools, and a usage page shows what your bots cost and who started the work. One button takes an AI engine through its setup, Grok Build joins the engines on Linux and Docker, and the assistant can draw a whole dashboard. Depth reaches 200 levels on Dhan and 30 on Upstox. A stop-loss exit is never sent twice, the Sandbox handles crypto contract sizes and fractions, and the live data of ten brokers now checks the broker's certificate before it sends your login.**
 
-This is the first release after 2.0.4.4, with 54 commits since that release, excluding automated frontend build commits and including this release. It builds on the v3 look of 2.0.4.4:
+This is the first release after 2.0.4.4, with 55 commits since that release, excluding automated frontend build commits and including this release. It builds on the v3 look of 2.0.4.4:
 - **Books:** Positions, Order Book and Trade Book name the strategy or the page behind every row, and filter by it. A strategy's Live and Sandbox figures are counted apart, and its position ends when you close it.
 - **Agent:** Slack and Discord, approval levels, usage meters, one-button engine setup, the Grok Build SDK engine, dashboards and Exa web search.
 - **Trading safety:** stop-loss exits, orders with an unclear answer at Paytm, IIFL Capital and CoinDCX, and the Sandbox's margin, stops and settlement.
