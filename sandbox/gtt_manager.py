@@ -1078,7 +1078,7 @@ def _fire_claimed_leg(leg, gtt, leg_id: int, execution_price) -> bool:
             f"Sandbox GTT {gtt.gtt_id} leg {leg.leg_number} triggered at "
             f"{execution_price}; order {orderid}"
         )
-        _publish_triggered(gtt, orderid)
+        _publish_triggered(gtt, orderid, order_payload)
         return True
 
     except Exception as e:
@@ -1137,7 +1137,7 @@ def _api_key_for(user_id: str) -> str:
         return ""
 
 
-def _publish_triggered(gtt: SandboxGTT, orderid) -> None:
+def _publish_triggered(gtt: SandboxGTT, orderid, order: dict) -> None:
     """Announce a fired GTT. A publish failure must not undo a placed order.
 
     request_data/response_data are populated because the log and alert
@@ -1150,6 +1150,7 @@ def _publish_triggered(gtt: SandboxGTT, orderid) -> None:
         from utils.event_bus import bus
 
         request_data = {
+            "user_id": gtt.user_id,
             "api_type": "gtttriggered",
             "trigger_id": gtt.gtt_id,
             "symbol": gtt.symbol,
@@ -1167,8 +1168,10 @@ def _publish_triggered(gtt: SandboxGTT, orderid) -> None:
             GTTTriggeredEvent(
                 mode="analyze",
                 api_type="gtttriggered",
+                strategy=order["strategy"],
                 symbol=gtt.symbol,
                 exchange=gtt.exchange,
+                product=order["product"],
                 trigger_id=gtt.gtt_id,
                 triggered_order_id=orderid or "",
                 request_data=request_data,

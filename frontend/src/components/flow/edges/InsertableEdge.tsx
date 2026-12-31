@@ -139,13 +139,15 @@ export function InsertableEdge({
   return (
     <>
       {/* Render path directly instead of BaseEdge for better control */}
+      {/* Colours sit in the inline style: index.css paints .react-flow__edge-path, which outranks
+          presentation attributes. A quiet line at rest, the accent when hovered or selected. */}
       <path
         d={edgePath}
         fill="none"
-        strokeWidth={isHovered || selected ? 3 : 2}
-        stroke={isHovered || selected ? '#3b82f6' : '#888888'}
         strokeDasharray={animated ? '5 5' : undefined}
         style={{
+          stroke: isHovered || selected ? 'var(--brand)' : 'var(--text-3)',
+          strokeWidth: isHovered || selected ? 3 : 2,
           animation: animated ? 'dashdraw 0.5s linear infinite' : undefined,
         }}
         className="react-flow__edge-path"
@@ -165,13 +167,19 @@ export function InsertableEdge({
               <button
                 type="button"
                 className={cn(
-                  'flex h-5 w-5 items-center justify-center rounded-full border bg-background shadow-sm transition-all',
-                  'hover:scale-110 hover:border-primary hover:bg-primary hover:text-primary-foreground',
+                  // A 24 disc; a coarse pointer gets a 44 hit area around it.
+                  'relative flex size-6 items-center justify-center rounded-full border border-brand bg-surface text-brand',
+                  'transition-[opacity,scale,background-color,color] duration-120 ease-out motion-reduce:transition-none',
+                  'hover:bg-brand hover:text-on-brand data-[state=open]:bg-brand data-[state=open]:text-on-brand',
+                  'focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2',
+                  'pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 pointer-coarse:after:content-[""]',
                   isHovered || menuOpen ? 'opacity-100 scale-100' : 'opacity-0 scale-75',
+                  // Tab reaches the button even while it is hidden, so focus shows it.
+                  'focus-visible:scale-100 focus-visible:opacity-100',
                   selected && 'opacity-100 scale-100'
                 )}
               >
-                <Plus className="h-3 w-3" />
+                <Plus className="size-3.5" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="center" className="w-48">

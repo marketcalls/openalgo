@@ -49,8 +49,8 @@ export const MAX_ATTACHMENT_BYTES = 4_000_000
 /** Decoded bytes across one turn. */
 export const MAX_TOTAL_BYTES = 8_000_000
 
-/** What a file is, for an icon and for the vision question. */
-export type AttachmentKind = 'image' | 'text'
+/** What a file is, for an icon and for whether the model can read it. */
+export type AttachmentKind = 'image' | 'pdf' | 'text'
 
 /** One file the operator has attached but not yet sent. */
 export interface AgentAttachment {
@@ -92,8 +92,9 @@ export interface AttachmentPayload {
  * Media types the server has a rule for.
  *
  * Anything else is dropped from the request rather than sent, for the reason
- * in the module docstring. Mirrors `_IMAGE_SIGNATURES` and
- * `_TEXT_DECLARATIONS` in `services/agent/attachments.py`.
+ * in the module docstring. Mirrors `_IMAGE_SIGNATURES`, `MIME_PDF`, `_TEXT_DECLARATIONS`,
+ * `_ZIP_DECLARATIONS` and `_DOCUMENT_ALIASES` in
+ * `services/agent/attachments.py`.
  */
 const DECLARABLE: ReadonlySet<string> = new Set([
   'image/png',
@@ -102,6 +103,8 @@ const DECLARABLE: ReadonlySet<string> = new Set([
   'image/pjpeg',
   'image/gif',
   'image/webp',
+  'application/pdf',
+  'application/x-pdf',
   'text/plain',
   'text/csv',
   'text/markdown',
@@ -114,6 +117,14 @@ const DECLARABLE: ReadonlySet<string> = new Set([
   'application/x-ndjson',
   'application/xml',
   'application/csv',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-word.document.macroenabled.12',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel.sheet.macroenabled.12',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/x-zip',
 ])
 
 /**
@@ -123,7 +134,8 @@ const DECLARABLE: ReadonlySet<string> = new Set([
  * a file can always be dragged in past it, which is why the server sniffs.
  */
 export const ATTACHMENT_ACCEPT =
-  'image/png,image/jpeg,image/gif,image/webp,.txt,.csv,.tsv,.md,.json,.py,.xml,.html,.log'
+  'image/png,image/jpeg,image/gif,image/webp,.pdf,.txt,.csv,.tsv,.md,.json,.py,.xml,.html,' +
+  '.log,.docx,.docm,.xlsx,.xlsm,.zip'
 
 /**
  * Base64 prefixes of the image signatures the server accepts.
@@ -134,6 +146,20 @@ export const ATTACHMENT_ACCEPT =
  * means a screenshot pasted with no declared type still shows itself.
  */
 const IMAGE_BASE64_PREFIXES = ['iVBORw0KGgo', '/9j/', 'R0lGODdh', 'R0lGODlh', 'UklGR']
+
+/** `%PDF-`, base64-encoded. */
+const PDF_BASE64_PREFIX = 'JVBERi0'
+
+/**
+ * What a file is, read from its encoded bytes as the thumbnail is.
+ *
+ * @param encoded - The file's base64, without the data URL's header.
+ * @returns The kind the server will sniff for the common cases.
+ */
+function kindOfEncoded(encoded: string): AttachmentKind {
+  if (IMAGE_BASE64_PREFIXES.some((prefix) => encoded.startsWith(prefix))) return 'image'
+  return encoded.startsWith(PDF_BASE64_PREFIX) ? 'pdf' : 'text'
+}
 
 let attachmentSeq = 0
 
@@ -232,7 +258,7 @@ export function readAttachment(file: File): Promise<AgentAttachment> {
       resolve({
         id: `attachment-${attachmentSeq}`,
         name: labelOf(file.name),
-        kind: IMAGE_BASE64_PREFIXES.some((prefix) => encoded.startsWith(prefix)) ? 'image' : 'text',
+        kind: kindOfEncoded(encoded),
         mime,
         size: file.size,
         dataUrl,

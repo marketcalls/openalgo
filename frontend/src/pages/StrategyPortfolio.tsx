@@ -1,14 +1,4 @@
-import {
-  ArrowLeft,
-  Briefcase,
-  ChevronDown,
-  FlaskConical,
-  Play,
-  Radio,
-  Trash2,
-  Wifi,
-  WifiOff,
-} from 'lucide-react'
+import { ArrowLeft, Briefcase, ChevronDown, FlaskConical, Play, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiClient } from '@/api/client'
@@ -19,6 +9,15 @@ import {
   type Watchlist,
 } from '@/api/strategy-portfolio'
 import {
+  CODE_TAG,
+  DIVIDE_RULE,
+  FEED_TAG,
+  MICRO_LABEL,
+  PHONE_SHEET,
+  RULE,
+  SHEET_BUTTON,
+} from '@/components/strategy-builder/tags'
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -28,7 +27,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/page-loader'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMarketData } from '@/hooks/useMarketData'
 import { isLegClosed } from '@/lib/strategyMath'
@@ -152,14 +153,14 @@ function useFlashOnChange(value: number | undefined): 'up' | 'down' | null {
 function PriceCell({ value }: { value: number | undefined }) {
   const flash = useFlashOnChange(value)
   if (value === undefined) {
-    return <span className="text-muted-foreground">—</span>
+    return <span className="text-text-3">--</span>
   }
+  // A tick cue, not money: the flash is a raised ground, never green or red.
   return (
     <span
       className={cn(
-        'inline-block rounded px-1.5 py-0.5 tabular-nums transition-colors duration-300',
-        flash === 'up' && 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
-        flash === 'down' && 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+        'inline-block rounded-sm px-1 font-mono tabular-nums transition-colors duration-300',
+        flash && 'bg-raised'
       )}
     >
       ₹{value.toFixed(2)}
@@ -176,21 +177,182 @@ function PnlCell({
   showDash?: boolean
 }) {
   const flash = useFlashOnChange(showDash ? undefined : value)
-  if (showDash) return <span className="text-muted-foreground">—</span>
+  if (showDash) return <span className="text-text-3">--</span>
   return (
     <span
       className={cn(
-        'inline-block rounded px-1.5 py-0.5 font-semibold tabular-nums transition-colors duration-300',
-        value > 0 && 'text-emerald-600 dark:text-emerald-400',
-        value < 0 && 'text-rose-600 dark:text-rose-400',
-        flash === 'up' && 'bg-emerald-500/20',
-        flash === 'down' && 'bg-rose-500/20'
+        'inline-block rounded-sm px-1 font-mono tabular-nums transition-colors duration-300',
+        value > 0 && 'text-profit',
+        value < 0 && 'text-loss',
+        flash && 'bg-raised'
       )}
     >
       {`${value >= 0 ? '+' : '-'}₹${Math.abs(value).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`}
     </span>
   )
 }
+
+/**
+ * The status pill draws no ground, so its pill radius only clips the word's
+ * last letter (the "l" of "partial"); square corners show the word whole.
+ */
+const STATUS_UNCLIPPED = 'rounded-none'
+
+/** A leg's status: Open, Closed, or Expired once its contract has lapsed. */
+function LegStatus({ isClosed, legExpired }: { isClosed: boolean; legExpired: boolean }) {
+  return (
+    <Badge
+      variant={isClosed ? 'status-done' : legExpired ? 'status-off' : 'status-working'}
+      title={legExpired ? 'Contract has expired: live quote unavailable' : undefined}
+      className={STATUS_UNCLIPPED}
+    >
+      {isClosed ? 'Closed' : legExpired ? 'Expired' : 'Open'}
+    </Badge>
+  )
+}
+
+interface LegRowProps {
+  leg: PortfolioLeg
+  currentLtp: number | undefined
+}
+
+/** One leg below 768: symbol, side and P&L; then Qty and Entry; then Current, Exit and status. */
+function LegListItem({ leg, currentLtp }: LegRowProps) {
+  const isClosed = isLegClosed(leg)
+  const legExpired = !isClosed && isExpired(leg, new Date())
+  const qty = leg.lots * leg.lotSize
+  const pnl = legPnl(leg, currentLtp)
+  return (
+    <li className="flex flex-col gap-1 py-2 pr-4 pl-11 text-xs text-text-3">
+      <div className="flex items-start justify-between gap-3">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span
+            className={cn(
+              'min-w-0 font-mono text-sm text-foreground [overflow-wrap:anywhere]',
+              isClosed && 'text-text-3 line-through'
+            )}
+          >
+            {leg.symbol || describeLeg(leg)}
+          </span>
+          <Badge variant={leg.side === 'BUY' ? 'buy' : 'sell'} className="font-mono">
+            {leg.side}
+          </Badge>
+        </span>
+        <span className="shrink-0 text-sm">
+          <PnlCell value={pnl} showDash={pnl === 0 && !isClosed && currentLtp === undefined} />
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-x-4">
+        <span>
+          Qty <span className="font-mono text-foreground tabular-nums">{qty}</span>{' '}
+          <span className="font-mono text-xs">
+            ({leg.lots}×{leg.lotSize})
+          </span>
+        </span>
+        <span>
+          Entry{' '}
+          <span className="font-mono text-foreground tabular-nums">₹{leg.price.toFixed(2)}</span>
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex flex-wrap gap-x-4">
+          <span>
+            Current{' '}
+            {isClosed ? (
+              <span className="font-mono">--</span>
+            ) : (
+              <span className="text-foreground">
+                <PriceCell value={currentLtp} />
+              </span>
+            )}
+          </span>
+          <span>
+            Exit{' '}
+            <span className={cn('font-mono tabular-nums', isClosed && 'text-foreground')}>
+              {isClosed ? `₹${(leg.exitPrice ?? 0).toFixed(2)}` : '--'}
+            </span>
+          </span>
+        </span>
+        <LegStatus isClosed={isClosed} legExpired={legExpired} />
+      </div>
+    </li>
+  )
+}
+
+/** One leg from 768: the expanded table's row, expiry inline after the symbol. */
+function LegTableRow({ leg, currentLtp }: LegRowProps) {
+  const isClosed = isLegClosed(leg)
+  const legExpired = !isClosed && isExpired(leg, new Date())
+  const qty = leg.lots * leg.lotSize
+  const pnl = legPnl(leg, currentLtp)
+  return (
+    <tr>
+      <td className="py-2 pr-3 pl-4 md:pl-6">
+        <div className="flex flex-wrap items-baseline gap-x-1.5">
+          <span
+            className={cn(
+              'min-w-0 font-mono text-sm [overflow-wrap:anywhere]',
+              isClosed && 'text-text-3 line-through'
+            )}
+          >
+            {leg.symbol || describeLeg(leg)}
+          </span>
+          <span className="font-mono text-xs leading-4 text-text-3">{leg.expiry}</span>
+        </div>
+      </td>
+      <td className="px-3 py-2">
+        <Badge variant={leg.side === 'BUY' ? 'buy' : 'sell'} className="font-mono">
+          {leg.side}
+        </Badge>
+      </td>
+      <td className="px-3 py-2 text-right font-mono tabular-nums">
+        {qty}
+        <span className="ml-1 text-xs text-text-3">
+          ({leg.lots}×{leg.lotSize})
+        </span>
+      </td>
+      <td className="px-3 py-2 text-right font-mono tabular-nums">₹{leg.price.toFixed(2)}</td>
+      <td className="px-3 py-2 text-right">
+        {isClosed ? <span className="text-text-3">--</span> : <PriceCell value={currentLtp} />}
+      </td>
+      <td className={cn('px-3 py-2 text-right font-mono tabular-nums', !isClosed && 'text-text-3')}>
+        {isClosed ? `₹${(leg.exitPrice ?? 0).toFixed(2)}` : '--'}
+      </td>
+      <td className="px-3 py-2 text-right">
+        <PnlCell value={pnl} showDash={pnl === 0 && !isClosed && currentLtp === undefined} />
+      </td>
+      <td className="py-2 pr-4 pl-3 md:pr-6">
+        <LegStatus isClosed={isClosed} legExpired={legExpired} />
+      </td>
+    </tr>
+  )
+}
+
+const TH =
+  'h-8 px-3 text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-text-3 uppercase'
+
+/**
+ * One strategy row, under column headings from 1024.
+ * - Below 1024: the name and its tags beside the P&L, the status under the
+ *   P&L, then View and Delete.
+ * - 1024 to 1279: one line of Strategy, Status, P&L and the actions, with the
+ *   Updated and legs text as a line under the name.
+ * - 1280 up: Updated and Legs take columns of their own.
+ * Fixed column widths keep the headings over their figures in every row.
+ */
+const ROW_GRID =
+  'grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 md:px-6 lg:grid-cols-[16px_minmax(0,1fr)_104px_112px_120px] lg:gap-y-0 xl:grid-cols-[16px_minmax(0,1fr)_176px_200px_104px_112px_120px]'
+
+/** Expanded leg table column widths: narrower to 1279, the full widths from 1280. */
+const LEG_COL = {
+  side: 'w-[88px] xl:w-24',
+  qty: 'w-24 xl:w-28',
+  entry: 'w-24 xl:w-28',
+  current: 'w-[104px] xl:w-30',
+  exit: 'w-24 xl:w-28',
+  pnl: 'w-24 xl:w-28',
+  status: 'w-[88px] xl:w-24',
+} as const
 
 function legCount(entry: PortfolioEntry): { long: number; short: number } {
   let long = 0
@@ -419,85 +581,72 @@ export default function StrategyPortfolio() {
 
   const tabConfig: Record<
     Watchlist,
-    { label: string; icon: typeof Briefcase; accent: string; items: PortfolioEntry[] }
+    { label: string; icon: typeof Briefcase; items: PortfolioEntry[] }
   > = {
     mytrades: {
       label: 'MyTrades',
       icon: Briefcase,
-      accent: 'text-amber-600 dark:text-amber-400',
       items: myTrades,
     },
     simulation: {
       label: 'Simulation',
       icon: FlaskConical,
-      accent: 'text-violet-600 dark:text-violet-400',
       items: simulation,
     },
   }
 
   return (
-    <div className="space-y-4 py-6">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate('/strategybuilder')}
-            className="mt-1"
-          >
-            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-            Back
-          </Button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold">Strategy Portfolio</h1>
-              {streamingState === 'streaming' && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                  <span className="relative flex h-1.5 w-1.5">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  </span>
-                  Live
-                </span>
-              )}
-              {streamingState === 'paused' && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                  <Radio className="h-2.5 w-2.5" />
-                  Paused
-                </span>
-              )}
-              {streamingState === 'fallback' && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
-                  <Wifi className="h-2.5 w-2.5" />
-                  Polling
-                </span>
-              )}
-              {streamingState === 'connecting' && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  <WifiOff className="h-2.5 w-2.5" />
-                  Connecting
-                </span>
-              )}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Saved strategies across your two watchlists.
-            </p>
-          </div>
-        </div>
+    <div data-page-flush className="flex min-w-0 max-w-full flex-col">
+      {/* The top bar carries the page name; the heading stays for assistive tech. */}
+      <h1 className="sr-only">Strategy Portfolio</h1>
+
+      <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-2 py-1.5 [--tw-border-style:var(--rule-style)] md:px-4">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => navigate('/strategybuilder')}
+          className="max-md:h-11"
+        >
+          <ArrowLeft />
+          Back
+        </Button>
+        <p className="min-w-0 flex-1 text-sm text-text-2">
+          Saved strategies across your two watchlists.
+        </p>
+        {streamingState === 'streaming' && (
+          <span className={FEED_TAG}>
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-profit" />
+            Live
+          </span>
+        )}
+        {streamingState === 'paused' && (
+          <span className={FEED_TAG}>
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+            Paused
+          </span>
+        )}
+        {streamingState === 'fallback' && (
+          <span className={FEED_TAG}>
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-text-3" />
+            Polling
+          </span>
+        )}
+        {streamingState === 'connecting' && (
+          <span className={FEED_TAG}>
+            <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-text-3" />
+            Connecting
+          </span>
+        )}
       </div>
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as Watchlist)}>
-        <TabsList className="grid w-full max-w-md grid-cols-2">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as Watchlist)} className="gap-0">
+        <TabsList className="w-full justify-start px-2 md:px-4">
           {(Object.keys(tabConfig) as Watchlist[]).map((key) => {
             const cfg = tabConfig[key]
-            const Icon = cfg.icon
             return (
-              <TabsTrigger key={key} value={key} className="gap-2">
-                <Icon className={cn('h-3.5 w-3.5', tab === key && cfg.accent)} />
+              <TabsTrigger key={key} value={key} className="flex-none gap-2 max-md:h-11">
                 {cfg.label}
-                <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold">
-                  {cfg.items.length}
-                </span>
+                <Badge variant="count">{cfg.items.length}</Badge>
               </TabsTrigger>
             )
           })}
@@ -506,79 +655,99 @@ export default function StrategyPortfolio() {
         {(Object.keys(tabConfig) as Watchlist[]).map((key) => {
           const cfg = tabConfig[key]
           return (
-            <TabsContent key={key} value={key} className="pt-4">
+            <TabsContent key={key} value={key} className="min-w-0">
               {isLoading ? (
-                <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
+                <div className="flex h-40 items-center justify-center gap-2 text-sm text-text-2">
+                  <Spinner />
                   Loading…
                 </div>
               ) : cfg.items.length === 0 ? (
-                <div className="flex h-40 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed text-sm text-muted-foreground">
-                  <cfg.icon className="h-6 w-6 opacity-40" />
-                  <p>No strategies in {cfg.label} yet.</p>
-                  <Button variant="outline" size="sm" onClick={() => navigate('/strategybuilder')}>
-                    Open Strategy Builder
-                  </Button>
+                <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+                  <cfg.icon className="size-6 text-text-3" />
+                  <p className="pt-3 text-sm leading-5 font-medium text-foreground">
+                    No strategies in {cfg.label} yet.
+                  </p>
+                  <div className="flex pt-4">
+                    <Button
+                      variant="outline"
+                      className="max-md:h-11"
+                      onClick={() => navigate('/strategybuilder')}
+                    >
+                      Open Strategy Builder
+                    </Button>
+                  </div>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {(() => {
-                    // Cumulative P&L across every strategy in this watchlist.
-                    let cum = 0
-                    for (const e of cfg.items) cum += getEntryMetrics(e).pnl
-                    const tone =
-                      cum > 0
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : cum < 0
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-muted-foreground'
-                    const sign = cum > 0 ? '+' : cum < 0 ? '-' : ''
-                    return (
-                      <div className="flex items-center justify-between gap-3 rounded-md border bg-card px-4 py-2.5 text-xs">
-                        <span className="font-medium text-muted-foreground">
-                          Cumulative P&amp;L · {cfg.label}
-                        </span>
-                        <span className={cn('text-base font-bold tabular-nums', tone)}>
-                          {sign}₹
-                          {Math.abs(cum).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                        </span>
-                      </div>
-                    )
-                  })()}
-                  {/* Expand/Collapse toolbar. Matches the "EXPAND ALL / COLLAPSE ALL"
-                      pattern from the reference UI. */}
-                  <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/40 px-4 py-2 text-xs">
-                    <span className="font-medium text-muted-foreground">
-                      {cfg.items.length} strateg{cfg.items.length === 1 ? 'y' : 'ies'}
-                    </span>
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-line px-4 py-3 [--tw-border-style:var(--rule-style)] md:px-6">
+                    {(() => {
+                      // Cumulative P&L across every strategy in this watchlist.
+                      let cum = 0
+                      for (const e of cfg.items) cum += getEntryMetrics(e).pnl
+                      const tone = cum > 0 ? 'text-profit' : cum < 0 ? 'text-loss' : 'text-text-2'
+                      const sign = cum > 0 ? '+' : cum < 0 ? '-' : ''
+                      return (
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <span className={MICRO_LABEL}>Cumulative P&amp;L · {cfg.label}</span>
+                          <span
+                            className={cn(
+                              'font-mono text-2xl leading-8 font-medium tabular-nums',
+                              tone
+                            )}
+                          >
+                            {sign}₹
+                            {Math.abs(cum).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                          </span>
+                        </div>
+                      )
+                    })()}
+                    <div className="flex items-center gap-1">
+                      <span className="pr-2 text-sm text-text-2">
+                        {cfg.items.length} strateg{cfg.items.length === 1 ? 'y' : 'ies'}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="max-md:h-11"
                         onClick={() => expandAll(cfg.items)}
-                        className="font-semibold uppercase tracking-wide text-primary hover:underline"
                       >
                         Expand All
-                      </button>
-                      <span className="text-muted-foreground/60">·</span>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="max-md:h-11"
                         onClick={() => collapseAll(cfg.items)}
-                        className="font-semibold uppercase tracking-wide text-muted-foreground hover:underline"
                       >
                         Collapse All
-                      </button>
+                      </Button>
                     </div>
                   </div>
 
-                  <ul className="space-y-3">
+                  <div
+                    aria-hidden="true"
+                    className={cn(ROW_GRID, 'hidden h-8 border-b lg:grid', RULE)}
+                  >
+                    <span />
+                    <span className={MICRO_LABEL}>Strategy</span>
+                    <span className={cn(MICRO_LABEL, 'hidden xl:block')}>Updated</span>
+                    <span className={cn(MICRO_LABEL, 'hidden xl:block')}>Legs</span>
+                    <span className={MICRO_LABEL}>Status</span>
+                    <span className={cn(MICRO_LABEL, 'text-right')}>P&amp;L</span>
+                    <span />
+                  </div>
+
+                  <ul>
                     {cfg.items.map((entry) => {
                       const counts = legCount(entry)
                       const expanded = expandedIds.has(entry.id)
                       const { pnl, status } = getEntryMetrics(entry)
                       const pnlKnown = Object.keys(pricesBySymbol).length > 0 || status === 'closed'
+                      const legsLine = `${entry.legs.length} leg${entry.legs.length === 1 ? '' : 's'}${counts.long > 0 ? ` · ${counts.long} long` : ''}${counts.short > 0 ? ` · ${counts.short} short` : ''}`
                       return (
                         <li
                           key={entry.id}
-                          className="overflow-hidden rounded-lg border bg-card transition-shadow hover:shadow-md"
+                          className="border-b border-line [--tw-border-style:var(--rule-style)]"
                         >
                           {/* Clickable summary row — plain div so the inner action
                               buttons (Open, Delete) remain real <button>s. Accessibility
@@ -595,207 +764,160 @@ export default function StrategyPortfolio() {
                               }
                             }}
                             aria-expanded={expanded}
-                            className="flex flex-wrap items-start gap-3 p-4 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className={cn(
+                              ROW_GRID,
+                              'cursor-pointer py-3 text-left outline-none hover:bg-raised/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring lg:min-h-13 lg:py-1.5 xl:min-h-12 xl:py-2'
+                            )}
                           >
                             <ChevronDown
                               className={cn(
-                                'mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform',
+                                'col-start-1 row-start-1 size-4 shrink-0 text-text-3 transition-transform max-lg:row-span-2',
                                 expanded && 'rotate-180'
                               )}
                             />
-                            <div className="flex min-w-0 flex-1 flex-col gap-1">
-                              <div className="flex items-center gap-2">
-                                <span className="truncate text-base font-semibold">
+                            <div className="col-start-2 row-start-1 flex min-w-0 flex-col gap-0.5 max-lg:row-span-2">
+                              {/* The name is never cut short: it wraps, and on a phone
+                                  it has the line to itself with the tags under it. */}
+                              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="min-w-0 text-sm leading-5 font-medium text-foreground [overflow-wrap:anywhere] max-md:basis-full">
                                   {entry.name}
                                 </span>
-                                <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase">
-                                  {entry.underlying}
-                                </span>
-                                <span className="text-[11px] text-muted-foreground">
+                                <span className={CODE_TAG}>{entry.underlying}</span>
+                                <span className="font-mono text-xs text-text-3">
                                   {entry.exchange}
                                 </span>
                               </div>
-                              <p className="text-[11px] text-muted-foreground">
-                                Updated {formatDate(entry.updated_at)} · {entry.legs.length} leg
-                                {entry.legs.length === 1 ? '' : 's'}
-                                {counts.long > 0 && ` · ${counts.long} long`}
-                                {counts.short > 0 && ` · ${counts.short} short`}
+                              <p className="text-xs leading-4 text-text-3 xl:hidden">
+                                Updated {formatDate(entry.updated_at)} · {legsLine}
                               </p>
                             </div>
+                            <span className="hidden text-sm text-text-2 xl:col-start-3 xl:row-start-1 xl:block">
+                              {/* The column heading is hidden from assistive technology. */}
+                              <span className="sr-only">Updated </span>
+                              {formatDate(entry.updated_at)}
+                            </span>
+                            <span className="hidden text-sm text-text-2 xl:col-start-4 xl:row-start-1 xl:block">
+                              {legsLine}
+                            </span>
 
                             {/* Status pill + Current P&L — visible even when collapsed. */}
-                            <div className="flex items-center gap-3 pr-1">
-                              <span
-                                title={
-                                  status === 'open'
-                                    ? 'All legs open'
-                                    : status === 'partial'
-                                      ? 'Partially closed — some legs still open'
-                                      : 'All legs closed'
-                                }
-                                className={cn(
-                                  'rounded px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-                                  status === 'open' &&
-                                    'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
-                                  status === 'partial' &&
-                                    'bg-amber-500/15 text-amber-700 dark:text-amber-400',
-                                  status === 'closed' &&
-                                    'bg-rose-500/15 text-rose-700 dark:text-rose-400'
-                                )}
-                              >
-                                {status}
-                              </span>
-                              <span
-                                className={cn(
-                                  'min-w-[80px] text-right text-sm font-semibold tabular-nums',
-                                  pnl > 0 && 'text-emerald-600 dark:text-emerald-400',
-                                  pnl < 0 && 'text-rose-600 dark:text-rose-400',
-                                  pnl === 0 && 'text-muted-foreground'
-                                )}
-                              >
-                                {pnlKnown
-                                  ? `${pnl >= 0 ? '+' : '-'}₹${Math.abs(pnl).toLocaleString(
-                                      'en-IN',
-                                      {
-                                        maximumFractionDigits: 0,
-                                      }
-                                    )}`
-                                  : '—'}
-                              </span>
-                            </div>
+                            <Badge
+                              variant={
+                                status === 'open'
+                                  ? 'status-working'
+                                  : status === 'partial'
+                                    ? 'status-unknown'
+                                    : 'status-done'
+                              }
+                              title={
+                                status === 'open'
+                                  ? 'All legs open'
+                                  : status === 'partial'
+                                    ? 'Partially closed: some legs still open'
+                                    : 'All legs closed'
+                              }
+                              className={cn(
+                                STATUS_UNCLIPPED,
+                                'col-start-3 row-start-2 justify-self-end lg:col-start-3 lg:row-start-1 lg:justify-self-start xl:col-start-5'
+                              )}
+                            >
+                              {status}
+                            </Badge>
+                            <span
+                              className={cn(
+                                'col-start-3 row-start-1 text-right font-mono text-sm font-medium tabular-nums lg:col-start-4 xl:col-start-6',
+                                pnl > 0 && 'text-profit',
+                                pnl < 0 && 'text-loss',
+                                pnl === 0 && 'text-text-2'
+                              )}
+                            >
+                              {pnlKnown
+                                ? `${pnl >= 0 ? '+' : '-'}₹${Math.abs(pnl).toLocaleString('en-IN', {
+                                    maximumFractionDigits: 0,
+                                  })}`
+                                : '--'}
+                            </span>
 
-                            <div className="flex items-center gap-2">
+                            <div className="col-span-2 col-start-2 row-start-3 flex items-center justify-end gap-1 lg:col-span-1 lg:col-start-5 lg:row-start-1 xl:col-start-7">
                               <Button
+                                variant="secondary"
                                 size="sm"
-                                className="h-8 text-xs"
+                                className="max-md:h-11"
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   openInBuilder(entry)
                                 }}
                               >
-                                <Play className="mr-1 h-3 w-3" />
+                                <Play />
                                 View
                               </Button>
                               <Button
-                                size="icon"
+                                size="icon-sm"
                                 variant="ghost"
-                                className="h-8 w-8 text-rose-500 hover:bg-rose-500/10 hover:text-rose-600"
+                                className="text-loss hover:text-loss max-md:size-11"
                                 aria-label="Delete"
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   setPendingDelete(entry)
                                 }}
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <Trash2 />
                               </Button>
                             </div>
                           </div>
 
                           {expanded && (
-                            <div className="border-t">
-                              <table className="w-full text-xs">
-                                <thead className="bg-muted/40 text-muted-foreground">
-                                  <tr>
-                                    <th className="px-4 py-2 text-left font-medium">Ticker</th>
-                                    <th className="px-3 py-2 text-left font-medium">Trade Type</th>
-                                    <th className="px-3 py-2 text-right font-medium">Qty</th>
-                                    <th className="px-3 py-2 text-right font-medium">
-                                      Entry Price
-                                    </th>
-                                    <th className="px-3 py-2 text-right font-medium">
-                                      Current Price
-                                    </th>
-                                    <th className="px-3 py-2 text-right font-medium">Exit Price</th>
-                                    <th className="px-3 py-2 text-right font-medium">P&amp;L</th>
-                                    <th className="px-3 py-2 text-center font-medium">Status</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y">
-                                  {entry.legs.map((leg, i) => {
-                                    const isClosed = isLegClosed(leg)
-                                    const legExpired = !isClosed && isExpired(leg, new Date())
-                                    const currentLtp = pricesBySymbol[leg.symbol]
-                                    const qty = leg.lots * leg.lotSize
-                                    const pnl = legPnl(leg, currentLtp)
-                                    return (
-                                      <tr key={i} className={cn(isClosed && 'bg-rose-500/5')}>
-                                        <td className="px-4 py-2 font-medium">
-                                          <div className="flex flex-col">
-                                            <span
-                                              className={cn(
-                                                isClosed && 'line-through text-muted-foreground'
-                                              )}
-                                            >
-                                              {leg.symbol || describeLeg(leg)}
-                                            </span>
-                                            <span className="text-[10px] text-muted-foreground">
-                                              {leg.expiry}
-                                            </span>
-                                          </div>
-                                        </td>
-                                        <td className="px-3 py-2">
-                                          <span
-                                            className={cn(
-                                              'inline-flex items-center justify-center rounded px-2 py-0.5 text-[10px] font-semibold uppercase',
-                                              leg.side === 'BUY'
-                                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
-                                            )}
-                                          >
-                                            {leg.side}
-                                          </span>
-                                        </td>
-                                        <td className="px-3 py-2 text-right tabular-nums">
-                                          {qty}
-                                          <span className="ml-1 text-[10px] text-muted-foreground">
-                                            ({leg.lots}×{leg.lotSize})
-                                          </span>
-                                        </td>
-                                        <td className="px-3 py-2 text-right tabular-nums">
-                                          ₹{leg.price.toFixed(2)}
-                                        </td>
-                                        <td className="px-3 py-2 text-right">
-                                          {isClosed ? (
-                                            <span className="text-muted-foreground">—</span>
-                                          ) : (
-                                            <PriceCell value={currentLtp} />
-                                          )}
-                                        </td>
-                                        <td className="px-3 py-2 text-right tabular-nums">
-                                          {isClosed ? `₹${(leg.exitPrice ?? 0).toFixed(2)}` : '—'}
-                                        </td>
-                                        <td className="px-3 py-2 text-right">
-                                          <PnlCell
-                                            value={pnl}
-                                            showDash={
-                                              pnl === 0 && !isClosed && currentLtp === undefined
-                                            }
-                                          />
-                                        </td>
-                                        <td className="px-3 py-2 text-center">
-                                          <span
-                                            className={cn(
-                                              'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase',
-                                              isClosed
-                                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
-                                                : legExpired
-                                                  ? 'bg-muted text-muted-foreground'
-                                                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                            )}
-                                            title={
-                                              legExpired
-                                                ? 'Contract has expired — live quote unavailable'
-                                                : undefined
-                                            }
-                                          >
-                                            {isClosed ? 'Closed' : legExpired ? 'Expired' : 'Open'}
-                                          </span>
-                                        </td>
-                                      </tr>
-                                    )
-                                  })}
-                                </tbody>
-                              </table>
+                            <div className={cn('border-t bg-canvas', RULE)}>
+                              {/* Phone: each leg is three short lines, so nothing scrolls sideways. */}
+                              <ul className={cn('divide-y md:hidden', DIVIDE_RULE)}>
+                                {entry.legs.map((leg, i) => (
+                                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a saved strategy's legs are shown in saved order, never reordered or filtered, and the rows hold no state; legs saved before ids existed have none, so the leg's place is its identity
+                                  <LegListItem
+                                    key={i}
+                                    leg={leg}
+                                    currentLtp={pricesBySymbol[leg.symbol]}
+                                  />
+                                ))}
+                              </ul>
+
+                              <div className="overflow-x-auto max-md:hidden">
+                                <table className="w-full min-w-[944px] table-fixed text-sm xl:min-w-[1040px]">
+                                  <thead>
+                                    <tr className={cn('border-b', RULE)}>
+                                      <th className={cn(TH, 'pl-4 text-left md:pl-6')}>Ticker</th>
+                                      <th className={cn(TH, LEG_COL.side, 'text-left')}>
+                                        Trade Type
+                                      </th>
+                                      <th className={cn(TH, LEG_COL.qty, 'text-right')}>Qty</th>
+                                      <th className={cn(TH, LEG_COL.entry, 'text-right')}>
+                                        Entry Price
+                                      </th>
+                                      <th className={cn(TH, LEG_COL.current, 'text-right')}>
+                                        Current Price
+                                      </th>
+                                      <th className={cn(TH, LEG_COL.exit, 'text-right')}>
+                                        Exit Price
+                                      </th>
+                                      <th className={cn(TH, LEG_COL.pnl, 'text-right')}>P&amp;L</th>
+                                      <th
+                                        className={cn(TH, LEG_COL.status, 'pr-4 text-left md:pr-6')}
+                                      >
+                                        Status
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className={cn('divide-y', DIVIDE_RULE)}>
+                                    {entry.legs.map((leg, i) => (
+                                      // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a saved strategy's legs are shown in saved order, never reordered or filtered, and the rows hold no state; legs saved before ids existed have none, so the leg's place is its identity
+                                      <LegTableRow
+                                        key={i}
+                                        leg={leg}
+                                        currentLtp={pricesBySymbol[leg.symbol]}
+                                      />
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
                             </div>
                           )}
                         </li>
@@ -815,7 +937,7 @@ export default function StrategyPortfolio() {
           if (!open && !isDeleting) setPendingDelete(null)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className={PHONE_SHEET}>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete strategy?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -825,14 +947,16 @@ export default function StrategyPortfolio() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel className={SHEET_BUTTON} disabled={isDeleting}>
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault()
                 confirmDelete()
               }}
               disabled={isDeleting}
-              className="bg-rose-500 text-white hover:bg-rose-600"
+              className={cn(buttonVariants({ variant: 'destructive' }), SHEET_BUTTON)}
             >
               {isDeleting ? 'Deleting…' : 'Delete'}
             </AlertDialogAction>

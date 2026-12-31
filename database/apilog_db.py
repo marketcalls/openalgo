@@ -57,6 +57,16 @@ def init_db():
 # Executor for asynchronous tasks
 executor = ThreadPoolExecutor(10)  # Increased from 2 to 10 for better concurrency
 
+#: Never stored: the caller's API key, or the account's key the device gate substitutes.
+_API_KEY_FIELDS = ("apikey", "api_key")
+
+
+def _without_api_key(request_data):
+    """A copy of the request without its API key; anything but a dict as it is."""
+    if isinstance(request_data, dict) and any(f in request_data for f in _API_KEY_FIELDS):
+        return {k: v for k, v in request_data.items() if k not in _API_KEY_FIELDS}
+    return request_data
+
 
 def async_log_order(api_type, request_data, response_data):
     """Persist an API order log entry to the database.
@@ -77,12 +87,14 @@ def async_log_order(api_type, request_data, response_data):
             - Data reads: ``orderbook``, ``tradebook``, ``positionbook``, ``holdings``,
               ``funds``, ``orderstatus``, ``openposition``, ``quotes``, ``depth``,
               ``history``, ``chart``, etc.
-        request_data: Dictionary of the original request payload.
+        request_data: Dictionary of the original request payload. ``apikey`` and
+            ``api_key`` are dropped from a copy before it is stored; the caller's
+            dict is not changed.
         response_data: Dictionary of the broker/service response.
     """
     try:
-        # Serialize JSON data for storage
-        request_json = json.dumps(request_data)
+        # Serialize JSON data for storage, without the API key (M-2)
+        request_json = json.dumps(_without_api_key(request_data))
         response_json = json.dumps(response_data)
 
         # Get current time in IST

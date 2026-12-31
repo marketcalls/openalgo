@@ -112,6 +112,7 @@ export function useChartReplay(widget: Widget | null): ChartReplay {
   useEffect(() => () => teardown(), [teardown])
 
   /** Replay is about one loaded series, so a new one ends it. */
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- both widget.on unsubscribes are called by the returned cleanup
   useEffect(() => {
     if (!widget) return
     const stop = () => {

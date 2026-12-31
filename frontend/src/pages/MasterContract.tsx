@@ -1,30 +1,18 @@
-import {
-  AlertCircle,
-  CheckCircle2,
-  Clock,
-  Database,
-  Download,
-  FileStack,
-  Loader2,
-  RefreshCw,
-  Server,
-} from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Download, Info, RefreshCw } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Spinner } from '@/components/ui/page-loader'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { BELOW_XL_QUERY, PHONE_QUERY, TABLET_UP_QUERY } from '@/lib/breakpoints'
+import { MICRO, RULE } from '@/lib/classes'
+import { readJsonReply } from '@/lib/jsonReply'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
-}
 
 interface SmartDownload {
   should_download: boolean
@@ -88,34 +76,79 @@ function formatDuration(seconds: number | null): string {
   return `${minutes}m ${remainingSeconds}s`
 }
 
-function getStatusColor(status: string): string {
-  switch (status) {
-    case 'success':
-      return 'text-green-500'
-    case 'downloading':
-      return 'text-blue-500'
-    case 'error':
-      return 'text-red-500'
-    case 'pending':
-      return 'text-yellow-500'
-    default:
-      return 'text-muted-foreground'
-  }
+/** Below 768 is a phone; 768 to 1279 lays the panels two up. */
+const TWO_UP = `${TABLET_UP_QUERY} and ${BELOW_XL_QUERY}`
+
+/** The download status word's tone; a word the map does not know keeps an empty ring. */
+const STATUS_PILL = {
+  success: 'status-done',
+  downloading: 'status-working',
+  error: 'status-failed',
+  pending: 'status-warning',
+} as const
+
+function statusPill(status: string) {
+  return STATUS_PILL[status as keyof typeof STATUS_PILL] ?? 'status-unknown'
 }
 
-function getStatusIcon(status: string) {
-  switch (status) {
-    case 'success':
-      return <CheckCircle2 className="h-5 w-5 text-green-500" />
-    case 'downloading':
-      return <Loader2 className="h-5 w-5 text-blue-500 animate-spin" />
-    case 'error':
-      return <AlertCircle className="h-5 w-5 text-red-500" />
-    case 'pending':
-      return <Clock className="h-5 w-5 text-yellow-500" />
-    default:
-      return <AlertCircle className="h-5 w-5 text-muted-foreground" />
-  }
+/** The cache status word's tone: healthy, degraded, anything else. */
+function cacheTone(status: string | undefined) {
+  if (status === 'healthy') return 'profit'
+  if (status === 'degraded') return 'warning'
+  return 'loss'
+}
+
+/** One panel on the page's hairlines: its title with the description after it. */
+function Panel({
+  title,
+  description,
+  className,
+  children,
+}: {
+  title: string
+  description: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <section className={cn('min-w-0 border-b border-line', RULE, className)}>
+      <div
+        className={cn(
+          'flex min-h-10 flex-wrap items-baseline gap-x-2 border-b border-line px-3 py-2 xl:px-4',
+          RULE
+        )}
+      >
+        <h2 className="text-sm leading-5 font-semibold text-foreground">{title}</h2>
+        <p className="text-xs leading-4 text-text-2">{description}</p>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** One label and value: a row on a phone, a cell of the status strip from 768. */
+function StripCell({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'flex min-h-11 min-w-0 items-center justify-between gap-3 border-b border-grid px-3 md:flex-col md:items-start md:justify-start md:gap-1.5 md:border-r md:border-b-0 md:border-line md:py-3 md:last:border-r-0 xl:px-4',
+        RULE
+      )}
+    >
+      <span className={MICRO}>{label}</span>
+      <div className="flex min-w-0 items-center text-sm">{children}</div>
+    </div>
+  )
+}
+
+/** One row of a key and value list inside a panel. */
+function ValueRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-8 items-center justify-between gap-4 border-b border-grid text-sm last:border-0 max-md:min-h-11">
+      <span className="text-text-2">{label}</span>
+      <span className="min-w-0 text-right [overflow-wrap:anywhere]">{children}</span>
+    </div>
+  )
 }
 
 export default function MasterContract() {
@@ -130,6 +163,11 @@ export default function MasterContract() {
   const forceProbePendingRef = useRef(false)
   const refreshQueuedRef = useRef(false)
   const mountedRef = useRef(false)
+  // The header buttons and the panels take a different order at each width;
+  // each is mounted once in the order it is drawn, so Tab and a screen reader
+  // follow the screen.
+  const phone = useMediaQuery(PHONE_QUERY)
+  const twoUp = useMediaQuery(TWO_UP)
 
   const fetchStatus = useCallback(async () => {
     if (!mountedRef.current) return
@@ -226,7 +264,7 @@ export default function MasterContract() {
         body: JSON.stringify({ force: true }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success' || data.started) {
         showToast.success('Master contract download started')
@@ -257,7 +295,7 @@ export default function MasterContract() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         showToast.success('Cache reloaded successfully')
@@ -274,274 +312,267 @@ export default function MasterContract() {
 
   if (isLoading) {
     return (
-      <div className="container mx-auto py-6 px-4">
-        <div className="mb-8">
-          <Skeleton className="h-10 w-64 mb-2" />
-          <Skeleton className="h-5 w-96" />
+      <div data-page-flush className="flex min-w-0 flex-col">
+        <div className={cn('flex min-h-14 items-center border-b border-line px-3 xl:px-4', RULE)}>
+          <Skeleton className="h-4 w-64" />
         </div>
-        <div className="grid gap-6 md:grid-cols-2">
-          <Skeleton className="h-64" />
-          <Skeleton className="h-64" />
+        <div className="grid grid-cols-1 md:grid-cols-5">
+          {['Status', 'Broker', 'Ready', 'Total Symbols', 'Last Updated'].map((label) => (
+            <StripCell key={label} label={label}>
+              <Skeleton className="h-4 w-20" />
+            </StripCell>
+          ))}
+        </div>
+        <div className={cn('border-y border-line px-3 py-3 xl:px-4', RULE)}>
+          <Skeleton className="h-4 w-96 max-w-full" />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2].map((panel) => (
+            <div
+              key={panel}
+              className={cn('space-y-3 border-b border-line p-3 md:not-last:border-r xl:p-4', RULE)}
+            >
+              {[0, 1, 2, 3].map((row) => (
+                <div key={row} className="flex justify-between gap-4">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-4 w-20" />
+                </div>
+              ))}
+            </div>
+          ))}
         </div>
       </div>
     )
   }
 
-  return (
-    <div className="container mx-auto py-6 px-4">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-        <div>
-          <h1 className="text-3xl font-bold flex items-center gap-2">
-            <Database className="h-8 w-8" />
-            Master Contract
-          </h1>
-          <p className="text-muted-foreground mt-1">Manage master contract data and symbol cache</p>
+  const downloading = status?.status === 'downloading'
+
+  const reloadCacheButton = (
+    <Button
+      key="reload-cache"
+      variant="outline"
+      onClick={handleReloadCache}
+      disabled={isReloadingCache || downloading}
+      className="max-md:h-11 max-md:px-[15px]"
+    >
+      {isReloadingCache ? <Spinner /> : <RefreshCw />}
+      Reload Cache
+    </Button>
+  )
+  const forceDownloadButton = (
+    <Button
+      key="force-download"
+      onClick={handleForceDownload}
+      disabled={isDownloading || downloading}
+      className="max-md:h-11 max-md:px-[15px]"
+    >
+      {isDownloading || downloading ? <Spinner /> : <Download />}
+      Force Download
+    </Button>
+  )
+  const exchangeEntries = Object.entries(status?.exchange_stats ?? {}).sort(([, a], [, b]) => b - a)
+
+  // Two columns filled top to bottom, so the list reads down each column.
+  const exchangePanel = (
+    <Panel
+      title="Exchange Statistics"
+      description="Symbol count per exchange"
+      className="md:col-span-2 xl:col-span-1 xl:border-r"
+    >
+      {exchangeEntries.length > 0 ? (
+        <div
+          className="grid grid-flow-col grid-cols-2 gap-x-6 px-3 py-2 xl:px-4"
+          style={{ gridTemplateRows: `repeat(${Math.ceil(exchangeEntries.length / 2)}, auto)` }}
+        >
+          {exchangeEntries.map(([exchange, count]) => (
+            <div
+              key={exchange}
+              className="flex min-h-8 min-w-0 items-center justify-between gap-2 max-md:min-h-10"
+            >
+              <Badge variant="outline" className="font-mono">
+                {exchange}
+              </Badge>
+              <span className="font-mono text-sm">{count.toLocaleString()}</span>
+            </div>
+          ))}
         </div>
-        <div className="flex gap-3">
-          <Button
-            variant="outline"
-            onClick={handleReloadCache}
-            disabled={isReloadingCache || status?.status === 'downloading'}
-          >
-            {isReloadingCache ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4 mr-2" />
-            )}
-            Reload Cache
-          </Button>
-          <Button
-            onClick={handleForceDownload}
-            disabled={isDownloading || status?.status === 'downloading'}
-          >
-            {isDownloading || status?.status === 'downloading' ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-            ) : (
-              <Download className="h-4 w-4 mr-2" />
-            )}
-            Force Download
-          </Button>
+      ) : (
+        <p className="px-3 py-6 text-center text-sm text-text-2">
+          No exchange statistics available
+        </p>
+      )}
+    </Panel>
+  )
+
+  return (
+    <div data-page-flush className="flex min-w-0 flex-col">
+      {/* Header */}
+      <div
+        className={cn(
+          'flex flex-col gap-3 border-b border-line px-3 py-3 md:min-h-14 md:flex-row md:items-center md:justify-between md:py-2 xl:px-4',
+          RULE
+        )}
+      >
+        <div className="min-w-0">
+          <h1 className="sr-only">Master Contract</h1>
+          <p className="text-sm leading-5 text-text-2">
+            Manage master contract data and symbol cache
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 md:flex">
+          {phone ? (
+            <>
+              {forceDownloadButton}
+              {reloadCacheButton}
+            </>
+          ) : (
+            <>
+              {reloadCacheButton}
+              {forceDownloadButton}
+            </>
+          )}
         </div>
       </div>
 
       {/* Smart Download Info */}
       {status?.smart_download && !status.smart_download.should_download && (
-        <Alert className="mb-6">
-          <CheckCircle2 className="h-4 w-4" />
-          <AlertDescription>
-            <strong>Smart Download:</strong> {status.smart_download.reason}
-          </AlertDescription>
-        </Alert>
+        <div className={cn('border-b border-line p-3 xl:px-4', RULE)}>
+          <Alert variant="info">
+            <Info />
+            <AlertDescription>
+              <strong className="font-medium">Smart Download:</strong>{' '}
+              {status.smart_download.reason}
+            </AlertDescription>
+          </Alert>
+        </div>
       )}
 
-      <div className="grid gap-6 md:grid-cols-2">
-        {/* Status Card */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Server className="h-5 w-5" />
-              Download Status
-            </CardTitle>
-            <CardDescription>Current master contract download status</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Status</span>
-              <div className="flex items-center gap-2">
-                {getStatusIcon(status?.status || 'unknown')}
-                <span
-                  className={`font-medium capitalize ${getStatusColor(status?.status || 'unknown')}`}
-                >
-                  {status?.status || 'Unknown'}
-                </span>
-              </div>
-            </div>
+      {/* Status */}
+      <Panel title="Download Status" description="Current master contract download status">
+        <div className="grid grid-cols-1 md:grid-cols-5">
+          <StripCell label="Status">
+            <Badge variant={statusPill(status?.status || 'unknown')} className="text-sm capitalize">
+              {status?.status || 'Unknown'}
+            </Badge>
+          </StripCell>
+          <StripCell label="Broker">
+            <Badge variant="outline" className="font-mono">
+              {status?.broker || 'N/A'}
+            </Badge>
+          </StripCell>
+          <StripCell label="Ready">
+            <Badge variant={status?.is_ready ? 'profit' : 'secondary'}>
+              {status?.is_ready ? 'Yes' : 'No'}
+            </Badge>
+          </StripCell>
+          <StripCell label="Total Symbols">
+            <span className="font-mono text-base leading-6 font-medium">
+              {status?.total_symbols ? Number(status.total_symbols).toLocaleString() : 'N/A'}
+            </span>
+          </StripCell>
+          <StripCell label="Last Updated">
+            <span className="min-w-0 font-mono">
+              {formatDateTime(status?.last_updated || null)}
+            </span>
+          </StripCell>
+        </div>
 
-            {status?.status === 'downloading' && (
-              <div className="space-y-2">
-                <Progress value={undefined} className="h-2" />
-                <p className="text-sm text-muted-foreground text-center">
-                  Downloading master contract data...
-                </p>
-              </div>
-            )}
+        {downloading && (
+          <div className={cn('space-y-1.5 border-t border-line px-3 py-2 xl:px-4', RULE)}>
+            <Progress value={undefined} />
+            <p className="text-xs leading-4 text-text-2">Downloading master contract data...</p>
+          </div>
+        )}
 
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Broker</span>
-              <Badge variant="outline">{status?.broker || 'N/A'}</Badge>
-            </div>
+        {status?.message && (
+          <div className={cn('border-t border-line px-3 py-2.5 xl:px-4', RULE)}>
+            <p className="text-sm leading-5 text-text-2">{status.message}</p>
+          </div>
+        )}
+      </Panel>
 
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Ready</span>
-              <Badge variant={status?.is_ready ? 'default' : 'secondary'}>
-                {status?.is_ready ? 'Yes' : 'No'}
-              </Badge>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Total Symbols</span>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
+        {/* Download History */}
+        <Panel
+          title="Download History"
+          description="Last successful download information"
+          className="md:border-r"
+        >
+          <div className="px-3 py-2 xl:px-4">
+            <ValueRow label="Last Download">
               <span className="font-mono">
-                {status?.total_symbols ? Number(status.total_symbols).toLocaleString() : 'N/A'}
+                {formatDateTime(status?.last_download_time || null)}
               </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Last Updated</span>
-              <span className="text-sm">{formatDateTime(status?.last_updated || null)}</span>
-            </div>
-
-            {status?.message && (
-              <div className="pt-2 border-t">
-                <p className="text-sm text-muted-foreground">{status.message}</p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Download History Card */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Clock className="h-5 w-5" />
-              Download History
-            </CardTitle>
-            <CardDescription>Last successful download information</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Last Download</span>
-              <span className="text-sm">{formatDateTime(status?.last_download_time || null)}</span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Download Date</span>
-              <span className="text-sm">{status?.download_date || 'N/A'}</span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Download Duration</span>
-              <span className="font-mono text-sm">
+            </ValueRow>
+            <ValueRow label="Download Date">
+              <span className="font-mono">{status?.download_date || 'N/A'}</span>
+            </ValueRow>
+            <ValueRow label="Download Duration">
+              <span className="font-mono">
                 {formatDuration(status?.download_duration_seconds || null)}
               </span>
-            </div>
+            </ValueRow>
+          </div>
+          <div className={cn('mx-3 border-t border-line py-3 xl:mx-4', RULE)}>
+            <p className="mb-1 text-sm leading-5 font-medium">Smart Download Cutoff</p>
+            <p className="text-xs leading-4 text-text-2">
+              Downloads after{' '}
+              <span className="font-mono font-medium text-foreground">
+                {status?.smart_download?.cutoff_time || '08:00'}{' '}
+                {status?.smart_download?.cutoff_timezone || 'IST'}
+              </span>{' '}
+              are cached for the day. Login after cutoff reuses cached data.
+            </p>
+          </div>
+        </Panel>
 
-            <div className="pt-2 border-t">
-              <div className="flex items-center gap-2 mb-3">
-                <FileStack className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm font-medium">Smart Download Cutoff</span>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Downloads after{' '}
-                <span className="font-medium">
-                  {status?.smart_download?.cutoff_time || '08:00'}{' '}
-                  {status?.smart_download?.cutoff_timezone || 'IST'}
-                </span>{' '}
-                are cached for the day. Login after cutoff reuses cached data.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+        {!twoUp && exchangePanel}
 
-        {/* Exchange Stats Card */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <FileStack className="h-5 w-5" />
-              Exchange Statistics
-            </CardTitle>
-            <CardDescription>Symbol count per exchange</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {status?.exchange_stats && Object.keys(status.exchange_stats).length > 0 ? (
-              <div className="grid grid-cols-2 gap-3">
-                {Object.entries(status.exchange_stats)
-                  .sort(([, a], [, b]) => b - a)
-                  .map(([exchange, count]) => (
-                    <div
-                      key={exchange}
-                      className="flex items-center justify-between p-3 rounded-lg bg-muted/50"
-                    >
-                      <span className="font-medium">{exchange}</span>
-                      <Badge variant="secondary">{count.toLocaleString()}</Badge>
-                    </div>
-                  ))}
-              </div>
-            ) : (
-              <p className="text-muted-foreground text-center py-4">
-                No exchange statistics available
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Cache Health Card */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Server className="h-5 w-5" />
-              Cache Health
-            </CardTitle>
-            <CardDescription>In-memory symbol cache status</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Health Score</span>
-              <div className="flex items-center gap-2">
-                <Progress value={cacheHealth?.health_score || 0} className="w-24 h-2" />
-                <span className="font-mono text-sm">{cacheHealth?.health_score || 0}%</span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Status</span>
-              <Badge
-                variant={
-                  cacheHealth?.status === 'healthy'
-                    ? 'default'
-                    : cacheHealth?.status === 'degraded'
-                      ? 'secondary'
-                      : 'destructive'
-                }
-              >
+        {/* Cache Health */}
+        <Panel title="Cache Health" description="In-memory symbol cache status">
+          <div className="px-3 py-2 xl:px-4">
+            <ValueRow label="Health Score">
+              <span className="flex items-center gap-3">
+                <Progress value={cacheHealth?.health_score || 0} className="w-24" />
+                <span className="w-12 text-right font-mono">{cacheHealth?.health_score || 0}%</span>
+              </span>
+            </ValueRow>
+            <ValueRow label="Status">
+              <Badge variant={cacheTone(cacheHealth?.status)}>
                 {cacheHealth?.status || 'Unknown'}
               </Badge>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Cached Symbols</span>
+            </ValueRow>
+            <ValueRow label="Cached Symbols">
               <span className="font-mono">
                 {cacheHealth?.total_symbols?.toLocaleString() || 'N/A'}
               </span>
-            </div>
-
+            </ValueRow>
             {cacheHealth?.hit_rate && (
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Hit Rate</span>
-                <span className="font-mono text-sm">{cacheHealth.hit_rate}</span>
-              </div>
+              <ValueRow label="Hit Rate">
+                <span className="font-mono">{cacheHealth.hit_rate}</span>
+              </ValueRow>
             )}
-
             {cacheHealth?.memory_usage_mb && (
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Memory Usage</span>
-                <span className="font-mono text-sm">{cacheHealth.memory_usage_mb} MB</span>
-              </div>
+              <ValueRow label="Memory Usage">
+                <span className="font-mono">{cacheHealth.memory_usage_mb} MB</span>
+              </ValueRow>
             )}
+          </div>
 
-            {cacheHealth?.recommendations && cacheHealth.recommendations.length > 0 && (
-              <div className="pt-2 border-t">
-                <p className="text-sm text-muted-foreground">{cacheHealth.recommendations[0]}</p>
-              </div>
-            )}
+          {cacheHealth?.recommendations && cacheHealth.recommendations.length > 0 && (
+            <div className={cn('mx-3 border-t border-line py-2.5 xl:mx-4', RULE)}>
+              <p className="text-sm leading-5 text-text-2">{cacheHealth.recommendations[0]}</p>
+            </div>
+          )}
 
-            {cacheHealth?.message && (
-              <div className="pt-2 border-t">
-                <p className="text-sm text-muted-foreground">{cacheHealth.message}</p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+          {cacheHealth?.message && (
+            <div className={cn('mx-3 border-t border-line py-2.5 xl:mx-4', RULE)}>
+              <p className="text-sm leading-5 text-text-2">{cacheHealth.message}</p>
+            </div>
+          )}
+        </Panel>
+
+        {twoUp && exchangePanel}
       </div>
     </div>
   )

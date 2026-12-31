@@ -1,5 +1,13 @@
 import { webClient } from './client'
 
+/**
+ * Where a point's forward came from: `atm_pair` when its candle's call and put
+ * both traded and the underlying vouches for their forward, `carried_ratio` when
+ * it is the underlying at the median forward-to-underlying ratio of nearby
+ * candles that gave one, `underlying` when no candle in the chart gave one.
+ */
+export type IVChartForwardSource = 'atm_pair' | 'carried_ratio' | 'underlying'
+
 export interface IVDataPoint {
   time: number
   iv: number | null
@@ -9,6 +17,9 @@ export interface IVDataPoint {
   vega: number | null
   option_price: number
   underlying_price: number
+  /** Black-76 forward this point's IV and Greeks were solved off */
+  forward_price?: number
+  forward_source?: IVChartForwardSource
 }
 
 export interface IVSeries {

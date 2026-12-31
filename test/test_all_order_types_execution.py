@@ -2,7 +2,7 @@
 Test script for all order types in Action Center
 Tests placeorder, smartorder, basketorder, splitorder, and optionsorder
 
-Run with: python test/test_all_order_types_execution.py
+Run with: OPENALGO_API_KEY=<your key> python test/test_all_order_types_execution.py
 
 This script will:
 1. Place all 5 order types in semi-auto mode
@@ -12,6 +12,8 @@ This script will:
 """
 
 import json
+import os
+import sys
 import time
 from datetime import datetime
 
@@ -19,7 +21,7 @@ import requests
 
 # Configuration
 BASE_URL = "http://127.0.0.1:5000"
-API_KEY = "bf1267a177b7ece1b10ca29b0ee8c4d62b153fe60caba3c566619e607cf9169f"
+API_KEY = os.environ.get("OPENALGO_API_KEY", "")
 
 # Test order data for each order type
 # Note: All formats verified against production API requirements
@@ -216,6 +218,9 @@ def test_all_order_types():
 
 
 if __name__ == "__main__":
+    if not API_KEY:
+        sys.exit("OPENALGO_API_KEY is required before running this manual script")
+
     try:
         results = test_all_order_types()
 

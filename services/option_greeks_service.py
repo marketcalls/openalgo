@@ -8,13 +8,19 @@ which is the correct model for Indian F&O markets (NFO, BFO, MCX, CDS).
 opengreeks is a Rust reimplementation with byte-identical signatures to py_vollib.
 """
 
+import math
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from database.market_calendar_db import (
+    DEFAULT_MARKET_TIMINGS,
+    get_effective_session_window,
+    get_market_timing,
+)
 from services.broker_busy import BROKER_BUSY_MESSAGE, BROKER_BUSY_STATUS, is_broker_busy
-from utils.constants import CRYPTO_EXCHANGES
+from utils.constants import CRYPTO_EXCHANGES, INDEX_DERIVATIVE_UNDERLYINGS
 from utils.logging import get_logger
 
 # opengreeks is lazy-loaded inside calculate_greeks() and check_opengreeks_availability().
@@ -82,19 +88,103 @@ MONTH_MAP = {
     "DEC": 12,
 }
 
-# Expiry cut-off time (IST wall clock) per exchange. MCX is a default; the real
-# cut-off varies by commodity, which is why callers can override it.
+# Expiry cut-off time (IST wall clock), for the exchanges where it is a fixed
+# clock time.
 EXCHANGE_EXPIRY_TIMES = {
-    "MCX": (23, 30),
+    # A currency contract is settled on the RBI reference rate of its expiry
+    # date and stops trading at 12:30 that day, on NSE and BSE alike: SEBI
+    # Master Circular for Stock Exchanges and Clearing Corporations, chapter 5,
+    # clauses 5.1.8 and 7.1.7.
     "CDS": (12, 30),
+    "BCD": (12, 30),
+    # Delta Exchange India is the one broker on CRYPTO. Its options guide
+    # (guides.delta.exchange/delta-exchange-india-user-guide/derivatives-guide/options-guide)
+    # says "All options contract settle at 5:30 PM IST".
+    "CRYPTO": (17, 30),
 }
 
+# Underlyings that settle at another time than the rest of their exchange.
+# Delta Exchange India's product list (GET /v2/products, settlement_time) gives
+# every XAUT option 16:00 UTC.
+UNDERLYING_EXPIRY_TIMES = {
+    ("CRYPTO", "XAUT"): (21, 30),
+}
+
+# Exchanges whose options are written on a commodity future. Such an option is
+# settled on that future's daily settlement price on the option's expiry day
+# (MCX contract specifications, "Due Date Rate (Final Settlement Price)"; SEBI
+# circular SEBI/HO/CDMRD/DMP/CIR/P/2017/55 of 13 June 2017, annexure A), and it
+# trades for the future's hours, which end at 23:30 or 23:55 with US daylight
+# saving time. Its cut-off is the close of the expiry day's session, read from
+# the market calendar. An option in goods may be settled apart from this,
+# which is one reason a caller can pass its own cut-off.
+SESSION_CLOSE_EXPIRY_EXCHANGES = frozenset({"MCX", "NCO"})
+
 # NFO and BFO, and anything else that follows the equity-derivatives session.
+# This is when an option stops having time value, not when it stops trading.
+# SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 October 2026,
+# para 4.9.1, settles expiring index and stock contracts alike on the VWAP of
+# the last 30 minutes of continuous cash trading, which ends at 15:30. A stock
+# contract trades on to 15:45 on its expiry day (para 4.2.5) with its exercise
+# already decided, so 15:45 here would price time value that is not there.
 DEFAULT_EXPIRY_TIME = (15, 30)
+
+MCX_INDEX_SYMBOLS = {"MCXBULLDEX", "MCXMETLDEX", "MCXENRGDEX", "MCXCOMPDEX"}
+
+# What an in-the-money option becomes at expiry, by exchange and kind of
+# underlying: "delivery" leaves a position in the underlying, "cash" a fixed
+# amount of money. A contract that is not listed is treated as cash.
+# Stock, index and currency: SEBI Master Circular for Stock Exchanges and
+# Clearing Corporations, chapter 5, clause 3.1.10 ("Physical settlement is
+# mandatory for all stock derivatives"), clauses 1.1.8 and 2.1.8 (index), and
+# clauses 5.1.7 and 6.1.7 (currency). Commodity: SEBI FAQs on commodity
+# derivatives, para 26.3 (an option on a commodity future devolves into that
+# future) and para 26.5 (an option on a commodity index is settled in cash).
+# Crypto: Delta Exchange India options guide (open positions are closed at the
+# settlement price).
+OPTION_SETTLEMENT: dict[tuple[str, str], str] = {
+    ("NFO", "stock"): "delivery",
+    ("NFO", "index"): "cash",
+    ("BFO", "stock"): "delivery",
+    ("BFO", "index"): "cash",
+    ("MCX", "commodity"): "delivery",
+    ("MCX", "index"): "cash",
+    ("CDS", "currency"): "cash",
+    ("BCD", "currency"): "cash",
+    ("CRYPTO", "crypto"): "cash",
+}
+
+
+def session_close(exchange: str, on_date: date) -> datetime | None:
+    """When an exchange's session ends on a date, from the market calendar.
+
+    The calendar's window for the date carries the exchange's timings, its
+    holidays and its special sessions. On a date the calendar holds no session
+    for, the answer is the exchange's regular close.
+
+    Args:
+        exchange: Exchange code
+        on_date: The trading date
+
+    Returns:
+        The close in IST, or None for an exchange the calendar does not know
+    """
+    window = get_effective_session_window(on_date, exchange)
+    if window is not None:
+        return datetime.fromtimestamp(window["end_ms"] / 1000, tz=INDIA_TZ)
+    regular = get_market_timing(exchange) or DEFAULT_MARKET_TIMINGS.get(exchange.upper())
+    if regular is None:
+        return None
+    midnight = datetime(on_date.year, on_date.month, on_date.day, tzinfo=INDIA_TZ)
+    return midnight + timedelta(milliseconds=regular["end_offset"])
 
 
 def get_exchange_expiry_time(
-    exchange: str, custom_expiry_time: str | None = None
+    exchange: str,
+    custom_expiry_time: str | None = None,
+    base_symbol: str | None = None,
+    *,
+    expiry_date: date,
 ) -> tuple[int, int]:
     """
     Resolve the expiry cut-off time for an exchange.
@@ -106,6 +196,9 @@ def get_exchange_expiry_time(
     Args:
         exchange: Exchange code (NFO, BFO, CDS, MCX, ...)
         custom_expiry_time: Optional override in "HH:MM" format
+        base_symbol: Underlying, for one that settles apart from its exchange
+        expiry_date: The expiry day, for an exchange whose cut-off is the close
+            of that day's session
 
     Returns:
         Tuple of (hour, minute) in IST
@@ -114,6 +207,15 @@ def get_exchange_expiry_time(
         ValueError: If custom_expiry_time is malformed or out of range
     """
     if not custom_expiry_time:
+        by_underlying = UNDERLYING_EXPIRY_TIMES.get((exchange, base_symbol or ""))
+        if by_underlying:
+            return by_underlying
+        if exchange in SESSION_CLOSE_EXPIRY_EXCHANGES:
+            close = session_close(exchange, expiry_date)
+            if close is not None:
+                # The cut-off is a time on the expiry day, so a session that
+                # runs past midnight is cut at the day's last minute.
+                return (close.hour, close.minute) if close.date() == expiry_date else (23, 59)
         return EXCHANGE_EXPIRY_TIMES.get(exchange, DEFAULT_EXPIRY_TIME)
 
     time_parts = custom_expiry_time.split(":")
@@ -137,7 +239,10 @@ def get_exchange_expiry_time(
 
 
 def get_expiry_datetime(
-    expiry_date: str, exchange: str, custom_expiry_time: str | None = None
+    expiry_date: str,
+    exchange: str,
+    custom_expiry_time: str | None = None,
+    base_symbol: str | None = None,
 ) -> datetime:
     """
     Build the IST-localized expiry datetime from a DDMMMYY expiry code.
@@ -146,6 +251,7 @@ def get_expiry_datetime(
         expiry_date: Expiry in DDMMMYY format (e.g. "28NOV25")
         exchange: Exchange code, used to pick the cut-off time
         custom_expiry_time: Optional override in "HH:MM" format
+        base_symbol: Underlying, for one that settles apart from its exchange
 
     Returns:
         Timezone-aware datetime in IST
@@ -162,12 +268,15 @@ def get_expiry_datetime(
     if month_str not in MONTH_MAP:
         raise ValueError(f"Invalid month in expiry: {expiry_date}")
 
-    expiry_hour, expiry_minute = get_exchange_expiry_time(exchange, custom_expiry_time)
+    expiry_day = date(int("20" + year), MONTH_MAP[month_str], int(day))
+    expiry_hour, expiry_minute = get_exchange_expiry_time(
+        exchange, custom_expiry_time, base_symbol, expiry_date=expiry_day
+    )
 
     return datetime(
-        int("20" + year),
-        MONTH_MAP[month_str],
-        int(day),
+        expiry_day.year,
+        expiry_day.month,
+        expiry_day.day,
         expiry_hour,
         expiry_minute,
         tzinfo=INDIA_TZ,
@@ -236,7 +345,10 @@ def parse_option_symbol(
         if month_str not in MONTH_MAP:
             raise ValueError(f"Invalid month in option symbol: {symbol}")
 
-        expiry_hour, expiry_minute = get_exchange_expiry_time(exchange, custom_expiry_time)
+        expiry_day = date(int("20" + year), MONTH_MAP[month_str], int(day))
+        expiry_hour, expiry_minute = get_exchange_expiry_time(
+            exchange, custom_expiry_time, base_symbol, expiry_date=expiry_day
+        )
         if custom_expiry_time:
             logger.info(f"Using custom expiry time: {custom_expiry_time}")
 
@@ -247,9 +359,9 @@ def parse_option_symbol(
         # localizes it when it needs a real instant. Use get_expiry_datetime()
         # instead when you want a timezone-aware expiry.
         expiry = datetime(
-            int("20" + year),
-            MONTH_MAP[month_str],
-            int(day),
+            expiry_day.year,
+            expiry_day.month,
+            expiry_day.day,
             expiry_hour,
             expiry_minute,
         )
@@ -300,6 +412,53 @@ def get_underlying_exchange(base_symbol: str, options_exchange: str) -> str:
     return "NSE"
 
 
+def option_instrument(base_symbol: str, exchange: str) -> str:
+    """The kind of underlying an option is written on: one of the kinds in OPTION_SETTLEMENT."""
+    exchange = exchange.upper()
+    if exchange in CRYPTO_EXCHANGES:
+        return "crypto"
+    if exchange == "MCX":
+        return "index" if base_symbol in MCX_INDEX_SYMBOLS else "commodity"
+    if exchange in ("CDS", "BCD") or base_symbol in CURRENCY_SYMBOLS:
+        return "currency"
+    if (
+        base_symbol in NSE_INDEX_SYMBOLS
+        or base_symbol in BSE_INDEX_SYMBOLS
+        or base_symbol in INDEX_DERIVATIVE_UNDERLYINGS
+    ):
+        return "index"
+    return "stock"
+
+
+def exercise_delivers_underlying(base_symbol: str, exchange: str) -> bool:
+    """Whether an in-the-money leg ends as a position in its underlying rather than as cash."""
+    kind = (exchange.upper(), option_instrument(base_symbol, exchange))
+    return OPTION_SETTLEMENT.get(kind) == "delivery"
+
+
+def delta_after_cutoff(
+    opt_type: str, underlying_price: float, strike: float, delivers_underlying: bool
+) -> float:
+    """Delta of a leg whose settlement price is fixed.
+
+    In the money and settled by delivery, the leg is a position in its
+    underlying: 1 for a call, -1 for a put. Out of the money it is worth
+    nothing, and a cash-settled leg is a fixed amount of money that no longer
+    moves with the underlying: 0 in both cases.
+
+    Args:
+        opt_type: "CE" or "PE"
+        underlying_price: The price that decides in or out of the money
+        strike: Strike price
+        delivers_underlying: From exercise_delivers_underlying()
+    """
+    if not delivers_underlying:
+        return 0.0
+    if opt_type == "CE":
+        return 1.0 if underlying_price > strike else 0.0
+    return -1.0 if underlying_price < strike else 0.0
+
+
 def _resolve_forward_price(
     base_symbol: str,
     options_exchange: str,
@@ -311,8 +470,12 @@ def _resolve_forward_price(
     """
     Black-76 forward for an option's Greeks: the per-expiry SYNTHETIC FUTURE
     (ATM_strike + ATM_CE - ATM_PE, put-call parity) for every F&O underlying and
-    expiry — index, stocks, MCX, CDS. Returns None to mean "fall back to spot"
-    (e.g. the synthetic cannot be computed because ATM CE/PE quotes are missing).
+    expiry: index, stocks, MCX, CDS. When neither the ATM pair nor the strikes
+    around it give one, the underlying the ATM strike was found from stands in:
+    spot, or on MCX and CDS, which list no spot to quote, the future the
+    expiry's options are written on.
+    Returns None to mean "fall back to spot" (the synthetic future failed for
+    another reason, e.g. the option quotes could not be had).
 
     Single source of truth for the forward rule. Cached per
     (underlying, underlying_exchange, expiry) via synth_cache.
@@ -331,8 +494,7 @@ def _resolve_forward_price(
         ok, resp, _ = calculate_synthetic_future(
             base_symbol, underlying_exchange, expiry_code, api_key
         )
-        if ok:
-            price = resp.get("synthetic_future_price")
+        price = resp.get("synthetic_future_price") if ok else resp.get("underlying_ltp")
     except Exception as e:
         logger.warning(f"Synthetic future calc failed for {base_symbol} {expiry_code}: {e}")
     synth_cache[key] = price
@@ -347,7 +509,8 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
     Also returns days for display purposes.
 
     Returns:
-        Tuple of (time_in_years, time_in_days)
+        Tuple of (time_in_years, time_in_days): the time left to the expiry
+        cut-off, or (0.0, 0.0) at and after it.
     """
     if expiry.tzinfo is None:
         expiry_for_calc = expiry.replace(tzinfo=INDIA_TZ)
@@ -356,8 +519,8 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
         expiry_for_calc = expiry
         current_time = datetime.now(expiry.tzinfo)
 
-    if expiry_for_calc < current_time:
-        logger.warning(f"Option has already expired: {expiry_for_calc}")
+    if expiry_for_calc <= current_time:
+        logger.warning(f"Expiry cut-off has passed: {expiry_for_calc}")
         return 0.0, 0.0
 
     # Calculate time to expiry
@@ -365,15 +528,25 @@ def calculate_time_to_expiry(expiry: datetime) -> tuple[float, float]:
     days_to_expiry = time_delta.total_seconds() / (60 * 60 * 24)
     years_to_expiry = days_to_expiry / 365.0
 
-    # Ensure minimum value to avoid numerical issues
-    if years_to_expiry < 0.0001:  # Less than ~1 hour
-        years_to_expiry = 0.0001
-        days_to_expiry = years_to_expiry * 365.0
-        logger.info("Very close to expiry - using minimum 0.0001 years")
-
     logger.info(f"Time to expiry: {days_to_expiry:.4f} days ({years_to_expiry:.6f} years)")
 
     return years_to_expiry, days_to_expiry
+
+
+def expiry_session_is_over(exchange: str, expiry: datetime) -> bool:
+    """Whether the session an option expires in has closed.
+
+    From its cut-off to that close a leg is still in the book, with its
+    settlement price fixed. After the close the contract is gone. An exchange
+    the market calendar does not know has no such stretch.
+
+    Args:
+        exchange: The option's exchange code
+        expiry: The expiry cut-off, a naive value being IST
+    """
+    cutoff = expiry.replace(tzinfo=INDIA_TZ) if expiry.tzinfo is None else expiry
+    close = session_close(exchange, cutoff.astimezone(INDIA_TZ).date())
+    return close is None or datetime.now(INDIA_TZ) > close
 
 
 def _expired_option_greeks_response(
@@ -387,7 +560,14 @@ def _expired_option_greeks_response(
     option_price: float,
     interest_rate: float | None,
 ) -> dict[str, Any]:
-    """Return a stable batch response for expired option legs."""
+    """
+    What a leg answers in a batch once its expiry session has closed.
+
+    The batch answers it as a success so one expired leg does not fail the
+    basket. Like the settled answer of _past_cutoff_response() it has no time
+    value and no implied volatility; unlike it, the option no longer exists, so
+    every Greek is 0.
+    """
     if opt_type == "CE":
         intrinsic_value = max(spot_price - strike, 0)
     else:
@@ -405,9 +585,9 @@ def _expired_option_greeks_response(
         "spot_price": round(spot_price, 2),
         "option_price": round(option_price, 2),
         "intrinsic_value": round(intrinsic_value, 2),
-        "time_value": round(max(option_price - intrinsic_value, 0), 2),
+        "time_value": 0,
         "interest_rate": round(interest_rate or 0, 2),
-        "implied_volatility": 0,
+        "implied_volatility": None,
         "greeks": {
             "delta": 0,
             "gamma": 0,
@@ -424,6 +604,190 @@ def _is_expired_option_response(response: dict[str, Any]) -> bool:
     return "option has expired" in message
 
 
+# opengreeks 0.2.0 searches volatility up to 5.0 and answers 5.0 (500 percent)
+# for any price above what that volatility gives.
+_AT_SOLVER_CAP = 5.0 - 1e-6
+# Undiscounted, a Black-76 price depends on volatility and time only through
+# sigma * sqrt(t), so the same search run over 100 years reaches a sigma *
+# sqrt(t) of 50, which puts any option at its forward (call) or strike (put)
+# to double precision.
+_WIDE_TENOR_YEARS = 100.0
+# opengreeks 0.2.0 raises this for a price above what any volatility gives.
+ABOVE_THEORETICAL_MAXIMUM = "price exceeds theoretical maximum"
+
+IV_CEILING_INSIDE_A_DAY = 5.0
+ONE_DAY_IN_YEARS = 1 / 365
+STALE_PRICE_NOTE = (
+    "Implied volatility not reported: with under a day to expiry this price needs "
+    "more than 500 percent volatility, a move the time left cannot carry, so it is "
+    "most likely a last trade from earlier. The Greeks are those of a leg worth its "
+    "intrinsic value."
+)
+ABOVE_BOUND_NOTE = (
+    "Implied volatility not reported: no volatility gives this price, which is at "
+    "or above the forward (call) or the strike (put). The Greeks are those of a leg "
+    "worth its intrinsic value."
+)
+
+
+def iv_too_high_for_time_left(sigma: Any, years: Any) -> Any:
+    """
+    Whether a solved volatility is more than the time left can carry.
+
+    With under a day to expiry an IV above 500 percent prices a move within
+    hours, or seconds, that no listed underlying is priced for. The price that
+    needs it is a last trade from earlier, so neither the IV nor the Greeks
+    solved from it mean anything. More than a day out such an IV prices a move
+    over days, which an event can carry, and it is reported. Takes floats or
+    NumPy arrays.
+    """
+    return (years < ONE_DAY_IN_YEARS) & (sigma > IV_CEILING_INSIDE_A_DAY)
+
+
+def at_or_above_no_arbitrage_bound(
+    price: float, forward: float, strike: float, rate: float, years: float, flag: str
+) -> bool:
+    """Whether no volatility gives the price: it is at or above the discounted forward (call) or strike (put)."""
+    return price >= (forward if flag == "c" else strike) * math.exp(-rate * years)
+
+
+def theoretical_delta(flag: str, forward: float, strike: float) -> float:
+    """Delta of a leg worth its intrinsic value: 1 (call) or -1 (put) in the money, 0 out of it."""
+    if flag == "c":
+        return 1.0 if forward > strike else 0.0
+    return -1.0 if strike > forward else 0.0
+
+
+def black76_implied_volatility(
+    price: float, forward: float, strike: float, rate: float, years: float, flag: str
+) -> float:
+    """Black-76 implied volatility as a decimal, above 500 percent too.
+
+    Takes the arguments of opengreeks.black76.implied_volatility, in its
+    order, and raises what it raises. A price at or above the discounted
+    forward (call) or strike (put) raises ValueError(ABOVE_THEORETICAL_MAXIMUM):
+    opengreeks answers 500 percent for one exactly at it.
+    """
+    from opengreeks import black76
+
+    if at_or_above_no_arbitrage_bound(price, forward, strike, rate, years, flag):
+        raise ValueError(ABOVE_THEORETICAL_MAXIMUM)
+    sigma = black76.implied_volatility(price, forward, strike, rate, years, flag)
+    if sigma < _AT_SOLVER_CAP:
+        return sigma
+    undiscounted = price * math.exp(rate * years)
+    total = black76.implied_volatility(undiscounted, forward, strike, 0.0, _WIDE_TENOR_YEARS, flag)
+    return total * math.sqrt(_WIDE_TENOR_YEARS / years)
+
+
+def _iv_not_reported_response(
+    option_symbol: str,
+    exchange: str,
+    base_symbol: str,
+    expiry: datetime,
+    strike: float,
+    opt_type: str,
+    days_to_expiry: float,
+    spot_price: float,
+    option_price: float,
+    intrinsic_value: float,
+    interest_rate: float,
+    note: str,
+) -> dict[str, Any]:
+    """
+    A leg whose price gives no volatility worth reporting: IV None, the Greeks of
+    a leg worth its intrinsic value (delta 1 or -1 in the money, 0 out of it, the
+    rest 0), and why.
+    """
+    flag = "c" if opt_type == "CE" else "p"
+    return {
+        "status": "success",
+        "symbol": option_symbol,
+        "exchange": exchange,
+        "underlying": base_symbol,
+        "strike": round(strike, 2),
+        "option_type": opt_type,
+        "expiry_date": expiry.strftime("%d-%b-%Y"),
+        "days_to_expiry": round(days_to_expiry, 4),
+        "spot_price": round(spot_price, 2),
+        "option_price": round(option_price, 2),
+        "intrinsic_value": round(intrinsic_value, 2),
+        "time_value": round(max(option_price - intrinsic_value, 0), 2),
+        "interest_rate": round(interest_rate, 2),
+        "implied_volatility": None,
+        "greeks": {
+            "delta": theoretical_delta(flag, spot_price, strike),
+            "gamma": 0,
+            "theta": 0,
+            "vega": 0,
+            "rho": 0,
+        },
+        "note": note,
+    }
+
+
+def _past_cutoff_response(
+    option_symbol: str,
+    exchange: str,
+    base_symbol: str,
+    expiry: datetime,
+    strike: float,
+    opt_type: str,
+    spot_price: float,
+    option_price: float,
+    interest_rate: float | None,
+) -> dict[str, Any]:
+    """What a leg answers from its expiry cut-off to the close of that session.
+
+    Its settlement price is fixed, so its value is intrinsic and no volatility
+    is left to solve for: time value is 0, implied volatility is None, and
+    gamma, theta, vega and rho are 0. Delta is what the leg has become, from
+    delta_after_cutoff(). The exchange's settlement price is not known here, so
+    spot_price stands in for it. The contract may still be trading (a stock
+    option trades to 15:45 on its expiry day), so the answer does not call it
+    expired.
+    """
+    cutoff = expiry.strftime("%H:%M IST on %d-%b-%Y")
+    delivers = exercise_delivers_underlying(base_symbol, exchange)
+    if delivers:
+        delta_note = (
+            "Delta is 1 (call) or -1 (put) when the leg is in the money, because it is "
+            "exercised into its underlying, and 0 when it is out of the money."
+        )
+    else:
+        delta_note = (
+            "Delta is 0 because this contract settles in cash and no longer moves "
+            "with its underlying."
+        )
+
+    response = _expired_option_greeks_response(
+        option_symbol=option_symbol,
+        exchange=exchange,
+        base_symbol=base_symbol,
+        expiry=expiry,
+        strike=strike,
+        opt_type=opt_type,
+        spot_price=spot_price,
+        option_price=option_price,
+        interest_rate=interest_rate,
+    )
+    response["greeks"] = {
+        "delta": delta_after_cutoff(opt_type, spot_price, strike, delivers),
+        "gamma": 0,
+        "theta": 0,
+        "vega": 0,
+        "rho": 0,
+    }
+    response["note"] = (
+        f"Settlement price fixed at {cutoff}: no time value is left, so implied "
+        f"volatility is not available. {delta_note} In or out of the money is "
+        "judged against spot_price, the underlying price this answer used, not the "
+        "exchange's settlement price: for a strike close to it, check the "
+        "settlement price."
+    )
+    return response
+
+
 def calculate_chain_greeks(
     strikes: list[float],
     ce_prices: list[float | None],
@@ -431,7 +795,7 @@ def calculate_chain_greeks(
     forward_price: float,
     time_to_expiry_years: float,
     interest_rate: float | None = None,
-) -> tuple[list[dict[str, float] | None], list[dict[str, float] | None]]:
+) -> tuple[list[dict[str, Any] | None], list[dict[str, Any] | None]]:
     """
     Compute IV and Greeks for an entire option chain in one vectorized pass.
 
@@ -440,9 +804,12 @@ def calculate_chain_greeks(
     per leg. A 40-strike chain (80 legs) costs roughly 70 microseconds, which is
     cheap enough to attach to every option-chain response.
 
-    Legs with no time value, and legs whose IV does not converge, fall back to
-    theoretical Greeks (IV 0, delta +/-1, everything else 0) so the numbers
-    agree with calculate_greeks().
+    Legs with no time value and legs whose IV does not converge fall back to
+    theoretical Greeks (IV 0, delta +/-1 in the money and 0 out of it,
+    everything else 0) so the numbers agree with calculate_greeks(). A leg
+    priced at or above what any volatility gives, or whose IV is more than the
+    time left can carry (iv_too_high_for_time_left), gets IV None with those
+    theoretical Greeks, and a "note" saying why.
 
     Args:
         strikes: Strike ladder
@@ -460,7 +827,7 @@ def calculate_chain_greeks(
     if count == 0:
         return [], []
 
-    empty: list[dict[str, float] | None] = [None] * count
+    empty: list[dict[str, Any] | None] = [None] * count
 
     try:
         import numpy as np
@@ -480,7 +847,7 @@ def calculate_chain_greeks(
     forward_arr = np.full(count, float(forward_price))
     tenor_arr = np.full(count, float(time_to_expiry_years))
 
-    def _side(prices: list[float | None], flag: str) -> list[dict[str, float] | None]:
+    def _side(prices: list[float | None], flag: str) -> list[dict[str, Any] | None]:
         price_arr = np.asarray([float(p) if p else 0.0 for p in prices], dtype=float)
 
         intrinsic = (
@@ -493,7 +860,9 @@ def calculate_chain_greeks(
         priced = (price_arr > 0) & (strike_arr > 0)
         # Same rule as calculate_greeks(): with no time value there is nothing to invert.
         no_time_value = priced & ((time_value <= 0) | ((intrinsic > 0) & (time_value < 0.01)))
-        solvable = priced & ~no_time_value
+        bound = (forward_arr if flag == "c" else strike_arr) * np.exp(-rate_decimal * tenor_arr)
+        above_bound = priced & ~no_time_value & (price_arr >= bound)
+        solvable = priced & ~no_time_value & ~above_bound
 
         sigma = np.full(count, np.nan)
         solvable_idx = np.flatnonzero(solvable)
@@ -507,13 +876,26 @@ def calculate_chain_greeks(
                     tenor_arr[solvable_idx],
                     flag,
                 )
+                capped = solvable_idx[sigma[solvable_idx] >= _AT_SOLVER_CAP]
+                if capped.size:
+                    total = black76.implied_volatility_array(
+                        price_arr[capped] * np.exp(rate_decimal * tenor_arr[capped]),
+                        forward_arr[capped],
+                        strike_arr[capped],
+                        0.0,
+                        np.full(capped.size, _WIDE_TENOR_YEARS),
+                        flag,
+                    )
+                    sigma[capped] = total * np.sqrt(_WIDE_TENOR_YEARS / tenor_arr[capped])
             except Exception:
                 # A whole-array failure is unexpected; per-leg misses come back as NaN.
                 logger.exception("Vectorized IV solve failed for the chain")
 
         # Non-convergent legs come back NaN and join the theoretical bucket.
         converged = solvable & np.isfinite(sigma) & (sigma > 0)
-        theoretical = priced & ~converged
+        too_high = converged & iv_too_high_for_time_left(sigma, tenor_arr)
+        converged &= ~too_high
+        theoretical = priced & ~converged & ~too_high & ~above_bound
 
         delta = np.zeros(count)
         gamma = np.zeros(count)
@@ -542,7 +924,7 @@ def calculate_chain_greeks(
         signed_delta = 1.0 if flag == "c" else -1.0
         fallback_delta = np.where(intrinsic > 0, signed_delta, 0.0)
 
-        out: list[dict[str, float] | None] = [None] * count
+        out: list[dict[str, Any] | None] = [None] * count
 
         for i in range(count):
             if converged[i]:
@@ -552,6 +934,15 @@ def calculate_chain_greeks(
                     "gamma": round(float(gamma[i]), 6),
                     "theta": round(float(theta[i]), 4),
                     "vega": round(float(vega[i]), 4),
+                }
+            elif too_high[i] or above_bound[i]:
+                out[i] = {
+                    "iv": None,
+                    "delta": float(fallback_delta[i]),
+                    "gamma": 0,
+                    "theta": 0,
+                    "vega": 0,
+                    "note": STALE_PRICE_NOTE if too_high[i] else ABOVE_BOUND_NOTE,
                 }
             elif theoretical[i]:
                 out[i] = {
@@ -601,7 +992,7 @@ def calculate_greeks(
 
             black_delta = black76.delta
             black_gamma = black76.gamma
-            black_iv = black76.implied_volatility
+            black_iv = black76_implied_volatility
             black_rho = black76.rho
             black_theta = black76.theta
             black_vega = black76.vega
@@ -624,7 +1015,7 @@ def calculate_greeks(
         # Calculate time to expiry (returns years and days)
         time_to_expiry_years, time_to_expiry_days = calculate_time_to_expiry(expiry)
 
-        if time_to_expiry_years <= 0:
+        if time_to_expiry_years <= 0 and expiry_session_is_over(exchange, expiry):
             return (
                 False,
                 {
@@ -652,6 +1043,23 @@ def calculate_greeks(
 
         if strike <= 0:
             return False, {"status": "error", "message": "Strike price must be positive"}, 400
+
+        if time_to_expiry_years <= 0:
+            return (
+                True,
+                _past_cutoff_response(
+                    option_symbol=option_symbol,
+                    exchange=exchange,
+                    base_symbol=base_symbol,
+                    expiry=expiry,
+                    strike=strike,
+                    opt_type=opt_type,
+                    spot_price=spot_price,
+                    option_price=option_price,
+                    interest_rate=interest_rate,
+                ),
+                200,
+            )
 
         # Set option flag for opengreeks ('c' for call, 'p' for put)
         flag = "c" if opt_type == "CE" else "p"
@@ -707,8 +1115,27 @@ def calculate_greeks(
             implied_volatility = implied_volatility_decimal * 100.0
 
         except Exception as e:
-            logger.exception(f"Error calculating IV: {e}")
             error_msg = str(e)
+            if ABOVE_THEORETICAL_MAXIMUM in error_msg:
+                return (
+                    True,
+                    _iv_not_reported_response(
+                        option_symbol=option_symbol,
+                        exchange=exchange,
+                        base_symbol=base_symbol,
+                        expiry=expiry,
+                        strike=strike,
+                        opt_type=opt_type,
+                        days_to_expiry=time_to_expiry_days,
+                        spot_price=spot_price,
+                        option_price=option_price,
+                        intrinsic_value=intrinsic_value,
+                        interest_rate=interest_rate,
+                        note=ABOVE_BOUND_NOTE,
+                    ),
+                    200,
+                )
+            logger.exception(f"Error calculating IV: {e}")
             # If IV calculation fails due to numerical issues, return theoretical deep ITM Greeks
             if (
                 "intrinsic" in error_msg.lower()
@@ -750,6 +1177,26 @@ def calculate_greeks(
                     "message": f"Failed to calculate Implied Volatility: {error_msg}",
                 },
                 500,
+            )
+
+        if iv_too_high_for_time_left(implied_volatility_decimal, time_to_expiry_years):
+            return (
+                True,
+                _iv_not_reported_response(
+                    option_symbol=option_symbol,
+                    exchange=exchange,
+                    base_symbol=base_symbol,
+                    expiry=expiry,
+                    strike=strike,
+                    opt_type=opt_type,
+                    days_to_expiry=time_to_expiry_days,
+                    spot_price=spot_price,
+                    option_price=option_price,
+                    intrinsic_value=intrinsic_value,
+                    interest_rate=interest_rate,
+                    note=STALE_PRICE_NOTE,
+                ),
+                200,
             )
 
         # Calculate Greeks using Black-76 model

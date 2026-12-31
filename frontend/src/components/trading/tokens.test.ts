@@ -5,9 +5,7 @@ import { describe, expect, it } from 'vitest'
 /**
  * `hsl(var(--x))` is not a colour in this app, and the failure is silent.
  *
- * Two token systems ship side by side: an early `@layer base` block defining
- * HSL channel triplets, and a later unlayered `:root` / `.dark` pair redefining
- * the same names as complete `oklch(...)` colours. The later block wins, so
+ * The theme's colour tokens are complete colours, not HSL channels, so
  * `hsl(var(--primary))` expands to `hsl(oklch(...))`, which is invalid, and the
  * browser drops the whole declaration. Nothing errors. The element simply never
  * paints what you wrote.
@@ -18,9 +16,8 @@ import { describe, expect, it } from 'vitest'
  * shipped without ever appearing on screen. A test asserting the class string
  * cannot catch it, because in jsdom there is no Tailwind and no cascade.
  *
- * Tailwind v4's `@theme` maps `--color-primary` to whichever system is live, so
- * `var(--color-primary)` and the plain `bg-primary` utilities are correct under
- * both. Use those.
+ * Tailwind v4's `@theme` maps each token to a `--color-*` name, so use the
+ * token utility (`bg-primary`) or `var(--color-primary)` instead.
  */
 const SRC_DIR = join(process.cwd(), 'src')
 
@@ -32,11 +29,7 @@ const SRC_DIR = join(process.cwd(), 'src')
  * count cannot grow: a new one fails this test, and removing one of these
  * fails it too, which is what forces the list down rather than letting it rot.
  */
-const KNOWN = new Set([
-  'components/flow/nodes/BaseNode.tsx',
-  'components/ui/sidebar.tsx',
-  'pages/flow/FlowEditor.tsx',
-])
+const KNOWN = new Set(['components/ui/sidebar.tsx'])
 
 /** The comments in TickBox and WatchlistPanel exist to explain the ban. */
 const PROSE = /^\s*(\*|\/\/)/

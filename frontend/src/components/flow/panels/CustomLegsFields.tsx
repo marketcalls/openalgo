@@ -44,6 +44,16 @@ import {
   validateCustomLegs,
 } from '@/lib/flow/customLegs'
 import { cn } from '@/lib/utils'
+import {
+  CHOICE_BUY,
+  CHOICE_OFF,
+  CHOICE_ON,
+  CHOICE_SELL,
+  FIELD_BUTTON,
+  FIELD_INPUT,
+  FIELD_LABEL,
+  FIELD_SELECT,
+} from './inspectorStyles'
 
 interface CustomLegsFieldsProps {
   /** Raw `legs` array as stored on the node. */
@@ -92,6 +102,18 @@ export function CustomLegsFields({
   // stays collapsed so a four-leg condor still fits the sidebar.
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set([0]))
 
+  // A key per row, kept beside the legs rather than stored in them, so the
+  // node holds exactly what the executor reads. A row keeps state of its own
+  // (a strike or expiry being typed rather than picked), and that state has to
+  // stay with its leg when a leg above it is removed or duplicated, which an
+  // index key would hand to the next leg down.
+  const [rows, setRows] = useState(() => ({ next: legs.length, ids: legs.map((_, i) => i) }))
+  // The legs changed length without going through this panel (an import, an
+  // undo): every row starts afresh. Settles in one pass, since the lengths
+  // then agree.
+  const rowIds = rows.ids.length === legs.length ? rows.ids : legs.map((_, i) => rows.next + i)
+  if (rowIds !== rows.ids) setRows({ next: rows.next + legs.length, ids: rowIds })
+
   const commit = (next: CustomLeg[]) => onChange(serializeCustomLegs(next))
 
   const update = (index: number, patch: Partial<CustomLeg>) =>
@@ -99,11 +121,17 @@ export function CustomLegsFields({
 
   const addLeg = () => {
     setExpanded(new Set([legs.length]))
+    setRows((r) => ({ next: r.next + 1, ids: [...r.ids, r.next] }))
     commit([...legs, { ...EMPTY_CUSTOM_LEG, quantity: String(commonQuantity || 1) }])
   }
 
   const duplicateLeg = (index: number) => {
     setExpanded(new Set([index + 1]))
+    setRows((r) => {
+      const ids = [...r.ids]
+      ids.splice(index + 1, 0, r.next)
+      return { next: r.next + 1, ids }
+    })
     const next = [...legs]
     next.splice(index + 1, 0, { ...legs[index] })
     commit(next)
@@ -111,6 +139,7 @@ export function CustomLegsFields({
 
   const removeLeg = (index: number) => {
     setExpanded(new Set())
+    setRows((r) => ({ next: r.next, ids: r.ids.filter((_, i) => i !== index) }))
     commit(legs.filter((_, i) => i !== index))
   }
 
@@ -122,6 +151,7 @@ export function CustomLegsFields({
     })
     if (!seeded.length) return
     setExpanded(new Set())
+    setRows((r) => ({ next: r.next + seeded.length, ids: seeded.map((_, i) => r.next + i) }))
     commit(seeded)
   }
 
@@ -130,15 +160,15 @@ export function CustomLegsFields({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <Label className="text-xs">Legs</Label>
-        <span className="text-[10px] text-muted-foreground">
+        <Label className={FIELD_LABEL}>Legs</Label>
+        <span className="text-xs text-text-2">
           {legs.length}/{MAX_CUSTOM_LEGS}
         </span>
       </div>
 
       <div className="space-y-1">
         <Select value="" onValueChange={loadTemplate}>
-          <SelectTrigger className="h-8" aria-label="Load legs from a readymade strategy">
+          <SelectTrigger className={FIELD_SELECT} aria-label="Load legs from a readymade strategy">
             <SelectValue placeholder="Start from a readymade strategy" />
           </SelectTrigger>
           <SelectContent>
@@ -149,22 +179,20 @@ export function CustomLegsFields({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-text-2">
           Loads that strategy&apos;s legs here so you can change strikes, expiries and sides.
           Replaces the legs below.
         </p>
       </div>
 
       {legs.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border p-3 text-center text-[10px] text-muted-foreground">
+        <p className="rounded-md border border-dashed border-line p-3 text-center text-xs text-text-2">
           No legs yet. Add one, or load a readymade strategy above and edit it.
         </p>
       ) : (
         legs.map((leg, index) => (
           <LegRow
-            // Legs carry no id and are reordered only by add or delete, so the
-            // index is the identity here.
-            key={index}
+            key={rowIds[index]}
             leg={leg}
             index={index}
             open={expanded.has(index)}
@@ -190,7 +218,7 @@ export function CustomLegsFields({
         type="button"
         variant="outline"
         size="sm"
-        className="h-8 w-full text-xs"
+        className={cn(FIELD_BUTTON, 'w-full text-xs')}
         disabled={legs.length >= MAX_CUSTOM_LEGS}
         onClick={addLeg}
       >
@@ -198,9 +226,9 @@ export function CustomLegsFields({
         Add Leg
       </Button>
 
-      {basketProblem && <p className="text-[10px] text-destructive">{basketProblem}</p>}
+      {basketProblem && <p className="text-xs text-loss">{basketProblem}</p>}
 
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-text-2">
         Every leg is placed against the node&apos;s underlying. A leg that names its own expiry is
         how a calendar or diagonal spread is built; leave it on Same as node otherwise.
       </p>
@@ -324,20 +352,18 @@ function LegRow({
   const describedBy = (field: keyof CustomLeg) =>
     problems[field] ? `${id(String(field))}-error` : undefined
 
-  const Problem = ({ field }: { field: keyof CustomLeg }) =>
+  // A render helper called as a function, not a component: a component
+  // declared in here would be a new type on every render and remount its
+  // message each time.
+  const problem = (field: keyof CustomLeg) =>
     problems[field] ? (
-      <p id={`${id(String(field))}-error`} className="text-[10px] text-destructive">
+      <p id={`${id(String(field))}-error`} className="text-xs text-loss">
         {problems[field]}
       </p>
     ) : null
 
   return (
-    <div
-      className={cn(
-        'rounded-lg border p-2',
-        hasProblem ? 'border-destructive/50' : 'border-border'
-      )}
-    >
+    <div className={cn('rounded-md border p-2', hasProblem ? 'border-loss/50' : 'border-line')}>
       <div className="flex items-center gap-1">
         <button
           type="button"
@@ -346,17 +372,15 @@ function LegRow({
           className="flex min-w-0 flex-1 items-center gap-1 text-left"
         >
           {open ? (
-            <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+            <ChevronDown className="h-3 w-3 shrink-0 text-text-2" />
           ) : (
-            <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+            <ChevronRight className="h-3 w-3 shrink-0 text-text-2" />
           )}
-          <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
-            {index + 1}
-          </span>
+          <span className="shrink-0 text-xs font-medium text-text-2">{index + 1}</span>
           <span
             className={cn(
-              'truncate font-mono text-[10px]',
-              leg.action === 'BUY' ? 'text-green-600' : 'text-red-600'
+              'truncate font-mono text-xs',
+              leg.action === 'BUY' ? 'text-buy' : 'text-sell'
             )}
           >
             {describeLeg(leg)}
@@ -376,7 +400,7 @@ function LegRow({
           type="button"
           variant="ghost"
           size="icon"
-          className="h-6 w-6 text-destructive hover:text-destructive"
+          className="h-6 w-6 text-loss hover:text-loss"
           onClick={onRemove}
           aria-label={`Remove leg ${index + 1}`}
         >
@@ -385,7 +409,7 @@ function LegRow({
       </div>
 
       {!open && hasProblem && (
-        <p className="mt-1 pl-5 text-[10px] text-destructive">{Object.values(problems)[0]}</p>
+        <p className="mt-1 pl-5 text-xs text-loss">{Object.values(problems)[0]}</p>
       )}
 
       {open && (
@@ -399,12 +423,9 @@ function LegRow({
                 onClick={() => onUpdate({ action: side })}
                 aria-pressed={leg.action === side}
                 className={cn(
-                  'rounded-lg border py-1.5 text-xs font-semibold',
-                  leg.action === side
-                    ? side === 'BUY'
-                      ? 'border-green-500 bg-green-500/20 text-green-600'
-                      : 'border-red-500 bg-red-500/20 text-red-600'
-                    : 'border-border bg-muted'
+                  'rounded-md border text-xs font-semibold',
+                  FIELD_BUTTON,
+                  leg.action === side ? (side === 'BUY' ? CHOICE_BUY : CHOICE_SELL) : CHOICE_OFF
                 )}
               >
                 {side}
@@ -421,10 +442,9 @@ function LegRow({
                 onClick={() => onUpdate({ optionType: type })}
                 aria-pressed={leg.optionType === type}
                 className={cn(
-                  'rounded-lg border py-1.5 text-xs font-semibold',
-                  leg.optionType === type
-                    ? 'border-primary bg-primary/20 text-primary'
-                    : 'border-border bg-muted'
+                  'rounded-md border text-xs font-semibold',
+                  FIELD_BUTTON,
+                  leg.optionType === type ? CHOICE_ON : CHOICE_OFF
                 )}
               >
                 {type}
@@ -433,7 +453,7 @@ function LegRow({
           </fieldset>
 
           <div className="space-y-1">
-            <Label htmlFor={id('strikeMode')} className="text-[10px] text-muted-foreground">
+            <Label htmlFor={id('strikeMode')} className={FIELD_LABEL}>
               Strike
             </Label>
             <Select
@@ -449,7 +469,11 @@ function LegRow({
                 )
               }
             >
-              <SelectTrigger id={id('strikeMode')} className="h-8" aria-label="Strike mode">
+              <SelectTrigger
+                id={id('strikeMode')}
+                className={FIELD_SELECT}
+                aria-label="Strike mode"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -462,7 +486,7 @@ function LegRow({
             </Select>
             {leg.strikeMode === 'OFFSET' ? (
               <Select value={leg.offset} onValueChange={(v) => onUpdate({ offset: v })}>
-                <SelectTrigger className="h-8" aria-label="Strike offset">
+                <SelectTrigger className={FIELD_SELECT} aria-label="Strike offset">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -475,7 +499,7 @@ function LegRow({
               </Select>
             ) : pickStrike ? (
               <Select value={leg.strike} onValueChange={(v) => onUpdate({ strike: v })}>
-                <SelectTrigger id={id('strike')} className="h-8" aria-label="Strike price">
+                <SelectTrigger id={id('strike')} className={FIELD_SELECT} aria-label="Strike price">
                   <SelectValue placeholder="Pick a listed strike" />
                 </SelectTrigger>
                 <SelectContent>
@@ -485,8 +509,8 @@ function LegRow({
                         <span className="font-mono">{row.strike}</span>
                         <span
                           className={cn(
-                            'text-[10px]',
-                            row.label === 'ATM' ? 'text-amber-500' : 'text-muted-foreground'
+                            'text-xs',
+                            row.label === 'ATM' ? 'font-medium text-foreground' : 'text-text-2'
                           )}
                         >
                           {row.label}
@@ -499,7 +523,7 @@ function LegRow({
             ) : (
               <Input
                 id={id('strike')}
-                className="h-8"
+                className={FIELD_INPUT}
                 placeholder="24500"
                 value={leg.strike}
                 aria-label="Strike price"
@@ -508,29 +532,29 @@ function LegRow({
                 onChange={(e) => onUpdate({ strike: e.target.value })}
               />
             )}
-            <Problem field={leg.strikeMode === 'STRIKE' ? 'strike' : 'offset'} />
+            {problem(leg.strikeMode === 'STRIKE' ? 'strike' : 'offset')}
             {leg.strikeMode === 'STRIKE' && listedStrikes.length > 0 && (
               <button
                 type="button"
-                className="text-[10px] text-muted-foreground underline"
+                className="text-xs text-text-2 underline"
                 onClick={() => setTypeStrike((current) => !current)}
               >
                 {pickStrike ? 'Type a strike or {{variable}}' : 'Pick a listed strike'}
               </button>
             )}
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-xs text-text-2">
               {STRIKE_MODES.find((m) => m.value === leg.strikeMode)?.hint}
             </p>
           </div>
 
           <div className="space-y-1">
-            <Label htmlFor={id('expiry')} className="text-[10px] text-muted-foreground">
+            <Label htmlFor={id('expiry')} className={FIELD_LABEL}>
               Expiry
             </Label>
             {typeExpiry || hasVariableReference(leg.expiry) ? (
               <Input
                 id={id('expiry')}
-                className="h-8 font-mono"
+                className={cn(FIELD_INPUT, 'font-mono')}
                 placeholder="28OCT25"
                 value={leg.expiry}
                 aria-label="Expiry date"
@@ -545,7 +569,7 @@ function LegRow({
                 value={effectiveExpiry}
                 onValueChange={(value) => onUpdate({ expiryMode: 'DATE', expiry: value })}
               >
-                <SelectTrigger id={id('expiry')} className="h-8" aria-label="Expiry">
+                <SelectTrigger id={id('expiry')} className={FIELD_SELECT} aria-label="Expiry">
                   <SelectValue placeholder="Pick an expiry" />
                 </SelectTrigger>
                 <SelectContent>
@@ -557,17 +581,17 @@ function LegRow({
                 </SelectContent>
               </Select>
             )}
-            <Problem field="expiry" />
+            {problem('expiry')}
             {!pinnedExpiry && effectiveExpiry && (
               // Only shown while the leg is still following the node, because
               // that is the state whose behaviour is not visible from the date.
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-text-2">
                 Follows the node, so it rolls to the next expiry.
               </p>
             )}
             <button
               type="button"
-              className="text-[10px] text-muted-foreground underline"
+              className="text-xs text-text-2 underline"
               onClick={() => setTypeExpiry((current) => !current)}
             >
               {typeExpiry ? 'Pick a listed expiry' : 'Type a date or {{variable}}'}
@@ -575,29 +599,29 @@ function LegRow({
           </div>
 
           <div className="space-y-1">
-            <Label htmlFor={id('quantity')} className="text-[10px] text-muted-foreground">
+            <Label htmlFor={id('quantity')} className={FIELD_LABEL}>
               Quantity (Lots)
             </Label>
             <Input
               id={id('quantity')}
-              className="h-8"
+              className={FIELD_INPUT}
               value={leg.quantity}
               aria-invalid={Boolean(problems.quantity)}
               aria-describedby={describedBy('quantity')}
               onChange={(e) => onUpdate({ quantity: e.target.value })}
             />
-            <Problem field="quantity" />
+            {problem('quantity')}
           </div>
 
           <div className="space-y-1">
-            <Label htmlFor={id('product')} className="text-[10px] text-muted-foreground">
+            <Label htmlFor={id('product')} className={FIELD_LABEL}>
               Product
             </Label>
             <Select
               value={effectiveProduct}
               onValueChange={(value) => onUpdate({ product: value })}
             >
-              <SelectTrigger id={id('product')} className="h-8" aria-label="Product">
+              <SelectTrigger id={id('product')} className={FIELD_SELECT} aria-label="Product">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -611,14 +635,14 @@ function LegRow({
           </div>
 
           <div className="space-y-1">
-            <Label htmlFor={id('priceType')} className="text-[10px] text-muted-foreground">
+            <Label htmlFor={id('priceType')} className={FIELD_LABEL}>
               Price Type
             </Label>
             <Select
               value={effectivePriceType}
               onValueChange={(value) => onUpdate({ priceType: value })}
             >
-              <SelectTrigger id={id('priceType')} className="h-8" aria-label="Price type">
+              <SelectTrigger id={id('priceType')} className={FIELD_SELECT} aria-label="Price type">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -633,52 +657,52 @@ function LegRow({
 
           {NEEDS_PRICE.has(effectivePriceType) && (
             <div className="space-y-1">
-              <Label htmlFor={id('price')} className="text-[10px] text-muted-foreground">
+              <Label htmlFor={id('price')} className={FIELD_LABEL}>
                 Price
               </Label>
               <Input
                 id={id('price')}
-                className="h-8"
+                className={FIELD_INPUT}
                 value={leg.price}
                 aria-invalid={Boolean(problems.price)}
                 aria-describedby={describedBy('price')}
                 onChange={(e) => onUpdate({ price: e.target.value })}
               />
-              <Problem field="price" />
+              {problem('price')}
             </div>
           )}
 
           {NEEDS_TRIGGER.has(effectivePriceType) && (
             <div className="space-y-1">
-              <Label htmlFor={id('triggerPrice')} className="text-[10px] text-muted-foreground">
+              <Label htmlFor={id('triggerPrice')} className={FIELD_LABEL}>
                 Trigger Price
               </Label>
               <Input
                 id={id('triggerPrice')}
-                className="h-8"
+                className={FIELD_INPUT}
                 value={leg.triggerPrice}
                 aria-invalid={Boolean(problems.triggerPrice)}
                 aria-describedby={describedBy('triggerPrice')}
                 onChange={(e) => onUpdate({ triggerPrice: e.target.value })}
               />
-              <Problem field="triggerPrice" />
+              {problem('triggerPrice')}
             </div>
           )}
 
           <div className="space-y-1">
-            <Label htmlFor={id('splitSize')} className="text-[10px] text-muted-foreground">
+            <Label htmlFor={id('splitSize')} className={FIELD_LABEL}>
               Split Size
             </Label>
             <Input
               id={id('splitSize')}
-              className="h-8"
+              className={FIELD_INPUT}
               placeholder="0 (no split)"
               value={leg.splitSize}
               aria-invalid={Boolean(problems.splitSize)}
               aria-describedby={describedBy('splitSize')}
               onChange={(e) => onUpdate({ splitSize: e.target.value })}
             />
-            <Problem field="splitSize" />
+            {problem('splitSize')}
           </div>
 
           <ContractHint
@@ -723,13 +747,13 @@ function ContractHint({
   underlyingSymbol,
 }: ContractHintProps) {
   if (loading) {
-    return <p className="text-[10px] text-muted-foreground">Loading listed contracts...</p>
+    return <p className="text-xs text-text-2">Loading listed contracts...</p>
   }
   if (failed) {
     // Not an error state for the leg: the workflow is still editable by hand,
     // and this is the ordinary case when no broker session is live.
     return (
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-text-2">
         Listed contracts unavailable, so strike and expiry are typed here. They are checked when the
         workflow is saved.
       </p>
@@ -737,12 +761,12 @@ function ContractHint({
   }
 
   return (
-    <div className="space-y-0.5 border-t border-border pt-1.5">
+    <div className="space-y-0.5 border-t border-line pt-1.5">
       {symbol && leg.strikeMode === 'STRIKE' && (
-        <p className="font-mono text-[10px] text-foreground">{symbol}</p>
+        <p className="font-mono text-xs text-foreground">{symbol}</p>
       )}
       {underlyingLtp !== null && (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-text-2">
           {underlyingSymbol ?? 'Underlying'} {underlyingLtp}
           {atm !== null ? ` - ATM ${atm}` : ''}
         </p>

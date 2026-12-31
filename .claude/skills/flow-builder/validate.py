@@ -2,10 +2,11 @@
 
     uv run python .claude/skills/flow-builder/validate.py my_workflow.json
 
-Two layers. The first is the importer's own `validate_workflow`, called
-directly rather than reimplemented, so this can never disagree with what the
-server will accept. The second is a set of checks the importer deliberately does
-not make, because they are not errors so much as near-certain mistakes:
+Two layers. The first is what the importer runs: `migrate_legacy_node_data`,
+then `validate_workflow`, called directly rather than reimplemented, so this can
+never disagree with what the server will accept. The second is a set of checks
+the importer deliberately does not make, because they are not errors so much as
+near-certain mistakes:
 
 * a `data` key no executor reads. Flow ignores unknown keys, so `strikeOffset`
   instead of `offset` silently leaves the node on its default. Every field this
@@ -31,11 +32,12 @@ load_dotenv(ROOT / ".env")
 
 from services.flow_workflow_validator import (  # noqa: E402
     VALID_NODE_TYPES,
+    migrate_legacy_node_data,
     validate_workflow,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from generate_reference import TRIGGERS, executor_keys  # noqa: E402
+from generate_reference import TRIGGERS, builtin_variables, executor_keys  # noqa: E402
 
 # Read by the runtime for every node, not by any one node's method.
 UNIVERSAL_KEYS = {
@@ -81,10 +83,7 @@ def dangling_references(nodes: list) -> list[str]:
         name = node.get("data", {}).get("variableName") or node.get("data", {}).get("name")
         if node.get("type") == "variable" and isinstance(name, str) and name.strip():
             produced.add(name.strip())
-    builtins = {
-        "timestamp", "date", "time", "year", "month", "day", "hour",
-        "minute", "second", "weekday", "iso_timestamp",
-    }
+    builtins = builtin_variables()
     out = []
     for node in nodes:
         for key, value in node.get("data", {}).items():
@@ -111,6 +110,10 @@ def main() -> int:
         return 2
 
     payload = load(path)
+    if isinstance(payload.get("nodes"), list):
+        payload["nodes"], notes = migrate_legacy_node_data(payload["nodes"])
+        for note in notes:
+            print(f"  MIGRATED {note}")
     nodes = payload.get("nodes") or []
 
     # Layer 1: exactly what the importer will run.

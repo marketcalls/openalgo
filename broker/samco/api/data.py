@@ -684,6 +684,12 @@ class BrokerData:
                     "ltp": safe_float(quote.get("lastTradePrice")),
                     "prev_close": safe_float(quote.get("previousClose")),
                     "volume": safe_int(quote.get("totalTradeVolume")),
+                    # Samco's documented samples count openInterest in units on
+                    # NFO and BFO, as NSE and BSE publish it. Its unit on MCX,
+                    # here and in /quote/getQuote, is undocumented; the per-lot
+                    # field, openInterestInLot, is documented only on the option
+                    # chain and future chain endpoints, which this adapter does
+                    # not call.
                     "oi": safe_int(quote.get("openInterest")),
                 },
             }

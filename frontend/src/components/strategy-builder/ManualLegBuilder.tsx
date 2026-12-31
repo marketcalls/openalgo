@@ -1,5 +1,5 @@
-import { ListPlus, Minus, Plus, PlusCircle } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Minus, Plus } from 'lucide-react'
+import { useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -17,6 +17,7 @@ import {
 import { strikeMoneyness } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import type { OptionStrike } from '@/types/option-chain'
+import { MICRO_LABEL, moneynessTagClass, RULE, SEGMENT_TRACK, segmentClass } from './tags'
 
 export type LegDraftSegment = 'OPTION' | 'FUTURE'
 export type LegDraftSide = 'BUY' | 'SELL'
@@ -69,10 +70,47 @@ export interface ManualLegBuilderProps {
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
   return (
-    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-      {children}
-    </span>
+    <span className={cn(MICRO_LABEL, 'flex h-4 items-center justify-between')}>{children}</span>
   )
+}
+
+/** The chosen expiry when the list offers it, else the list's first, else none. */
+function offeredExpiry(available: string[], expiry: string): string {
+  if (available.length === 0) return ''
+  return available.includes(expiry) ? expiry : available[0]
+}
+
+/**
+ * A live tick's fresh market data for the option already resolved, or null
+ * when the tick does not describe that same contract.
+ */
+function liveRefresh(
+  resolved: ResolvedLegMarket | null,
+  liveChain: ListedOptionChainResponse | null,
+  segment: LegDraftSegment,
+  expiry: string,
+  optionType: LegDraftType,
+  strike: number | undefined
+): ResolvedLegMarket | null {
+  if (
+    resolved === null ||
+    segment !== 'OPTION' ||
+    strike === undefined ||
+    liveChain?.status !== 'success' ||
+    normalizeExpiryCode(liveChain.expiry_date) !== normalizeExpiryCode(expiry)
+  ) {
+    return null
+  }
+  const refreshed = resolveOptionContract(liveChain, optionType, strike)
+  if (
+    refreshed === null ||
+    resolved.symbol !== refreshed.symbol ||
+    resolved.exchange !== refreshed.exchange ||
+    normalizeExpiryCode(resolved.expiry) !== normalizeExpiryCode(refreshed.expiry)
+  ) {
+    return null
+  }
+  return refreshed
 }
 
 export function ManualLegBuilder({
@@ -104,22 +142,23 @@ export function ManualLegBuilder({
   const resolveGenerationRef = useRef(0)
   const chainGenerationRef = useRef(0)
   const liveChainRef = useRef(liveChain)
-  liveChainRef.current = liveChain
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    liveChainRef.current = liveChain
+  })
   const liveChainIdentity = liveChain
     ? `${liveChain.status}:${normalizeExpiryCode(liveChain.expiry_date)}`
     : ''
 
   const availableExpiries = segment === 'FUTURE' ? futureExpiries : expiries
 
-  useEffect(() => {
-    if (availableExpiries.length === 0) {
-      setExpiry('')
-      return
-    }
-    if (!availableExpiries.includes(expiry)) {
-      setExpiry(availableExpiries[0])
-    }
-  }, [availableExpiries, expiry])
+  // An expiry the current list does not offer moves to the list's first, or to
+  // none. Corrected during render rather than in an effect, so the stale expiry
+  // is never committed and nothing downstream runs for it. It converges: the
+  // corrected value is always one the list accepts.
+  const validExpiry = offeredExpiry(availableExpiries, expiry)
+  if (validExpiry !== expiry) setExpiry(validExpiry)
 
   useEffect(() => {
     const generation = ++chainGenerationRef.current
@@ -234,29 +273,16 @@ export function ManualLegBuilder({
   // canonical identity still matches, without clearing it, incrementing the
   // resolver generation, or issuing another request. Far expiries and futures
   // deliberately ignore active-chain ticks.
-  useEffect(() => {
-    if (
-      segment !== 'OPTION' ||
-      strike === undefined ||
-      liveChain?.status !== 'success' ||
-      normalizeExpiryCode(liveChain.expiry_date) !== normalizeExpiryCode(expiry)
-    ) {
-      return
-    }
-    const refreshed = resolveOptionContract(liveChain, optionType, strike)
-    if (refreshed === null) return
-    setResolvedContract((current) => {
-      if (
-        current === null ||
-        current.symbol !== refreshed.symbol ||
-        current.exchange !== refreshed.exchange ||
-        normalizeExpiryCode(current.expiry) !== normalizeExpiryCode(refreshed.expiry)
-      ) {
-        return current
-      }
-      return refreshed
-    })
-  }, [expiry, liveChain, optionType, segment, strike])
+  //
+  // Applied during render when a new tick arrives, rather than in an effect
+  // after it has been drawn. A selection change needs nothing here: the
+  // resolver clears the contract and resolves the new one.
+  const [tickedChain, setTickedChain] = useState(liveChain)
+  if (liveChain !== tickedChain) {
+    setTickedChain(liveChain)
+    const refreshed = liveRefresh(resolvedContract, liveChain, segment, expiry, optionType, strike)
+    if (refreshed !== null) setResolvedContract(refreshed)
+  }
 
   const canAdd = Boolean(
     resolvedContract && !isResolving && !isChainResolving && !chainError && lots > 0
@@ -291,44 +317,35 @@ export function ManualLegBuilder({
   const currentMoneyness = strikeMoneyness(strike, selectionAtmStrike, strikeStep, optionType)
 
   return (
-    <div className="min-w-0 max-w-full overflow-hidden rounded-xl border bg-card shadow-sm">
-      {/* Header — icon + title only. Buy/Sell moved down next to Add. */}
-      <div className="flex items-center justify-between border-b bg-gradient-to-r from-muted/30 to-transparent px-4 py-3">
-        <div className="flex items-center gap-2">
-          <div className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-emerald-500/15 to-blue-500/15 text-emerald-600 dark:text-emerald-400">
-            <ListPlus className="h-3.5 w-3.5" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold leading-none">Add a Position</h3>
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Build legs manually with custom strike, expiry and side
-            </p>
-          </div>
-        </div>
+    <div className="flex min-w-0 max-w-full flex-col">
+      {/* Header: title, and the resolved contract's LTP. */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-3 px-4">
+        <h3 className="text-sm leading-5 font-semibold text-foreground">Add a Position</h3>
         {resolvedContract && (
-          <div className="hidden items-center gap-2 text-[11px] sm:flex">
-            <span className="flex items-center gap-1.5 text-muted-foreground">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-              LTP
-              <span className="font-bold tabular-nums text-foreground">
-                ₹{resolvedContract.marketPrice.toFixed(2)}
-              </span>
+          <span className="flex items-center gap-1.5 text-xs text-text-2">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-profit" />
+            LTP
+            <span className="font-mono text-foreground tabular-nums">
+              ₹{resolvedContract.marketPrice.toFixed(2)}
             </span>
-          </div>
+          </span>
         )}
       </div>
+      <p className="px-4 pb-2 text-xs text-text-3">
+        Build legs manually with custom strike, expiry and side
+      </p>
 
-      {/* Action row — everything inline so mouse travel is minimal. */}
-      <div className="flex flex-wrap items-end gap-3 px-4 py-4">
+      {/* Fields: two columns of three. */}
+      <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 px-4 pb-3">
         {/* Segment */}
-        <div className="flex min-w-[120px] flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1">
           <FieldLabel>Segment</FieldLabel>
           <Select value={segment} onValueChange={(v) => setSegment(v as LegDraftSegment)}>
             <SelectTrigger
               aria-label="Segment"
               aria-invalid={contractError !== null}
               aria-describedby={contractError ? contractErrorId : undefined}
-              className="h-9 text-xs font-medium"
+              className="data-[size=default]:h-11 md:data-[size=default]:h-8"
             >
               <SelectValue />
             </SelectTrigger>
@@ -340,20 +357,20 @@ export function ManualLegBuilder({
         </div>
 
         {/* Expiry */}
-        <div className="flex min-w-[140px] flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1">
           <FieldLabel>Expiry</FieldLabel>
           <Select value={expiry} onValueChange={setExpiry}>
             <SelectTrigger
               aria-label="Expiry"
               aria-invalid={contractError !== null}
               aria-describedby={contractError ? contractErrorId : undefined}
-              className="h-9 text-xs font-medium"
+              className="data-[size=default]:h-11 font-mono md:data-[size=default]:h-8"
             >
               <SelectValue placeholder={availableExpiries.length === 0 ? 'None' : 'Select'} />
             </SelectTrigger>
             <SelectContent>
               {availableExpiries.map((ex) => (
-                <SelectItem key={ex} value={ex}>
+                <SelectItem key={ex} value={ex} className="font-mono">
                   {ex}
                 </SelectItem>
               ))}
@@ -364,35 +381,26 @@ export function ManualLegBuilder({
         {segment === 'OPTION' && (
           <>
             {/* Strike + inline moneyness */}
-            <div className="flex min-w-[140px] flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1">
               <FieldLabel>
-                <span className="inline-flex items-center gap-1.5">
-                  Strike
-                  {currentMoneyness && (
-                    <span
-                      className={cn(
-                        'rounded px-1 py-px text-[9px] font-bold uppercase tracking-wider normal-case',
-                        currentMoneyness.kind === 'ATM' &&
-                          'bg-amber-500/15 text-amber-700 dark:text-amber-400',
-                        currentMoneyness.kind === 'ITM' &&
-                          'bg-sky-500/15 text-sky-700 dark:text-sky-400',
-                        currentMoneyness.kind === 'OTM' && 'bg-muted text-muted-foreground'
-                      )}
-                    >
-                      {currentMoneyness.label}
-                    </span>
-                  )}
-                </span>
+                Strike
+                {currentMoneyness && (
+                  <span className={moneynessTagClass(currentMoneyness.kind)}>
+                    {currentMoneyness.label}
+                  </span>
+                )}
               </FieldLabel>
               <Select
                 value={strike !== undefined ? String(strike) : ''}
                 onValueChange={(v) => setStrike(Number(v))}
               >
+                {/* The field label already carries the chosen strike's moneyness tag, so
+                    the trigger shows the strike alone and the tag is never clipped. */}
                 <SelectTrigger
                   aria-label="Strike"
                   aria-invalid={contractError !== null}
                   aria-describedby={contractError ? contractErrorId : undefined}
-                  className="h-9 text-xs font-medium tabular-nums"
+                  className="data-[size=default]:h-11 font-mono tabular-nums md:data-[size=default]:h-8 [&_[data-slot=select-value]>span+span]:hidden"
                 >
                   <SelectValue placeholder="Select" />
                 </SelectTrigger>
@@ -401,18 +409,9 @@ export function ManualLegBuilder({
                     const m = strikeMoneyness(s, selectionAtmStrike, strikeStep, optionType)
                     return (
                       <SelectItem key={s} value={String(s)}>
-                        <span className="tabular-nums">{s}</span>
+                        <span className="font-mono tabular-nums">{s}</span>
                         {m && (
-                          <span
-                            className={cn(
-                              'ml-2 text-[9px] font-semibold uppercase tracking-wider',
-                              m.kind === 'ATM' && 'text-amber-600 dark:text-amber-400',
-                              m.kind === 'ITM' && 'text-sky-600 dark:text-sky-400',
-                              m.kind === 'OTM' && 'text-muted-foreground'
-                            )}
-                          >
-                            {m.label}
-                          </span>
+                          <span className={cn(moneynessTagClass(m.kind), 'ml-2')}>{m.label}</span>
                         )}
                       </SelectItem>
                     )
@@ -422,23 +421,18 @@ export function ManualLegBuilder({
             </div>
 
             {/* CE / PE */}
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1">
               <FieldLabel>Type</FieldLabel>
               <fieldset
                 aria-label="Option type"
                 aria-describedby={contractError ? contractErrorId : undefined}
-                className="inline-flex h-9 min-w-0 overflow-hidden rounded-md border bg-background p-0.5"
+                className={SEGMENT_TRACK}
               >
                 <button
                   type="button"
                   onClick={() => setOptionType('CE')}
                   aria-pressed={optionType === 'CE'}
-                  className={cn(
-                    'rounded-sm px-3 text-[11px] font-bold transition',
-                    optionType === 'CE'
-                      ? 'bg-foreground text-background'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
+                  className={segmentClass(optionType === 'CE', true)}
                 >
                   CE
                 </button>
@@ -446,12 +440,7 @@ export function ManualLegBuilder({
                   type="button"
                   onClick={() => setOptionType('PE')}
                   aria-pressed={optionType === 'PE'}
-                  className={cn(
-                    'rounded-sm px-3 text-[11px] font-bold transition',
-                    optionType === 'PE'
-                      ? 'bg-foreground text-background'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
+                  className={segmentClass(optionType === 'PE', true)}
                 >
                   PE
                 </button>
@@ -460,23 +449,15 @@ export function ManualLegBuilder({
           </>
         )}
 
-        {/* Buy / Sell — now inline, right where mouse already is. */}
-        <div className="flex flex-col gap-1.5">
+        {/* Buy / Sell */}
+        <div className="flex min-w-0 flex-col gap-1">
           <FieldLabel>Side</FieldLabel>
-          <fieldset
-            aria-label="Trade side"
-            className="inline-flex h-9 min-w-0 overflow-hidden rounded-md border bg-background p-0.5"
-          >
+          <fieldset aria-label="Trade side" className={SEGMENT_TRACK}>
             <button
               type="button"
               onClick={() => setSide('BUY')}
               aria-pressed={side === 'BUY'}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-sm px-3 text-[11px] font-bold uppercase tracking-wider transition',
-                side === 'BUY'
-                  ? 'bg-emerald-700 text-white shadow-sm dark:bg-emerald-600'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
+              className={segmentClass(side === 'BUY')}
             >
               Buy
             </button>
@@ -484,12 +465,7 @@ export function ManualLegBuilder({
               type="button"
               onClick={() => setSide('SELL')}
               aria-pressed={side === 'SELL'}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-sm px-3 text-[11px] font-bold uppercase tracking-wider transition',
-                side === 'SELL'
-                  ? 'bg-rose-700 text-white shadow-sm dark:bg-rose-600'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
+              className={segmentClass(side === 'SELL')}
             >
               Sell
             </button>
@@ -497,16 +473,16 @@ export function ManualLegBuilder({
         </div>
 
         {/* Lot Qty */}
-        <div className="flex flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1">
           <FieldLabel>Lot Qty</FieldLabel>
-          <div className="inline-flex h-9 w-[120px] items-center overflow-hidden rounded-md border bg-background">
+          <div className="inline-flex h-11 w-full min-w-0 items-center overflow-hidden rounded-md border border-edge bg-raised md:h-8">
             <button
               type="button"
               onClick={() => setLots(Math.max(1, lots - 1))}
-              className="flex h-full w-9 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="flex h-full w-11 shrink-0 items-center justify-center text-text-2 outline-none hover:bg-pressed hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:w-8"
               aria-label="Decrease lots"
             >
-              <Minus className="h-3.5 w-3.5" />
+              <Minus className="size-3.5" />
             </button>
             <input
               type="number"
@@ -514,50 +490,42 @@ export function ManualLegBuilder({
               min={1}
               value={lots}
               onChange={(e) => setLots(Math.max(1, Number(e.target.value) || 1))}
-              className="h-full w-full border-x bg-transparent text-center text-xs font-bold tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              className="h-full w-full min-w-0 bg-transparent text-center font-mono text-base text-foreground tabular-nums outline-none [appearance:textfield] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:text-sm [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
             <button
               type="button"
               onClick={() => setLots(lots + 1)}
-              className="flex h-full w-9 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="flex h-full w-11 shrink-0 items-center justify-center text-text-2 outline-none hover:bg-pressed hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:w-8"
               aria-label="Increase lots"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="size-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Context-aware Add button — color + label mirror the selected side,
-            so the visual intent matches what will be added. */}
-        <div className="ml-auto flex flex-col gap-1.5">
-          <FieldLabel>&nbsp;</FieldLabel>
-          <Button
-            size="sm"
-            onClick={handleAdd}
-            disabled={!canAdd}
-            className={cn(
-              'h-9 gap-1.5 px-4 text-xs font-bold uppercase tracking-wider transition',
-              side === 'BUY'
-                ? 'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-700'
-                : 'bg-rose-700 text-white hover:bg-rose-800 dark:bg-rose-600 dark:hover:bg-rose-700'
-            )}
-          >
-            <PlusCircle className="h-3.5 w-3.5" />
-            {side === 'BUY' ? 'Add Buy' : 'Add Sell'}{' '}
-            <span className="rounded bg-white/20 px-1.5 py-px text-[10px] font-bold tabular-nums">
-              {side === 'BUY' ? '+' : '-'}
-              {lots}x
-            </span>
-          </Button>
-        </div>
+        {/* Add: its colour and label follow the chosen side, so the hue means the side. */}
+        <Button
+          variant={side === 'BUY' ? 'buy' : 'sell'}
+          onClick={handleAdd}
+          disabled={!canAdd}
+          className="col-span-2 mt-0.5 h-11 w-full md:h-8"
+        >
+          <Plus className="size-4" />
+          {side === 'BUY' ? 'Add Buy' : 'Add Sell'}{' '}
+          <span className="font-mono tabular-nums">
+            {side === 'BUY' ? '+' : '-'}
+            {lots}x
+          </span>
+        </Button>
       </div>
 
       {(isResolving || isChainResolving || contractError || chainError) && (
         <div
           id={contractError || chainError ? contractErrorId : undefined}
           className={cn(
-            'border-t px-4 py-2 text-[11px]',
-            contractError || chainError ? 'text-destructive' : 'text-muted-foreground'
+            'border-t px-4 py-2 text-xs',
+            RULE,
+            contractError || chainError ? 'text-loss' : 'text-text-2'
           )}
           role={contractError || chainError ? 'alert' : 'status'}
         >
@@ -567,19 +535,9 @@ export function ManualLegBuilder({
         </div>
       )}
 
-      {/* Live symbol footer (LTP was moved to header; keep symbol here). */}
+      {/* The resolved contract. */}
       {resolvedContract && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-4 py-2">
-          <span className="text-[10px] text-muted-foreground sm:hidden">
-            LTP
-            <span className="ml-1 font-bold tabular-nums text-foreground">
-              ₹{resolvedContract.marketPrice.toFixed(2)}
-            </span>
-          </span>
-          <span className="font-mono text-[10px] text-muted-foreground">
-            {resolvedContract.symbol}
-          </span>
-        </div>
+        <div className="px-4 pb-3 font-mono text-xs text-text-2">{resolvedContract.symbol}</div>
       )}
     </div>
   )

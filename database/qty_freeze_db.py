@@ -70,6 +70,34 @@ class QtyFreeze(Base):
     __table_args__ = (Index("idx_exchange_symbol", "exchange", "symbol", unique=True),)
 
 
+class QtyFreezeShipped(Base):
+    """
+    The limit OpenAlgo last gave this install for each underlying.
+
+    An upgrade replaces a limit only while it is still the one here, so a limit an
+    admin set stays, and so does the deletion of one.
+    """
+
+    __tablename__ = "qty_freeze_shipped"
+
+    exchange = Column(String(10), primary_key=True)
+    symbol = Column(String(50), primary_key=True)
+    freeze_qty = Column(Integer, nullable=False)
+
+
+def record_shipped(session, exchange: str, limits: dict[str, int]) -> None:
+    """
+    Note the limits this install has been given
+
+    Args:
+        session: The session to add to. The caller commits it.
+        exchange: Exchange code
+        limits: Underlying -> freeze limit
+    """
+    for symbol, limit in limits.items():
+        session.merge(QtyFreezeShipped(exchange=exchange, symbol=symbol, freeze_qty=limit))
+
+
 def init_db():
     """Initialize the qty_freeze database table"""
     from database.db_init_helper import init_db_with_logging
@@ -240,7 +268,7 @@ def get_freeze_qty_for_option(option_symbol: str, exchange: str) -> int:
 
     # Try to match known index symbols first. Longest-prefix-first so e.g. NIFTYNXT50
     # and NIFTYFPI are not shadowed by NIFTY, and SENSEX50 is not shadowed by SENSEX.
-    # NIFTYFPI's freeze limit (53,900) is fifteen times NIFTY's, so falling through
+    # NIFTYFPI's freeze limit (8,500) is nearly five times NIFTY's, so falling through
     # to NIFTY split its orders into far more slices than the exchange requires.
     index_symbols = [
         "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "NIFTYFPI", "NIFTY",
@@ -298,10 +326,13 @@ def ensure_qty_freeze_tables_exists():
             csv_path = os.path.join(os.path.dirname(__file__), "..", "data", "qtyfreeze.csv")
             if os.path.exists(csv_path):
                 logger.info(f"Qty Freeze DB: Loading freeze quantities from {csv_path}")
-                load_freeze_qty_from_csv(csv_path, "NFO")
+                if load_freeze_qty_from_csv(csv_path, "NFO"):
+                    record_shipped(db_session, "NFO", get_all_freeze_qty("NFO"))
+                    db_session.commit()
             else:
                 logger.debug("Qty Freeze DB: No CSV file found, table remains empty")
     except Exception as e:
+        db_session.rollback()
         logger.debug(f"Qty Freeze DB: Auto-load may have race condition: {e}")
 
     # Load cache at startup

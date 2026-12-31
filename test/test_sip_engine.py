@@ -170,7 +170,8 @@ def test_bse_and_nse_differ_only_in_the_exchange_fee():
                   costs=india_costs("NSE"))
     bse = run_sip(flat(), "X", "BSE", date(2020, 1, 1), date(2020, 6, 30), 10000,
                   costs=india_costs("BSE"))
-    assert bse.charge_breakdown["exchange_txn"] > nse.charge_breakdown["exchange_txn"]
+    fees = [run.charge_breakdown["exchange_txn"] for run in (bse, nse)]
+    assert fees[0] / fees[1] == pytest.approx(300 / 307, abs=2e-3)
     assert bse.charge_breakdown["stt"] == pytest.approx(nse.charge_breakdown["stt"])
 
 

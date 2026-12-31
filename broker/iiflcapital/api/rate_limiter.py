@@ -152,9 +152,9 @@ def is_rate_limited(status_code: int, message: str = "") -> bool:
     match covers IIFL's generic EC003 "Something went wrong, please try
     after some time" error, the closest documented analogue.
 
-    Retryable means a read may be retried. An order write that gets this
-    answer is never resent (see order_api._request): EC003 can arrive after
-    IIFL accepted the order.
+    Retryable means a read may be retried. An order write that gets a retry
+    hint is not resent, because EC003 can arrive after IIFL accepted the order.
+    Which HTTP 429 lets one be sent again is decided in order_api._request.
     """
     if status_code == 429:
         return True

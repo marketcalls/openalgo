@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
-import { applyChartDialogMetrics, buildChartTheme, isLightTheme } from '@/lib/trading/chartTheme'
+import { useEffect, useInsertionEffect, useRef } from 'react'
 import type { BottomBarPane, TradingBottomBar } from '@/lib/trading/bottomBar'
+import { applyChartDialogMetrics, buildChartTheme, isLightTheme } from '@/lib/trading/chartTheme'
+import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -40,9 +41,13 @@ export function ChartBottomBar({
   const rootRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<TradingBottomBar | null>(null)
   const paneRef = useRef(pane)
-  paneRef.current = pane
   const panesRef = useRef(panes)
-  panesRef.current = panes
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    paneRef.current = pane
+    panesRef.current = panes
+  })
   const { mode, appMode } = useThemeStore()
 
   useEffect(() => {
@@ -92,6 +97,37 @@ export function ChartBottomBar({
   }, [mode, appMode])
 
   return (
-    <div ref={rootRef} className="pointer-events-none absolute inset-0" data-trading-bottombar />
+    <div
+      ref={rootRef}
+      // The engine draws the bar; these only say which of the app's tokens it
+      // wears. It sits on the band's ground (canvas) like the toolbar and the
+      // rails, its top rule turns dashed in Analyzer, and its figures (the
+      // ranges and the clock) are in the mono, as every figure on the terminal
+      // is. The tokens are set on the bar itself, under the root the engine
+      // writes its own set on, so the menus it opens from here keep the
+      // engine's overlay ground.
+      className={cn(
+        'pointer-events-none absolute inset-0',
+        '[&>.oac-bottombar]:[--oac-panel:var(--canvas)] [&>.oac-bottombar]:[--oac-tx:var(--foreground)] [&>.oac-bottombar]:[--oac-faint:var(--text-3)]',
+        '[&>.oac-bottombar]:[border-top-style:var(--rule-style)]!',
+        // Raw, so the class keeps the escaped underscores of the engine's
+        // names: a bare underscore in a variant reads as a space.
+        String.raw`[&_.oac-bottombar\_\_range]:font-mono! [&_.oac-bottombar\_\_clock]:font-mono!`,
+        // Touch: the controls keep their drawn 22, and on a tablet and a
+        // phone each takes an invisible layer 37 and 45 high, measured from
+        // inside the control's 1px border, so it is at least the 36 and 44 a
+        // finger needs even where the strip sits on a half pixel. The widget
+        // root ends at the strip's bottom edge and clips there, so the layer
+        // reaches up over the chart's time axis rather than down into the
+        // dock. The strip stops clipping upwards (it still clips sideways),
+        // and the ranges row, which clips its own overflow, takes the same
+        // padding with a margin that cancels it, so the layer stays inside
+        // the box it clips to and the row stays put.
+        'max-xl:[&>.oac-bottombar]:[overflow-x:clip]! max-xl:[&>.oac-bottombar]:[overflow-y:visible]!',
+        "max-xl:[&_.oac-bottombar_button]:relative max-xl:[&_.oac-bottombar_button]:before:absolute max-xl:[&_.oac-bottombar_button]:before:inset-x-0 max-xl:[&_.oac-bottombar_button]:before:-top-[14px] max-xl:[&_.oac-bottombar_button]:before:-bottom-[3px] max-xl:[&_.oac-bottombar_button]:before:content-[''] max-md:[&_.oac-bottombar_button]:before:-top-[22px]",
+        String.raw`max-xl:[&_.oac-bottombar\_\_ranges]:-mt-[14px] max-xl:[&_.oac-bottombar\_\_ranges]:pt-[14px] max-xl:[&_.oac-bottombar\_\_ranges]:-mb-[3px] max-xl:[&_.oac-bottombar\_\_ranges]:pb-[3px] max-md:[&_.oac-bottombar\_\_ranges]:-mt-[22px] max-md:[&_.oac-bottombar\_\_ranges]:pt-[22px]`
+      )}
+      data-trading-bottombar
+    />
   )
 }

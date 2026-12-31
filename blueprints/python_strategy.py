@@ -50,7 +50,7 @@ from database.market_calendar_db import (
 from utils import runtime, stream_registry
 from utils.constants import CRYPTO_EXCHANGES
 from utils.db_sessions import releases_scoped_sessions
-from utils.session import check_session_validity
+from utils.session import check_session_validity, is_session_expiry_disabled
 from utils.shutdown import register_shutdown_hook
 
 # Setup logging
@@ -1480,7 +1480,7 @@ def is_trading_day(exchange: str = DEFAULT_STRATEGY_EXCHANGE) -> bool:
 
         if exch in CRYPTO_EXCHANGES:
             return True
-        if os.getenv("DISABLE_SESSION_EXPIRY", "false").lower() == "true":
+        if is_session_expiry_disabled():
             return True
 
         today = datetime.now(IST).date()
@@ -1540,7 +1540,7 @@ def get_market_status(exchange: str = DEFAULT_STRATEGY_EXCHANGE) -> dict:
                 "exchange": exch,
             }
 
-        if os.getenv("DISABLE_SESSION_EXPIRY", "false").lower() == "true":
+        if is_session_expiry_disabled():
             return {
                 "is_open": True,
                 "is_trading": True,
@@ -2931,8 +2931,9 @@ def get_schedule_status(config):
 
 #: Display order and descriptive names for the /python exchange selector. Only
 #: the *name* lives here. The session window shown beside it is read from the
-#: market calendar DB, so a timing change (SEBI's F&O close moving to 15:40, an
-#: admin edit under /admin/timings) reaches this dropdown without a code change.
+#: market calendar DB, so a timing change (the F&O close moving to 15:45 on
+#: 7 December 2026, an admin edit under /admin/timings) reaches this dropdown
+#: without a code change.
 STRATEGY_EXCHANGE_NAMES = [
     ("NSE", "Equity"),
     ("BSE", "Equity"),

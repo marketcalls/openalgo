@@ -49,6 +49,15 @@ import {
   validateLeg,
 } from '@/lib/flow/marginPositions'
 import { cn } from '@/lib/utils'
+import {
+  CHOICE_BUY,
+  CHOICE_OFF,
+  CHOICE_SELL,
+  FIELD_BUTTON,
+  FIELD_INPUT,
+  FIELD_LABEL,
+  FIELD_SELECT,
+} from './inspectorStyles'
 
 interface MarginPositionsFieldsProps {
   /** Raw `positionsJson` string as stored on the node. */
@@ -182,14 +191,14 @@ export function MarginPositionsFields({ value, onChange }: MarginPositionsFields
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <Label className="text-xs" id="margin-positions-label">
+        <Label className={FIELD_LABEL} id="margin-positions-label">
           Positions
         </Label>
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="h-6 px-2 text-[10px]"
+          className="h-6 px-2 text-xs"
           // Field mode cannot represent either case, so offering the switch
           // would promise an edit that silently discards the basket.
           disabled={templated || error !== null}
@@ -220,16 +229,16 @@ export function MarginPositionsFields({ value, onChange }: MarginPositionsFields
             onChange={(e) => onChange(e.target.value)}
           />
           {error ? (
-            <p id="margin-json-help" className="text-[10px] text-destructive">
+            <p id="margin-json-help" className="text-xs text-loss">
               {error}
             </p>
           ) : templated ? (
-            <p id="margin-json-help" className="text-[10px] text-muted-foreground">
+            <p id="margin-json-help" className="text-xs text-text-2">
               This basket uses {'{{variable}}'} references, which are interpolated before the JSON
               is parsed at run time. Field editing is unavailable so the references are not lost.
             </p>
           ) : (
-            <p id="margin-json-help" className="text-[10px] text-muted-foreground">
+            <p id="margin-json-help" className="text-xs text-text-2">
               Every leg needs symbol, exchange, action, quantity, product and pricetype. Use this
               view for {'{{variable}}'} references, which are interpolated before the JSON is
               parsed.
@@ -239,7 +248,7 @@ export function MarginPositionsFields({ value, onChange }: MarginPositionsFields
       ) : (
         <>
           {legs.length === 0 ? (
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-xs text-text-2">
               No positions yet. Margin is estimated for the basket as a whole.
             </p>
           ) : (
@@ -247,6 +256,7 @@ export function MarginPositionsFields({ value, onChange }: MarginPositionsFields
               <LegRow
                 // Legs have no stable id and can be reordered only by delete,
                 // so the index is the identity here.
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- every input is controlled from its leg, and the row's only state (the quantity draft) is cleared on blur, which comes before any Remove click
                 key={index}
                 leg={leg}
                 index={index}
@@ -262,7 +272,7 @@ export function MarginPositionsFields({ value, onChange }: MarginPositionsFields
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 w-full text-xs"
+            className={cn(FIELD_BUTTON, 'w-full text-xs')}
             disabled={legs.length >= MAX_LEGS}
             onClick={addLeg}
           >
@@ -272,13 +282,13 @@ export function MarginPositionsFields({ value, onChange }: MarginPositionsFields
           {basketProblems.length > 0 && (
             <ul className="space-y-0.5">
               {basketProblems.map((problem) => (
-                <li key={problem} className="text-[10px] text-destructive">
+                <li key={problem} className="text-xs text-loss">
                   {problem}
                 </li>
               ))}
             </ul>
           )}
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-text-2">
             Up to {MAX_LEGS} legs. Margin is estimated for the basket as a whole, so offsetting legs
             get the hedged requirement.
           </p>
@@ -338,14 +348,14 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
     problems[field] ? `${id(String(field))}-error` : undefined
 
   return (
-    <div className="space-y-2 rounded-lg border border-border p-2">
+    <div className="space-y-2 rounded-md border border-line p-2">
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-medium text-muted-foreground">Leg {index + 1}</span>
+        <span className="text-xs font-medium text-text-2">Leg {index + 1}</span>
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="h-6 w-6 text-destructive hover:text-destructive"
+          className="h-6 w-6 text-loss hover:text-loss"
           onClick={onRemove}
           aria-label={`Remove leg ${index + 1}`}
         >
@@ -354,12 +364,12 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
       </div>
 
       <div className="space-y-1">
-        <Label htmlFor={id('symbol')} className="text-[10px] text-muted-foreground">
+        <Label htmlFor={id('symbol')} className={FIELD_LABEL}>
           Symbol
         </Label>
         <Input
           id={id('symbol')}
-          className="h-8"
+          className={FIELD_INPUT}
           placeholder="NIFTY25DEC25FUT"
           value={leg.symbol}
           aria-invalid={Boolean(problems.symbol)}
@@ -367,7 +377,7 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
           onChange={(e) => onUpdate({ symbol: e.target.value.toUpperCase() })}
         />
         {problems.symbol && (
-          <p id={`${id('symbol')}-error`} className="text-[10px] text-destructive">
+          <p id={`${id('symbol')}-error`} className="text-xs text-loss">
             {problems.symbol}
           </p>
         )}
@@ -375,14 +385,14 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
 
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
-          <Label htmlFor={id('exchange')} className="text-[10px] text-muted-foreground">
+          <Label htmlFor={id('exchange')} className={FIELD_LABEL}>
             Exchange
           </Label>
           <Select
             value={leg.exchange}
             onValueChange={(v) => onUpdate({ exchange: v, ...productForExchange(leg, v) })}
           >
-            <SelectTrigger id={id('exchange')} className="h-8" aria-label="Exchange">
+            <SelectTrigger id={id('exchange')} className={FIELD_SELECT} aria-label="Exchange">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -395,14 +405,14 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
           </Select>
         </div>
         <div className="space-y-1">
-          <Label htmlFor={id('quantity')} className="text-[10px] text-muted-foreground">
+          <Label htmlFor={id('quantity')} className={FIELD_LABEL}>
             {inLots ? 'Quantity (Lots)' : 'Quantity'}
           </Label>
           <Input
             id={id('quantity')}
             type="number"
             min={1}
-            className="h-8"
+            className={FIELD_INPUT}
             value={quantityText}
             aria-invalid={Boolean(problems.quantity)}
             aria-describedby={describedBy('quantity')}
@@ -425,7 +435,7 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
         </div>
       </div>
       {problems.quantity && (
-        <p id={`${id('quantity')}-error`} className="text-[10px] text-destructive">
+        <p id={`${id('quantity')}-error`} className="text-xs text-loss">
           {problems.quantity}
         </p>
       )}
@@ -446,12 +456,9 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
             aria-pressed={leg.action === a.value}
             onClick={() => onUpdate({ action: a.value })}
             className={cn(
-              'rounded-lg border py-1.5 text-xs font-semibold',
-              leg.action === a.value
-                ? a.value === 'BUY'
-                  ? 'border-green-500 bg-green-500/20 text-green-600'
-                  : 'border-red-500 bg-red-500/20 text-red-600'
-                : 'border-border bg-muted'
+              'rounded-md border text-xs font-semibold',
+              FIELD_BUTTON,
+              leg.action === a.value ? (a.value === 'BUY' ? CHOICE_BUY : CHOICE_SELL) : CHOICE_OFF
             )}
           >
             {a.label}
@@ -461,11 +468,11 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
 
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
-          <Label htmlFor={id('product')} className="text-[10px] text-muted-foreground">
+          <Label htmlFor={id('product')} className={FIELD_LABEL}>
             Product
           </Label>
           <Select value={leg.product} onValueChange={(v) => onUpdate({ product: v })}>
-            <SelectTrigger id={id('product')} className="h-8" aria-label="Product">
+            <SelectTrigger id={id('product')} className={FIELD_SELECT} aria-label="Product">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -478,11 +485,11 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
           </Select>
         </div>
         <div className="space-y-1">
-          <Label htmlFor={id('pricetype')} className="text-[10px] text-muted-foreground">
+          <Label htmlFor={id('pricetype')} className={FIELD_LABEL}>
             Price Type
           </Label>
           <Select value={leg.pricetype} onValueChange={(v) => onUpdate({ pricetype: v })}>
-            <SelectTrigger id={id('pricetype')} className="h-8" aria-label="Price type">
+            <SelectTrigger id={id('pricetype')} className={FIELD_SELECT} aria-label="Price type">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -498,7 +505,7 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
 
       {NEEDS_PRICE.has(leg.pricetype) && (
         <div className="space-y-1">
-          <Label htmlFor={id('price')} className="text-[10px] text-muted-foreground">
+          <Label htmlFor={id('price')} className={FIELD_LABEL}>
             Price
           </Label>
           <Input
@@ -506,14 +513,14 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
             type="number"
             min={0}
             step="any"
-            className="h-8"
+            className={FIELD_INPUT}
             value={leg.price}
             aria-invalid={Boolean(problems.price)}
             aria-describedby={describedBy('price')}
             onChange={(e) => onUpdate({ price: e.target.value })}
           />
           {problems.price && (
-            <p id={`${id('price')}-error`} className="text-[10px] text-destructive">
+            <p id={`${id('price')}-error`} className="text-xs text-loss">
               {problems.price}
             </p>
           )}
@@ -521,7 +528,7 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
       )}
       {NEEDS_TRIGGER.has(leg.pricetype) && (
         <div className="space-y-1">
-          <Label htmlFor={id('trigger_price')} className="text-[10px] text-muted-foreground">
+          <Label htmlFor={id('trigger_price')} className={FIELD_LABEL}>
             Trigger Price
           </Label>
           <Input
@@ -529,14 +536,14 @@ function LegRow({ leg, index, lot, onRetryLookup, onUpdate, onRemove }: LegRowPr
             type="number"
             min={0}
             step="any"
-            className="h-8"
+            className={FIELD_INPUT}
             value={leg.trigger_price}
             aria-invalid={Boolean(problems.trigger_price)}
             aria-describedby={describedBy('trigger_price')}
             onChange={(e) => onUpdate({ trigger_price: e.target.value })}
           />
           {problems.trigger_price && (
-            <p id={`${id('trigger_price')}-error`} className="text-[10px] text-destructive">
+            <p id={`${id('trigger_price')}-error`} className="text-xs text-loss">
               {problems.trigger_price}
             </p>
           )}
@@ -560,20 +567,18 @@ function LotHint({ lot, units, lots, onRetryLookup, onRound }: LotHintProps) {
   if (lot.kind === 'not-applicable') return null
 
   if (lot.kind === 'loading') {
-    return <p className="text-[10px] text-muted-foreground">Looking up lot size...</p>
+    return <p className="text-xs text-text-2">Looking up lot size...</p>
   }
 
   if (lot.kind === 'failed') {
     return (
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[10px] text-destructive">
-          Lot-size lookup failed. Quantity is in units.
-        </p>
+        <p className="text-xs text-loss">Lot-size lookup failed. Quantity is in units.</p>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          className="h-6 shrink-0 px-2 text-[10px]"
+          className="h-6 shrink-0 px-2 text-xs"
           onClick={onRetryLookup}
         >
           Retry
@@ -584,7 +589,7 @@ function LotHint({ lot, units, lots, onRetryLookup, onRound }: LotHintProps) {
 
   if (lot.lotSize === null) {
     return (
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-text-2">
         No lot size is available for this contract; quantity is in units.
       </p>
     )
@@ -592,7 +597,7 @@ function LotHint({ lot, units, lots, onRetryLookup, onRound }: LotHintProps) {
 
   if (lots !== null) {
     return (
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-text-2">
         {lots} lot{lots === 1 ? '' : 's'} x {lot.lotSize} ={' '}
         <span className="font-medium text-foreground">{lots * lot.lotSize} units</span>
       </p>
@@ -604,14 +609,14 @@ function LotHint({ lot, units, lots, onRetryLookup, onRound }: LotHintProps) {
   const rounded = roundUpToLot(units, lot.lotSize)
   return (
     <div className="flex items-center justify-between gap-2">
-      <p className="text-[10px] text-destructive">
+      <p className="text-xs text-loss">
         {units} units is not a multiple of the {lot.lotSize}-unit lot.
       </p>
       <Button
         type="button"
         variant="outline"
         size="sm"
-        className="h-6 shrink-0 px-2 text-[10px]"
+        className="h-6 shrink-0 px-2 text-xs"
         onClick={() => onRound(rounded)}
       >
         Round to {rounded / lot.lotSize} lot{rounded / lot.lotSize === 1 ? '' : 's'}

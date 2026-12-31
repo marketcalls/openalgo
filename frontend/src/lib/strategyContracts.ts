@@ -1,4 +1,5 @@
-import type { OptionType } from './strategyMath'
+import type { LegGreeks } from '@/components/strategy-builder/GreeksTab'
+import type { OptionType, StrategyLeg } from './strategyMath'
 import type { OptionChainResponse, OptionData, OptionStrike } from '@/types/option-chain'
 
 export interface ChainIdentity {
@@ -114,4 +115,21 @@ export function parseFinitePrice(raw: string | number): { value: number | null; 
   if (!Number.isFinite(value)) return { value: null, error: 'Enter a finite price' }
   if (value < 0) return { value: null, error: 'Price must be zero or greater' }
   return { value, error: null }
+}
+
+/** A leg's Greeks from its live chain contract, else the ones saved with the leg, else null. */
+export function positionLegGreeks(
+  leg: StrategyLeg,
+  contract:
+    | Pick<OptionData, 'implied_volatility' | 'delta' | 'gamma' | 'theta' | 'vega'>
+    | undefined
+): LegGreeks {
+  return {
+    legId: leg.id,
+    iv: contract?.implied_volatility ?? (leg.iv > 0 ? leg.iv : null),
+    delta: contract?.delta ?? leg.marketGreeks?.delta ?? null,
+    gamma: contract?.gamma ?? leg.marketGreeks?.gamma ?? null,
+    theta: contract?.theta ?? leg.marketGreeks?.theta ?? null,
+    vega: contract?.vega ?? leg.marketGreeks?.vega ?? null,
+  }
 }

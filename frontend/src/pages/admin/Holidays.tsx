@@ -1,6 +1,5 @@
-import { ArrowLeft, Calendar, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { CalendarX, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { adminApi } from '@/api/admin'
 import {
   AlertDialog,
@@ -13,9 +12,9 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { CodeTag, SkeletonRows } from '@/components/ui/data-parts'
 import {
   Dialog,
   DialogContent,
@@ -41,8 +40,20 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
 import type { Holiday, SpecialSessionExchange } from '@/types/admin'
 import { showToast } from '@/utils/toast'
+import {
+  AdminBand,
+  AdminPage,
+  AdminPanel,
+  AdminSummaryStrip,
+  BAND_BUTTON,
+  BackArrow,
+  FIELD,
+  ROW_ICON,
+  TABLE_INSET,
+} from './AdminParts'
 
 const HOLIDAY_TYPES = [
   { value: 'TRADING_HOLIDAY', label: 'Trading Holiday' },
@@ -84,17 +95,23 @@ export default function HolidaysPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentYear])
 
+  // Only the newest request may fill the table. Stepping through years quickly
+  // leaves several requests out at once, and one answering late would show an
+  // earlier year's holidays under the year now selected.
+  const holidaysRequest = useRef(0)
   const fetchHolidays = async (year: number) => {
+    const request = ++holidaysRequest.current
     setIsLoading(true)
     try {
       const response = await adminApi.getHolidays(year)
+      if (request !== holidaysRequest.current) return
       setHolidays(response.data)
       setYears(response.years)
       setExchanges(response.exchanges)
     } catch (_error) {
-      showToast.error('Failed to load holidays', 'admin')
+      if (request === holidaysRequest.current) showToast.error('Failed to load holidays', 'admin')
     } finally {
-      setIsLoading(false)
+      if (request === holidaysRequest.current) setIsLoading(false)
     }
   }
 
@@ -253,211 +270,229 @@ export default function HolidaysPage() {
     }))
   }
 
-  const getHolidayTypeBadge = (type: string) => {
+  // Neutral tags: a trading holiday is the ordinary row, so only a special session takes a tone.
+  const getHolidayTypeBadge = (type: string, className?: string) => {
     switch (type) {
       case 'TRADING_HOLIDAY':
-        return <Badge variant="destructive">Trading Holiday</Badge>
+        return (
+          <Badge variant="secondary" className={className}>
+            Trading Holiday
+          </Badge>
+        )
       case 'SETTLEMENT_HOLIDAY':
-        return <Badge variant="secondary">Settlement Holiday</Badge>
+        return (
+          <Badge variant="outline" className={className}>
+            Settlement Holiday
+          </Badge>
+        )
       case 'SPECIAL_SESSION':
-        return <Badge className="bg-purple-500 hover:bg-purple-600">Special Session</Badge>
+        return (
+          <Badge variant="info" className={className}>
+            Special Session
+          </Badge>
+        )
       default:
-        return <Badge variant="outline">{type}</Badge>
+        return (
+          <Badge variant="outline" className={cn('font-mono', className)}>
+            {type}
+          </Badge>
+        )
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
-    )
-  }
-
   return (
-    <div className="py-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <Link to="/admin" className="text-muted-foreground hover:text-foreground">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Calendar className="h-6 w-6" />
-              Market Holidays
-            </h1>
-          </div>
-          <p className="text-muted-foreground">
-            Manage trading holidays for all supported exchanges
-          </p>
-        </div>
-        <Button onClick={() => setShowAddDialog(true)}>
-          <Plus className="h-4 w-4 mr-2" />
-          Add Holiday
-        </Button>
-      </div>
+    <AdminPage
+      title="Market Holidays"
+      aria-busy={isLoading || undefined}
+      // Each load blocks the page, so nothing is acted on while the data is read.
+      inert={isLoading || undefined}
+    >
+      <AdminBand
+        back={<BackArrow />}
+        description="Manage trading holidays for all supported exchanges"
+        actions={
+          <Button className={BAND_BUTTON} onClick={() => setShowAddDialog(true)}>
+            <Plus />
+            Add Holiday
+          </Button>
+        }
+      />
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">{holidays.length}</p>
-            <p className="text-sm text-muted-foreground">Total Holidays ({currentYear})</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">
-              {holidays.filter((h) => h.holiday_type === 'TRADING_HOLIDAY').length}
-            </p>
-            <p className="text-sm text-muted-foreground">Trading Holidays</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">
-              {holidays.filter((h) => h.holiday_type !== 'TRADING_HOLIDAY').length}
-            </p>
-            <p className="text-sm text-muted-foreground">Special Days</p>
-          </CardContent>
-        </Card>
-      </div>
+      <AdminSummaryStrip
+        loading={isLoading}
+        items={[
+          { label: `Total Holidays (${currentYear})`, value: holidays.length },
+          {
+            label: 'Trading Holidays',
+            value: holidays.filter((h) => h.holiday_type === 'TRADING_HOLIDAY').length,
+          },
+          {
+            label: 'Special Days',
+            value: holidays.filter((h) => h.holiday_type !== 'TRADING_HOLIDAY').length,
+          },
+        ]}
+      />
 
-      {/* Year Selector */}
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle>Holiday Calendar</CardTitle>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => setCurrentYear((y) => y - 1)}
-                disabled={!years.includes(currentYear - 1)}
-                title="Previous year"
-                aria-label="Previous year"
+      <AdminPanel
+        title="Holiday Calendar"
+        className="md:flex-1"
+        meta={isLoading ? null : `${holidays.length} holidays in ${currentYear}`}
+        stackActions
+        actions={
+          <div className="flex w-full items-center gap-1 md:w-auto">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-11 md:size-7"
+              onClick={() => setCurrentYear((y) => y - 1)}
+              disabled={!years.includes(currentYear - 1)}
+              title="Previous year"
+              aria-label="Previous year"
+            >
+              <ChevronLeft />
+            </Button>
+            <Select
+              value={currentYear.toString()}
+              onValueChange={(v) => setCurrentYear(parseInt(v, 10))}
+            >
+              <SelectTrigger
+                size="sm"
+                className="flex-1 font-mono max-md:h-11! md:w-24 md:flex-none"
               >
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <Select
-                value={currentYear.toString()}
-                onValueChange={(v) => setCurrentYear(parseInt(v, 10))}
-              >
-                <SelectTrigger className="w-[120px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {years.map((year) => (
-                    <SelectItem key={year} value={year.toString()}>
-                      {year}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => setCurrentYear((y) => y + 1)}
-                disabled={!years.includes(currentYear + 1)}
-                title="Next year"
-                aria-label="Next year"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {years.map((year) => (
+                  <SelectItem key={year} value={year.toString()} className="font-mono">
+                    {year}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-11 md:size-7"
+              onClick={() => setCurrentYear((y) => y + 1)}
+              disabled={!years.includes(currentYear + 1)}
+              title="Next year"
+              aria-label="Next year"
+            >
+              <ChevronRight />
+            </Button>
           </div>
-          <CardDescription>
-            {holidays.length} holidays in {currentYear}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {/* Table */}
-          <div className="border rounded-md">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Day</TableHead>
-                  <TableHead>Description</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Closed Exchanges</TableHead>
-                  <TableHead className="w-[80px]">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {holidays.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+        }
+      >
+        <Table className={TABLE_INSET}>
+          {/* On phones the heads are out of sight but still name each cell; the Day head goes
+              with its cell, since the day is read with the date there. */}
+          <TableHeader className="max-md:sr-only">
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-28">Date</TableHead>
+              <TableHead className="w-22 max-md:hidden">Day</TableHead>
+              <TableHead>Description</TableHead>
+              <TableHead className="w-34">Type</TableHead>
+              <TableHead>Closed Exchanges</TableHead>
+              <TableHead className="w-20 text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <SkeletonRows
+                rows={10}
+                widths={['w-20', 'w-16', 'w-48', 'w-24', 'w-40', 'ml-auto w-4']}
+              />
+            ) : holidays.length === 0 ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={6} className="py-12">
+                  <div className="flex flex-col items-center gap-3 text-center">
+                    <CalendarX aria-hidden="true" className="text-text-3 size-6" />
+                    <p className="text-foreground text-sm leading-5 font-medium">
                       No holidays configured for {currentYear}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  holidays.map((holiday) => (
-                    <TableRow key={holiday.id}>
-                      <TableCell className="font-medium">{holiday.date}</TableCell>
-                      <TableCell>{holiday.day_name}</TableCell>
-                      <TableCell>{holiday.description}</TableCell>
-                      <TableCell>{getHolidayTypeBadge(holiday.holiday_type)}</TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1">
-                          {holiday.closed_exchanges.length === 0 ? (
-                            <span className="text-muted-foreground text-sm">-</span>
-                          ) : (
-                            holiday.closed_exchanges.map((ex) => (
-                              <Badge key={ex} variant="outline" className="text-xs">
-                                {ex}
-                              </Badge>
-                            ))
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-8 w-8 text-destructive hover:text-destructive"
-                          onClick={() => setDeleteHoliday(holiday)}
-                          title="Delete holiday"
-                          aria-label={`Delete holiday ${holiday.description}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+                    </p>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : (
+              holidays.map((holiday) => (
+                // On phones each row is a block: date and day with the delete button, the
+                // description, then the type and the closed exchanges in one wrapping line.
+                <TableRow
+                  key={holiday.id}
+                  className="max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-1 max-md:py-2 max-md:pr-1 max-md:pl-3 max-md:[&>td]:p-0! md:[&>td]:py-1.5"
+                >
+                  <TableCell className="font-mono font-medium max-md:order-1 max-md:flex-1">
+                    {holiday.date}
+                    <span className="text-text-2 ml-2 font-sans text-xs font-normal md:hidden">
+                      {holiday.day_name}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-text-2 max-md:hidden">{holiday.day_name}</TableCell>
+                  <TableCell className="whitespace-normal max-md:order-3 max-md:basis-full max-md:pb-1">
+                    {holiday.description}
+                  </TableCell>
+                  <TableCell className="max-md:contents">
+                    {getHolidayTypeBadge(holiday.holiday_type, 'max-md:order-4')}
+                  </TableCell>
+                  <TableCell className="max-md:contents">
+                    <div className="flex flex-wrap gap-1 max-md:contents">
+                      {holiday.closed_exchanges.length === 0 ? (
+                        <span className="text-text-3 font-mono text-xs max-md:hidden">--</span>
+                      ) : (
+                        holiday.closed_exchanges.map((ex) => (
+                          <CodeTag key={ex} outline className="max-md:order-5">
+                            {ex}
+                          </CodeTag>
+                        ))
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right max-md:order-2">
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      className={cn(ROW_ICON, 'text-loss hover:text-loss')}
+                      onClick={() => setDeleteHoliday(holiday)}
+                      title="Delete holiday"
+                      aria-label={`Delete holiday ${holiday.description}`}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </AdminPanel>
 
       {/* Add Dialog */}
       <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Add Holiday</DialogTitle>
             <DialogDescription>Add a new market holiday entry.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Date</Label>
               <Input
                 type="date"
                 value={newHoliday.date}
                 onChange={(e) => setNewHoliday({ ...newHoliday, date: e.target.value })}
+                className={cn('font-mono', FIELD)}
               />
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Description</Label>
               <Input
                 placeholder="e.g., Republic Day"
                 value={newHoliday.description}
                 onChange={(e) => setNewHoliday({ ...newHoliday, description: e.target.value })}
+                className={FIELD}
               />
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Holiday Type</Label>
               <Select
                 value={newHoliday.holiday_type}
@@ -465,7 +500,7 @@ export default function HolidaysPage() {
                   value: 'TRADING_HOLIDAY' | 'SETTLEMENT_HOLIDAY' | 'SPECIAL_SESSION'
                 ) => setNewHoliday({ ...newHoliday, holiday_type: value })}
               >
-                <SelectTrigger>
+                <SelectTrigger className={FIELD}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -484,15 +519,15 @@ export default function HolidaysPage() {
                   <Button
                     variant="link"
                     size="sm"
-                    className="h-auto p-0"
+                    className="h-auto p-0 max-md:min-h-11"
                     onClick={selectAllExchanges}
                   >
                     Select All
                   </Button>
                 </div>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-3 gap-x-2 gap-y-1 sm:grid-cols-4">
                   {exchanges.map((exchange) => (
-                    <div key={exchange} className="flex items-center space-x-2">
+                    <div key={exchange} className="flex min-h-11 items-center gap-2 md:min-h-7">
                       <Checkbox
                         id={exchange}
                         checked={newHoliday.closed_exchanges.includes(exchange)}
@@ -500,7 +535,7 @@ export default function HolidaysPage() {
                       />
                       <label
                         htmlFor={exchange}
-                        className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+                        className="font-mono text-sm leading-5 peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
                       >
                         {exchange}
                       </label>
@@ -510,75 +545,78 @@ export default function HolidaysPage() {
               </div>
             )}
             {newHoliday.holiday_type === 'SPECIAL_SESSION' && (
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <Label>Exchanges with Special Timings</Label>
                   <Button
                     variant="link"
                     size="sm"
-                    className="h-auto p-0"
+                    className="h-auto p-0 max-md:min-h-11"
                     onClick={addAllExchangesForSpecialSession}
                   >
                     Add All
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-text-2 text-xs leading-4">
                   Set trading hours for each exchange during this special session (e.g., Muhurat
                   Trading 18:00-19:15)
                 </p>
                 {/* Add exchange selector */}
-                <div className="flex gap-2">
-                  <Select onValueChange={(value) => addSpecialSessionExchange(value)} value="">
-                    <SelectTrigger className="flex-1">
-                      <SelectValue placeholder="Select exchange to add..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {exchanges
-                        .filter((ex) => !newHoliday.open_exchanges.find((e) => e.exchange === ex))
-                        .map((exchange) => (
-                          <SelectItem key={exchange} value={exchange}>
-                            {exchange}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <Select onValueChange={(value) => addSpecialSessionExchange(value)} value="">
+                  <SelectTrigger className={cn('w-full', FIELD)}>
+                    <SelectValue placeholder="Select exchange to add..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {exchanges
+                      .filter((ex) => !newHoliday.open_exchanges.find((e) => e.exchange === ex))
+                      .map((exchange) => (
+                        <SelectItem key={exchange} value={exchange} className="font-mono">
+                          {exchange}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
                 {/* List of added exchanges with timings */}
                 {newHoliday.open_exchanges.length > 0 && (
-                  <div className="space-y-2 border rounded-md p-3">
+                  <div className="divide-grid divide-y rounded-md border border-line">
                     {newHoliday.open_exchanges.map((ex) => (
-                      <div key={ex.exchange} className="flex items-center gap-2">
-                        <Badge variant="outline" className="min-w-[50px] justify-center">
-                          {ex.exchange}
-                        </Badge>
-                        <Input
-                          type="time"
-                          value={ex.start_time}
-                          onChange={(e) =>
-                            updateSpecialSessionTime(ex.exchange, 'start_time', e.target.value)
-                          }
-                          className="w-[110px]"
-                          aria-label={`Start time for ${ex.exchange}`}
-                        />
-                        <span className="text-muted-foreground">to</span>
-                        <Input
-                          type="time"
-                          value={ex.end_time}
-                          onChange={(e) =>
-                            updateSpecialSessionTime(ex.exchange, 'end_time', e.target.value)
-                          }
-                          className="w-[110px]"
-                          aria-label={`End time for ${ex.exchange}`}
-                        />
+                      // On phones the two times take a full line of their own, so a 12-hour clock's
+                      // AM or PM is not cut off; the remove button follows them, as it is read.
+                      <div
+                        key={ex.exchange}
+                        className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 sm:flex-nowrap"
+                      >
+                        <CodeTag className="min-w-12">{ex.exchange}</CodeTag>
+                        <div className="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:basis-auto">
+                          <Input
+                            type="time"
+                            value={ex.start_time}
+                            onChange={(e) =>
+                              updateSpecialSessionTime(ex.exchange, 'start_time', e.target.value)
+                            }
+                            className={cn('min-w-0 flex-1 font-mono', FIELD)}
+                            aria-label={`Start time for ${ex.exchange}`}
+                          />
+                          <span className="text-text-2 text-xs">to</span>
+                          <Input
+                            type="time"
+                            value={ex.end_time}
+                            onChange={(e) =>
+                              updateSpecialSessionTime(ex.exchange, 'end_time', e.target.value)
+                            }
+                            className={cn('min-w-0 flex-1 font-mono', FIELD)}
+                            aria-label={`End time for ${ex.exchange}`}
+                          />
+                        </div>
                         <Button
                           variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-destructive hover:text-destructive"
+                          size="icon-xs"
+                          className={cn(ROW_ICON, 'text-loss hover:text-loss ml-auto shrink-0')}
                           onClick={() => removeSpecialSessionExchange(ex.exchange)}
                           title="Remove exchange"
                           aria-label={`Remove ${ex.exchange} from special session`}
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 />
                         </Button>
                       </div>
                     ))}
@@ -588,10 +626,10 @@ export default function HolidaysPage() {
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowAddDialog(false)}>
+            <Button variant="outline" className={FIELD} onClick={() => setShowAddDialog(false)}>
               Cancel
             </Button>
-            <Button onClick={handleAdd} disabled={isAdding}>
+            <Button className={FIELD} onClick={handleAdd} disabled={isAdding}>
               {isAdding ? 'Adding...' : 'Add Holiday'}
             </Button>
           </DialogFooter>
@@ -605,17 +643,22 @@ export default function HolidaysPage() {
             <AlertDialogTitle>Delete Holiday?</AlertDialogTitle>
             <AlertDialogDescription>
               Are you sure you want to delete &quot;{deleteHoliday?.description}&quot; on{' '}
-              {deleteHoliday?.date}? This action cannot be undone.
+              <span className="font-mono">{deleteHoliday?.date}</span>? This action cannot be
+              undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} disabled={isDeleting}>
+            <AlertDialogCancel className={FIELD}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDelete}
+              disabled={isDeleting}
+              className={cn(buttonVariants({ variant: 'destructive' }), FIELD)}
+            >
               {isDeleting ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </AdminPage>
   )
 }

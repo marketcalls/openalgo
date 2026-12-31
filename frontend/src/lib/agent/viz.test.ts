@@ -38,8 +38,8 @@ function token(delta: string): string {
   return `data: ${JSON.stringify({ type: 'token', delta })}\n\n`
 }
 
-function ui(delta: string): string {
-  return `data: ${JSON.stringify({ type: 'ui', delta })}\n\n`
+function ui(delta: string, view?: string): string {
+  return `data: ${JSON.stringify({ type: 'ui', delta, view })}\n\n`
 }
 
 function viz(kind: string, spec: Record<string, unknown> = {}): string {
@@ -77,7 +77,7 @@ async function runTurn(text: string) {
 
 describe('viz item helpers', () => {
   it('reads markup back out of an openui spec, and nothing else', () => {
-    expect(openUiMarkup(openUiSpec('root = Card([])'))).toBe('root = Card([])')
+    expect(openUiMarkup(openUiSpec('root = Col([])'))).toBe('root = Col([])')
     expect(openUiMarkup({})).toBe('')
     expect(openUiMarkup({ markup: 42 })).toBe('')
   })
@@ -149,26 +149,47 @@ describe('useAgentStream visualizations', () => {
 
   it('accumulates ui deltas into one block and hands over the whole string', async () => {
     const assistant = await runTurn(
-      START + ui('root = Card([a])\n') + ui('a = TextContent(') + ui('"hello")') + DONE
+      START + ui('root = Col([a])\n') + ui('a = Text(') + ui('"hello")') + DONE
     )
 
     expect(assistant.viz).toHaveLength(1)
     expect(assistant.viz[0].kind).toBe(OPENUI_VIZ)
-    expect(openUiMarkup(assistant.viz[0].spec)).toBe('root = Card([a])\na = TextContent("hello")')
+    expect(openUiMarkup(assistant.viz[0].spec)).toBe('root = Col([a])\na = Text("hello")')
   })
 
   it('closes an open markup block when a chart is drawn between two of them', async () => {
     const assistant = await runTurn(
-      START +
-        ui('root = Card([a])') +
-        viz('plotly', { engine: '2d' }) +
-        ui('root = Card([b])') +
-        DONE
+      START + ui('root = Col([a])') + viz('plotly', { engine: '2d' }) + ui('root = Col([b])') + DONE
     )
 
     expect(assistant.viz.map((item) => item.kind)).toEqual([OPENUI_VIZ, 'plotly', OPENUI_VIZ])
-    expect(openUiMarkup(assistant.viz[0].spec)).toBe('root = Card([a])')
-    expect(openUiMarkup(assistant.viz[2].spec)).toBe('root = Card([b])')
+    expect(openUiMarkup(assistant.viz[0].spec)).toBe('root = Col([a])')
+    expect(openUiMarkup(assistant.viz[2].spec)).toBe('root = Col([b])')
+  })
+
+  it('keeps each view of an answer as its own block, in order, with its id', async () => {
+    const assistant = await runTurn(
+      START +
+        ui('root = Col([a])', 'aaaaaaaaaaaa') +
+        ui('root = Col([b])', 'bbbbbbbbbbbb') +
+        viz('plotly', { engine: '2d' }) +
+        ui('root = Col([c])', 'cccccccccccc') +
+        DONE
+    )
+
+    expect(assistant.viz.map((item) => item.kind)).toEqual([
+      OPENUI_VIZ,
+      OPENUI_VIZ,
+      'plotly',
+      OPENUI_VIZ,
+    ])
+    expect(
+      assistant.viz.filter((item) => item.kind === OPENUI_VIZ).map((item) => item.spec)
+    ).toEqual([
+      { markup: 'root = Col([a])', view: 'aaaaaaaaaaaa' },
+      { markup: 'root = Col([b])', view: 'bbbbbbbbbbbb' },
+      { markup: 'root = Col([c])', view: 'cccccccccccc' },
+    ])
   })
 
   it('carries a kind it cannot draw through to the renderer', async () => {

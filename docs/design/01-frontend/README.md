@@ -13,7 +13,7 @@ The frontend is a React 19 TypeScript SPA built with Vite 8. Current package con
 | Icons | Lucide React |
 | Forms/editors | Radix primitives, CodeMirror |
 | Flow canvas | XYFlow 12 |
-| Charts | Plotly 3 and Lightweight Charts 5 |
+| Charts | Plotly 3 and openalgo-charts (every price and time-series chart) |
 | Live app events | Socket.IO client |
 | Tests | Vitest 4, Testing Library, axe, Playwright |
 | Formatting/lint | Biome 2 |
@@ -46,7 +46,7 @@ The exact route list is in `frontend/src/App.tsx`; navigation visibility is defi
 | `authStore.ts` | User and OpenAlgo API key for client calls |
 | `brokerStore.ts` | Active broker capability metadata |
 | `sessionStore.ts` | Active app-session count |
-| `themeStore.ts` | Theme, accent, live/analyzer presentation mode |
+| `themeStore.ts` | Light or dark, accent, navigation style and rail fold, live/analyzer presentation mode |
 | `flowWorkflowStore.ts` | Flow editor graph state |
 | `MarketDataContext.tsx` | Shared market-data manager lifecycle |
 
@@ -63,7 +63,7 @@ Market data uses `MarketDataManager` and hooks such as `useLivePrice`, `useLiveQ
 Run from `frontend/`:
 
 ```bash
-npm ci
+OPENUI_TELEMETRY_DISABLED=1 npm ci
 npm run lint
 npm run test:run
 npm run build

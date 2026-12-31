@@ -228,15 +228,56 @@ describe('the options node strike offset', () => {
   })
 
   it('offers out to the same window the strike picker uses', () => {
-    /** Not the executor's full ITM50/OTM50: an offset further out than the
-     * chain endpoint returns names a contract the panel cannot show. A leg
-     * already storing one is kept by the test above. */
+    /** The executor's full ITM50/OTM50, which is also the window the chain
+     * endpoint returns, so every offset offered has a strike to show. */
     fireEvent.click(renderOptionsOrder('ATM'))
     const offered = screen.getAllByRole('option').map((option) => option.textContent)
 
     expect(offered).toContain('OTM12')
-    expect(offered).toContain('OTM25')
-    expect(offered).toContain('ITM25')
-    expect(offered).not.toContain('OTM26')
+    expect(offered).toContain('OTM50')
+    expect(offered).toContain('ITM50')
+    expect(offered).not.toContain('OTM51')
+  })
+})
+
+describe.each([
+  { type: 'slackAlert', title: 'Slack Alert', page: 'Slack', limit: '4000' },
+  { type: 'discordAlert', title: 'Discord Alert', page: 'Discord', limit: '2000' },
+])('the $title node', ({ type, title, page, limit }) => {
+  beforeEach(() => useFlowWorkflowStore.getState().resetWorkflow())
+
+  it('edits its message and says where it posts', () => {
+    useFlowWorkflowStore.setState({
+      nodes: [
+        {
+          id: 'alert',
+          type,
+          position: { x: 0, y: 0 },
+          data: { message: 'Workflow executed successfully' },
+        },
+      ],
+      selectedNodeId: 'alert',
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ConfigPanel />
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText(title)).toBeInTheDocument()
+    const message = screen.getByDisplayValue('Workflow executed successfully')
+    fireEvent.change(message, { target: { value: 'Bought {{quote.ltp}}' } })
+    expect(useFlowWorkflowStore.getState().nodes[0].data.message).toBe('Bought {{quote.ltp}}')
+    expect(
+      screen.getByText(new RegExp(`saved on the ${page} page. ${page} must be turned on`))
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(new RegExp(`over ${limit} characters are shortened`))
+    ).toBeInTheDocument()
   })
 })

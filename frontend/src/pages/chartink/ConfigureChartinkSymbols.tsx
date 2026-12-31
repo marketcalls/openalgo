@@ -1,10 +1,11 @@
-import { ArrowLeft, FileText, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
+import { Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useParams } from 'react-router'
 import { chartinkApi } from '@/api/chartink'
+import { PageBand, PageRoot, PanelHeader, RULE, TABLET, TOUCH } from '@/components/platforms/parts'
+import { CONTROL, TRIGGER } from '@/components/platforms/WebhookBuilder'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -42,9 +43,14 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import type { ChartinkStrategy, ChartinkSymbolMapping, SymbolSearchResult } from '@/types/chartink'
 import { CHARTINK_EXCHANGES, CHARTINK_PRODUCTS } from '@/types/chartink'
 import { showToast } from '@/utils/toast'
+
+/** Below 768 a mapping row stacks: the symbol, then its tags, quantity and date, the delete at the right. */
+const PHONE_ROW =
+  'max-md:grid max-md:grid-cols-[auto_auto_auto_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2'
 
 export default function ConfigureChartinkSymbols() {
   const { strategyId } = useParams<{ strategyId: string }>()
@@ -119,6 +125,7 @@ export default function ConfigureChartinkSymbols() {
       searchSymbols(symbolSearch)
     }, 300)
     return () => clearTimeout(timer)
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- searchSymbols changes only with the exchange, and a new exchange (including one set by picking a result) is meant to search again
   }, [symbolSearch, searchSymbols])
 
   const handleSymbolSelect = (result: SymbolSearchResult) => {
@@ -234,11 +241,15 @@ export default function ConfigureChartinkSymbols() {
 
   if (loading) {
     return (
-      <div className="container mx-auto py-6 space-y-6">
-        <Skeleton className="h-8 w-32" />
-        <Skeleton className="h-64" />
-        <Skeleton className="h-48" />
-      </div>
+      <PageRoot>
+        <div className={cn('flex h-14 items-center border-b border-line px-3 xl:px-4', RULE)}>
+          <Skeleton className="h-4 w-48" />
+        </div>
+        <div className="grid gap-4 p-3 lg:grid-cols-[384px_minmax(0,1fr)] xl:grid-cols-[432px_minmax(0,1fr)] xl:p-4">
+          <Skeleton className="h-64" />
+          <Skeleton className="h-48" />
+        </div>
+      </PageRoot>
     )
   }
 
@@ -247,269 +258,299 @@ export default function ConfigureChartinkSymbols() {
   }
 
   return (
-    <div className="container mx-auto py-6 space-y-6">
-      {/* Back Button */}
-      <Button variant="ghost" asChild>
-        <Link to={`/chartink/${strategyId}`}>
-          <ArrowLeft className="h-4 w-4 mr-2" />
-          Back to {strategy.name}
-        </Link>
-      </Button>
+    <PageRoot fill>
+      <PageBand
+        title="Configure Symbols"
+        description={`Add Chartink symbols to ${strategy.name} (NSE/BSE only)`}
+        back={{ to: `/chartink/${strategyId}`, label: `Back to ${strategy.name}` }}
+        actions={
+          <Button variant="secondary" className={cn(TOUCH, TABLET)} onClick={fetchStrategy}>
+            <RefreshCw />
+            Refresh
+          </Button>
+        }
+      />
 
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Configure Symbols</h1>
-          <p className="text-muted-foreground">
-            Add Chartink symbols to {strategy.name} (NSE/BSE only)
-          </p>
-        </div>
-        <Button variant="outline" onClick={fetchStrategy}>
-          <RefreshCw className="h-4 w-4 mr-2" />
-          Refresh
-        </Button>
-      </div>
+      {/* Add at the left, the mappings at the right from 1024, so a new row shows without scrolling */}
+      <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[384px_minmax(0,1fr)] xl:grid-cols-[432px_minmax(0,1fr)]">
+        {/* Add Symbols */}
+        <section className={cn('border-b border-line lg:border-r lg:border-b-0', RULE)}>
+          <PanelHeader title="Add Symbols" />
+          <div className="space-y-3 p-3 xl:p-4">
+            <p className="text-sm leading-5 text-text-2">
+              Add individual symbols or bulk import from CSV (NSE/BSE exchanges, MIS/CNC products
+              only)
+            </p>
+            <Tabs defaultValue="single">
+              <TabsList className="grid w-full grid-cols-2 md:inline-flex md:w-fit">
+                <TabsTrigger value="single" className="max-md:h-11">
+                  <Plus />
+                  Single Symbol
+                </TabsTrigger>
+                <TabsTrigger value="bulk" className="max-md:h-11">
+                  <Upload />
+                  Bulk Import
+                </TabsTrigger>
+              </TabsList>
 
-      {/* Add Symbols */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Add Symbols</CardTitle>
-          <CardDescription>
-            Add individual symbols or bulk import from CSV (NSE/BSE exchanges, MIS/CNC products
-            only)
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Tabs defaultValue="single">
-            <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="single">
-                <Plus className="h-4 w-4 mr-2" />
-                Single Symbol
-              </TabsTrigger>
-              <TabsTrigger value="bulk">
-                <Upload className="h-4 w-4 mr-2" />
-                Bulk Import
-              </TabsTrigger>
-            </TabsList>
-
-            {/* Single Symbol Tab */}
-            <TabsContent value="single">
-              <form onSubmit={handleSingleSubmit} className="space-y-4 mt-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-                  {/* Symbol Search */}
-                  <div className="space-y-2">
-                    <Label>Search Symbol</Label>
-                    <Popover open={searchOpen} onOpenChange={setSearchOpen}>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="outline"
-                          role="combobox"
-                          aria-expanded={searchOpen}
-                          className="w-full justify-between font-normal"
+              {/* Single Symbol Tab */}
+              <TabsContent value="single">
+                <form onSubmit={handleSingleSubmit} className="mt-2 space-y-4">
+                  <div className="grid grid-cols-2 gap-4 md:max-lg:grid-cols-4">
+                    {/* Symbol Search */}
+                    <div className="col-span-2 space-y-2">
+                      <Label>Search Symbol</Label>
+                      <Popover open={searchOpen} onOpenChange={setSearchOpen}>
+                        <PopoverTrigger asChild>
+                          <Button
+                            variant="outline"
+                            role="combobox"
+                            aria-expanded={searchOpen}
+                            className={cn(
+                              CONTROL,
+                              'w-full justify-start border-edge bg-raised px-3 font-normal hover:bg-raised',
+                              // A long symbol wraps and the field grows, rather than cut it off.
+                              'h-auto min-h-9 py-1.5 whitespace-normal max-md:h-auto max-md:min-h-11'
+                            )}
+                          >
+                            <Search className="text-text-3" />
+                            <span
+                              className={cn(
+                                'min-w-0 text-left wrap-anywhere',
+                                selectedSymbol ? 'font-mono text-foreground' : 'text-text-3'
+                              )}
+                            >
+                              {selectedSymbol ? selectedSymbol.symbol : 'Search...'}
+                            </span>
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          className="w-[300px] p-0 max-md:w-(--radix-popover-trigger-width)"
+                          align="start"
                         >
-                          {selectedSymbol ? selectedSymbol.symbol : 'Search...'}
-                          <Search className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-[300px] p-0" align="start">
-                        <Command>
-                          <CommandInput
-                            placeholder="Search symbols..."
-                            value={symbolSearch}
-                            onValueChange={setSymbolSearch}
-                          />
-                          <CommandList>
-                            <CommandEmpty>
-                              {searchLoading ? 'Searching...' : 'No symbols found.'}
-                            </CommandEmpty>
-                            <CommandGroup>
-                              {searchResults
-                                .filter((r) => r.exchange === 'NSE' || r.exchange === 'BSE')
-                                .map((result) => (
-                                  <CommandItem
-                                    key={`${result.symbol}-${result.exchange}`}
-                                    value={result.symbol}
-                                    onSelect={() => handleSymbolSelect(result)}
-                                  >
-                                    <div className="flex flex-col">
-                                      <span className="font-medium">{result.symbol}</span>
-                                      <span className="text-xs text-muted-foreground">
-                                        {result.name} • {result.exchange}
-                                      </span>
-                                    </div>
-                                  </CommandItem>
-                                ))}
-                            </CommandGroup>
-                          </CommandList>
-                        </Command>
-                      </PopoverContent>
-                    </Popover>
-                  </div>
+                          <Command>
+                            <CommandInput
+                              placeholder="Search symbols..."
+                              value={symbolSearch}
+                              onValueChange={setSymbolSearch}
+                            />
+                            <CommandList>
+                              <CommandEmpty>
+                                {searchLoading ? 'Searching...' : 'No symbols found.'}
+                              </CommandEmpty>
+                              <CommandGroup>
+                                {searchResults
+                                  .filter((r) => r.exchange === 'NSE' || r.exchange === 'BSE')
+                                  .map((result) => (
+                                    <CommandItem
+                                      key={`${result.symbol}-${result.exchange}`}
+                                      value={result.symbol}
+                                      onSelect={() => handleSymbolSelect(result)}
+                                      className="min-h-11"
+                                    >
+                                      <div className="flex min-w-0 flex-col">
+                                        <span className="font-mono font-medium wrap-anywhere">
+                                          {result.symbol}
+                                        </span>
+                                        <span className="font-sans text-xs wrap-anywhere text-text-2">
+                                          {result.name} • {result.exchange}
+                                        </span>
+                                      </div>
+                                    </CommandItem>
+                                  ))}
+                              </CommandGroup>
+                            </CommandList>
+                          </Command>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
 
-                  {/* Chartink Symbol */}
-                  <div className="space-y-2">
-                    <Label>Chartink Symbol</Label>
-                    <Input
-                      placeholder="RELIANCE"
-                      value={chartinkSymbol}
-                      onChange={(e) => setChartinkSymbol(e.target.value.toUpperCase())}
-                    />
-                  </div>
+                    {/* Chartink Symbol */}
+                    <div className="col-span-2 space-y-2">
+                      <Label>Chartink Symbol</Label>
+                      <Input
+                        placeholder="RELIANCE"
+                        value={chartinkSymbol}
+                        onChange={(e) => setChartinkSymbol(e.target.value.toUpperCase())}
+                        className={cn(CONTROL, 'font-mono')}
+                      />
+                    </div>
 
-                  {/* Exchange */}
-                  <div className="space-y-2">
-                    <Label>Exchange</Label>
-                    <Select
-                      value={exchange}
-                      onValueChange={(value) => setExchange(value as 'NSE' | 'BSE')}
+                    {/* Exchange */}
+                    <div className="space-y-2">
+                      <Label>Exchange</Label>
+                      <Select
+                        value={exchange}
+                        onValueChange={(value) => setExchange(value as 'NSE' | 'BSE')}
+                      >
+                        <SelectTrigger
+                          className={cn(TRIGGER, 'w-full font-mono data-placeholder:font-sans')}
+                        >
+                          <SelectValue placeholder="Select" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CHARTINK_EXCHANGES.map((ex) => (
+                            <SelectItem key={ex} value={ex} className="font-mono">
+                              {ex}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {/* Quantity */}
+                    <div className="space-y-2">
+                      <Label>Quantity</Label>
+                      <Input
+                        type="number"
+                        min="1"
+                        value={quantity}
+                        onChange={(e) => setQuantity(e.target.value)}
+                        placeholder="Qty"
+                        className={cn(CONTROL, 'text-right font-mono')}
+                      />
+                    </div>
+
+                    {/* Product Type */}
+                    <div className="col-span-2 space-y-2">
+                      <Label>Product</Label>
+                      <Select
+                        value={productType}
+                        onValueChange={(value) => setProductType(value as 'MIS' | 'CNC')}
+                      >
+                        <SelectTrigger
+                          className={cn(TRIGGER, 'w-full font-mono data-placeholder:font-sans')}
+                        >
+                          <SelectValue placeholder="Select" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CHARTINK_PRODUCTS.map((pt) => (
+                            <SelectItem key={pt} value={pt} className="font-mono">
+                              {pt}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <Button
+                      type="submit"
+                      size="lg"
+                      className="col-span-2 w-full self-end max-md:h-11"
+                      disabled={submitting}
                     >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {CHARTINK_EXCHANGES.map((ex) => (
-                          <SelectItem key={ex} value={ex}>
-                            {ex}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      {submitting ? 'Adding...' : 'Add Symbol'}
+                    </Button>
                   </div>
+                </form>
+              </TabsContent>
 
-                  {/* Quantity */}
+              {/* Bulk Import Tab */}
+              <TabsContent value="bulk">
+                <form onSubmit={handleBulkSubmit} className="mt-2 space-y-4">
                   <div className="space-y-2">
-                    <Label>Quantity</Label>
-                    <Input
-                      type="number"
-                      min="1"
-                      value={quantity}
-                      onChange={(e) => setQuantity(e.target.value)}
-                      placeholder="Qty"
+                    <Label>CSV Data</Label>
+                    <Textarea
+                      placeholder="ChartinkSymbol,Exchange,Quantity,Product&#10;RELIANCE,NSE,100,CNC&#10;TATAMOTORS,BSE,50,MIS"
+                      value={csvData}
+                      onChange={(e) => setCsvData(e.target.value)}
+                      rows={6}
+                      maxLength={102400}
+                      className="min-h-36 font-mono text-sm lg:min-h-60"
                     />
+                    <p className="text-xs leading-4 text-text-2">
+                      Format: ChartinkSymbol,Exchange,Quantity,Product (one per line, no header).
+                      Max 100KB.
+                      <br />
+                      Exchange: NSE or BSE only | Product: MIS or CNC only
+                    </p>
                   </div>
 
-                  {/* Product Type */}
-                  <div className="space-y-2">
-                    <Label>Product</Label>
-                    <Select
-                      value={productType}
-                      onValueChange={(value) => setProductType(value as 'MIS' | 'CNC')}
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="submit"
+                      size="lg"
+                      className="max-md:h-11 max-md:flex-1"
+                      disabled={submitting}
                     >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {CHARTINK_PRODUCTS.map((pt) => (
-                          <SelectItem key={pt} value={pt}>
-                            {pt}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      {submitting ? 'Importing...' : 'Import Symbols'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="lg"
+                      className="max-md:h-11 max-md:flex-1"
+                      onClick={() => setCsvData('')}
+                      disabled={!csvData}
+                    >
+                      Clear
+                    </Button>
                   </div>
-                </div>
+                </form>
+              </TabsContent>
+            </Tabs>
+          </div>
+        </section>
 
-                <Button type="submit" disabled={submitting}>
-                  {submitting ? 'Adding...' : 'Add Symbol'}
-                </Button>
-              </form>
-            </TabsContent>
-
-            {/* Bulk Import Tab */}
-            <TabsContent value="bulk">
-              <form onSubmit={handleBulkSubmit} className="space-y-4 mt-4">
-                <div className="space-y-2">
-                  <Label>CSV Data</Label>
-                  <Textarea
-                    placeholder="ChartinkSymbol,Exchange,Quantity,Product&#10;RELIANCE,NSE,100,CNC&#10;TATAMOTORS,BSE,50,MIS"
-                    value={csvData}
-                    onChange={(e) => setCsvData(e.target.value)}
-                    rows={6}
-                    maxLength={102400}
-                    className="font-mono text-sm"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Format: ChartinkSymbol,Exchange,Quantity,Product (one per line, no header). Max
-                    100KB.
-                    <br />
-                    Exchange: NSE or BSE only | Product: MIS or CNC only
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-4">
-                  <Button type="submit" disabled={submitting}>
-                    {submitting ? 'Importing...' : 'Import Symbols'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setCsvData('')}
-                    disabled={!csvData}
-                  >
-                    Clear
-                  </Button>
-                </div>
-              </form>
-            </TabsContent>
-          </Tabs>
-        </CardContent>
-      </Card>
-
-      {/* Current Mappings */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5" />
-            Current Symbol Mappings
-          </CardTitle>
-          <CardDescription>
-            {mappings.length} symbol{mappings.length !== 1 ? 's' : ''} configured
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+        {/* Current Mappings */}
+        <section className="min-w-0">
+          <PanelHeader
+            title="Current Symbol Mappings"
+            meta={`${mappings.length} symbol${mappings.length !== 1 ? 's' : ''} configured`}
+          />
           {mappings.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
-              <p>No symbols configured yet.</p>
-              <p className="text-sm">Add symbols using the form above.</p>
+            <div className="py-8 text-center text-sm leading-5 text-text-2">
+              <p className="font-medium text-foreground">No symbols configured yet.</p>
+              <p className="text-sm">Add symbols using the Add Symbols form.</p>
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
+            <Table className="max-md:block">
+              <TableHeader className="max-md:sr-only">
+                <TableRow className="hover:bg-transparent">
                   <TableHead>Chartink Symbol</TableHead>
-                  <TableHead>Exchange</TableHead>
-                  <TableHead className="text-right">Quantity</TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead className="text-right">Added</TableHead>
+                  <TableHead className="w-22">Exchange</TableHead>
+                  <TableHead className="w-24 text-right">Quantity</TableHead>
+                  <TableHead className="w-22">Product</TableHead>
+                  <TableHead className="w-28 text-right">Added</TableHead>
                   <TableHead className="w-16"></TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody className="max-md:block">
                 {mappings.map((mapping) => (
-                  <TableRow key={mapping.id}>
-                    <TableCell className="font-medium">{mapping.chartink_symbol}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{mapping.exchange}</Badge>
+                  <TableRow key={mapping.id} className={PHONE_ROW}>
+                    <TableCell className="font-mono font-medium max-md:col-span-4 max-md:p-0 max-md:first:pl-0">
+                      {mapping.chartink_symbol}
                     </TableCell>
-                    <TableCell className="text-right">{mapping.quantity}</TableCell>
-                    <TableCell>
-                      <Badge variant="secondary">{mapping.product_type}</Badge>
+                    <TableCell className="max-md:col-start-1 max-md:row-start-2 max-md:p-0">
+                      <Badge variant="outline" className="font-mono">
+                        {mapping.exchange}
+                      </Badge>
                     </TableCell>
-                    <TableCell className="text-right text-muted-foreground text-sm">
+                    <TableCell className="text-right font-mono max-md:col-start-3 max-md:row-start-2 max-md:p-0 max-md:text-left">
+                      <span className="font-sans text-text-2 md:hidden">Quantity </span>
+                      {mapping.quantity}
+                    </TableCell>
+                    <TableCell className="max-md:col-start-2 max-md:row-start-2 max-md:p-0">
+                      <Badge variant="secondary" className="font-mono">
+                        {mapping.product_type}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs text-text-2 max-md:col-start-4 max-md:row-start-2 max-md:p-0 max-md:text-left max-md:text-sm">
+                      <span className="font-sans text-text-2 md:hidden">Added </span>
                       {new Date(mapping.created_at).toLocaleDateString()}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="text-right md:py-1 max-md:col-start-5 max-md:row-span-2 max-md:row-start-1 max-md:p-0 max-md:last:pr-0">
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="text-red-500 hover:text-red-600 hover:bg-red-50"
+                        size="icon-sm"
+                        className="text-loss hover:bg-loss-soft hover:text-loss max-md:size-11"
                         onClick={() => {
                           setMappingToDelete(mapping.id)
                           setDeleteDialogOpen(true)
                         }}
                         aria-label="Delete symbol mapping"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 />
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -517,8 +558,8 @@ export default function ConfigureChartinkSymbols() {
               </TableBody>
             </Table>
           )}
-        </CardContent>
-      </Card>
+        </section>
+      </div>
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
@@ -531,15 +572,19 @@ export default function ConfigureChartinkSymbols() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
+            <Button
+              variant="secondary"
+              className="max-md:h-11"
+              onClick={() => setDeleteDialogOpen(false)}
+            >
               Cancel
             </Button>
-            <Button variant="destructive" onClick={handleDeleteMapping}>
+            <Button variant="destructive" className="max-md:h-11" onClick={handleDeleteMapping}>
               Remove Symbol
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </PageRoot>
   )
 }

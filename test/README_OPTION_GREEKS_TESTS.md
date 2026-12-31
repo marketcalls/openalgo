@@ -134,7 +134,28 @@ API_KEY = "your_api_key_here"        # Replace with your actual API key
 }
 ```
 
+### Response between the expiry cut-off and the close of that day's session
+
+A success: the settlement price is fixed, so the leg is worth its intrinsic
+value and has no implied volatility.
+
+```json
+{
+  "status": "success",
+  "symbol": "RELIANCE28OCT251300CE",
+  "days_to_expiry": 0,
+  "spot_price": 1310.0,
+  "intrinsic_value": 10.0,
+  "time_value": 0,
+  "implied_volatility": null,
+  "greeks": {"delta": 1.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0},
+  "note": "Settlement price fixed at 15:30 IST on 28-Oct-2025: no time value is left, so implied volatility is not available. Delta is 1 (call) or -1 (put) when the leg is in the money, because it is exercised into its underlying, and 0 when it is out of the money. In or out of the money is judged against spot_price, the underlying price this answer used, not the exchange's settlement price: for a strike close to it, check the settlement price."
+}
+```
+
 ### Error Response (Expired Option)
+
+Once the session the option expires in has closed.
 
 ```json
 {
@@ -203,6 +224,26 @@ python -c "import mibian; print('mibian installed')"
 - Symbol format must be: `SYMBOL[DD][MMM][YY][STRIKE][CE/PE]`
 - Correct: `NIFTY28NOV2424000CE`
 - Wrong: `NIFTY24000CE`, `NIFTY-28NOV24-24000-CE`
+
+### No implied volatility
+
+```json
+{
+  "status": "success",
+  "symbol": "RELIANCE28OCT251300CE",
+  "days_to_expiry": 0,
+  "spot_price": 1310.0,
+  "intrinsic_value": 10.0,
+  "time_value": 0,
+  "implied_volatility": null,
+  "greeks": {"delta": 1.0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0},
+  "note": "Settlement price fixed at 15:30 IST on 28-Oct-2025: no time value is left, so implied volatility is not available. Delta is 1 (call) or -1 (put) when the leg is in the money, because it is exercised into its underlying, and 0 when it is out of the money. In or out of the money is judged against spot_price, the underlying price this answer used, not the exchange's settlement price: for a strike close to it, check the settlement price."
+}
+```
+
+**Solution**:
+- The contract is between its expiry cut-off and the close of that day's session, so there is no volatility to solve; delta says whether it is being delivered
+- Use current month or next month contracts
 
 ### Option Expired Error
 
@@ -305,7 +346,7 @@ SILVER28DEC2488000PE
 CRUDEOIL28NOV246500CE
 ```
 
-**Default Expiry Time:** 11:30 PM (23:30 IST) - **Expires 8 hours later than NFO/BFO**
+**Default Expiry Time:** the close of that day's MCX session in the market calendar (23:55 as shipped; MCX closes at 23:30 while the US is on daylight saving time, so set the MCX close under Admin, Market Timings for those months)
 
 ** Important**: Most MCX commodities expire at different times. Always specify `expiry_time` parameter:
 
@@ -332,7 +373,7 @@ Different exchanges have different expiry times, which affects **Days to Expiry 
 | -------- | --------------- | ------------------------------------ |
 | NFO/BFO  | 3:30 PM (15:30) | Standard - Options expire afternoon  |
 | CDS      | 12:30 PM (12:30)| Expires by lunch - Faster theta decay|
-| MCX      | 11:30 PM (23:30)| Expires late night - More time value |
+| MCX      | Session close (23:30 or 23:55) | Expires late night - More time value |
 
 **Example on Expiry Day at 2:00 PM:**
 

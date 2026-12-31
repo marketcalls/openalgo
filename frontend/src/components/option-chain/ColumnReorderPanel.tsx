@@ -1,4 +1,4 @@
-import { Columns3, GripVertical } from 'lucide-react'
+import { ChevronRight, Columns3, GripVertical } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -15,11 +15,14 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import type { ColumnKey } from '@/types/option-chain'
 import { COLUMN_DEFINITIONS } from '@/types/option-chain'
+import { SHEET_ROW } from './chainFormat'
 
 interface ColumnReorderPanelProps {
   columnOrder: ColumnKey[]
   visibleColumns: ColumnKey[]
   onReorderColumns: (newOrder: ColumnKey[]) => void
+  /** icon on the control band; row in the phone's chain settings sheet. */
+  trigger?: 'icon' | 'row'
 }
 
 interface DraggableColumnProps {
@@ -53,18 +56,18 @@ function DraggableColumn({
       onDrop={(e) => onDrop(e, columnKey)}
       onDragEnd={onDragEnd}
       className={cn(
-        'flex items-center gap-2 rounded-md border px-3 py-2 cursor-grab active:cursor-grabbing transition-all',
-        isDragging && 'opacity-50 border-dashed',
-        isVisible ? 'bg-card' : 'bg-muted/50 opacity-60',
-        side === 'ce' ? 'border-l-2 border-l-green-500' : 'border-r-2 border-r-red-500'
+        'border-line flex cursor-grab items-center gap-2 rounded-md border px-3 py-2 transition-colors active:cursor-grabbing max-md:min-h-11',
+        isDragging && 'border-dashed opacity-50',
+        isVisible ? 'bg-surface' : 'bg-raised text-text-3',
+        side === 'ce' ? 'border-l-2 border-l-profit' : 'border-r-2 border-r-loss'
       )}
     >
-      <GripVertical className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+      <GripVertical className="text-text-3 size-4 shrink-0" />
       <span className="text-sm flex-1">{label}</span>
       <span
         className={cn(
-          'text-xs px-1.5 py-0.5 rounded',
-          side === 'ce' ? 'bg-green-500/10 text-green-500' : 'bg-red-500/10 text-red-500'
+          'rounded-sm px-1.5 py-px font-mono text-xs',
+          side === 'ce' ? 'bg-profit-soft text-profit' : 'bg-loss-soft text-loss'
         )}
       >
         {side === 'ce' ? 'CE' : 'PE'}
@@ -77,6 +80,7 @@ export function ColumnReorderPanel({
   columnOrder,
   visibleColumns,
   onReorderColumns,
+  trigger = 'icon',
 }: ColumnReorderPanelProps) {
   const [localOrder, setLocalOrder] = useState<ColumnKey[]>(columnOrder)
   const [draggedItem, setDraggedItem] = useState<ColumnKey | null>(null)
@@ -157,10 +161,18 @@ export function ColumnReorderPanel({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button variant="outline" size="icon" className="h-9 w-9">
-          <Columns3 className="h-4 w-4" />
-          <span className="sr-only">Reorder columns</span>
-        </Button>
+        {trigger === 'row' ? (
+          <Button variant="ghost" className={SHEET_ROW}>
+            <Columns3 className="text-text-2 size-5" />
+            <span className="flex-1 text-left">Reorder columns</span>
+            <ChevronRight className="text-text-3 size-4" />
+          </Button>
+        ) : (
+          <Button variant="ghost" size="icon" className="text-text-2 hover:text-foreground size-8">
+            <Columns3 className="size-4" />
+            <span className="sr-only">Reorder columns</span>
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
@@ -173,7 +185,7 @@ export function ColumnReorderPanel({
 
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <h4 className="text-sm font-medium mb-2 text-green-500">CALLS (CE)</h4>
+            <h4 className="text-profit mb-2 text-xs font-medium tracking-[0.06em]">CALLS (CE)</h4>
             <ScrollArea className="h-64 pr-2">
               <div className="space-y-1.5">
                 {ceColumns.map((key) => (
@@ -195,7 +207,7 @@ export function ColumnReorderPanel({
           </div>
 
           <div>
-            <h4 className="text-sm font-medium mb-2 text-red-500">PUTS (PE)</h4>
+            <h4 className="text-loss mb-2 text-xs font-medium tracking-[0.06em]">PUTS (PE)</h4>
             <ScrollArea className="h-64 pr-2">
               <div className="space-y-1.5">
                 {peColumns.map((key) => (
@@ -217,7 +229,7 @@ export function ColumnReorderPanel({
           </div>
         </div>
 
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter className="max-sm:[&>button]:h-11">
           <DialogClose asChild>
             <Button variant="outline">Cancel</Button>
           </DialogClose>
