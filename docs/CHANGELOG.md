@@ -15,8 +15,8 @@ including this release. Full notes:
 [version-3.0.0.0-released.md](releases/version-3.0.0.0-released.md).
 Positions, Order Book and Trade Book name the strategy behind every row; the
 agent answers on Slack and Discord, has one approval level per bot, a usage
-page and engines that set themselves up; stop-loss exits, unclear orders and
-the Sandbox are safer; and the live data of ten brokers checks the broker's
+page and one button for engine setup; stop-loss exits, unclear orders and the
+Sandbox are safer; and the live data of ten brokers checks the broker's
 certificate. Run `cd upgrade && uv run migrate_all.py`: it runs five new
 migrations and brings the freeze limits and the holidays up to date.
 
@@ -42,6 +42,11 @@ migrations and brings the freeze limits and the holidays up to date.
 
 ### Action needed
 
+- **Look at your stops on `/scalping` before you update.** One that was shown
+  but not watched is watched after the update, and it fires at once if the price
+  is already beyond it.
+- **Update now if you use Nubra:** its old market data service ends on
+  31 December 2026.
 - **Update soon** if you use live data from 5paisa, Alice Blue, Angel One,
   Firstock, Fyers, INDmoney, Motilal Oswal, mStock, Upstox or Zerodha, or
   import Parquet files that others made.
@@ -50,28 +55,38 @@ migrations and brings the freeze limits and the holidays up to date.
 - **Historify:** delete daily Firstock candles downloaded before this release,
   which carry the wrong date, and download them again. The same goes for daily
   Dhan futures whose chart does not load.
-- **orjson:** a strategy of your own that imports it needs Python's `json`.
+- **orjson:** a strategy of your own that imports it needs Python's `json`. On
+  an Ubuntu server run `update.sh` twice, because the first run does not remove
+  the old package yet.
+- **Strategies used in both modes:** say on the Positions page whether an older
+  position was Live or Sandbox. Until then it counts in both.
 - **Sandbox:** resting orders that had lost their margin get it back at the
   next start, so the available balance can drop.
 - **Positions CSV:** a Strategy column follows Product.
 
 ### Known limits
 
-- Grok Build SDK does not start on Windows yet and is not offered on macOS.
+- Grok Build SDK does not start on Windows yet and is not offered on macOS. On
+  Linux it needs kernel 6.7 or newer and has not yet been tried with a paid
+  account; its Test button tells you whether it runs.
 - Flow's Options Order and Multi-Leg nodes use one lot size per underlying.
   While the exchange lists two for the same one, the order can be refused or
   be for another quantity than you asked: check it in the Sandbox first.
-- Close All in Live does not end each strategy's own position.
-- Historify's Parquet import reads a `datetime` column kept in milliseconds or
-  microseconds as January 1970. Save it in nanoseconds, or a `timestamp`
-  column in seconds.
+- Close All in Live does not end each strategy's own position, and at a broker
+  that sends OpenAlgo no order updates neither does Close.
+- Historify's Parquet import stores candles in January 1970 when their date
+  column is kept in milliseconds or microseconds. Give the file a `timestamp`
+  column of whole seconds instead.
+- Monthly charts of MCX contracts do not load at Dhan.
+- NSE's freeze limits for January come out after the market closes on
+  31 December and are not in this release.
 
 ### Dependencies
 
 - Python: `pyarrow` 23.0.1 to **26.0.1**, `kaleido` 1.3.0 to **1.5.2**,
   `choreographer` 1.3.0 to **1.4.0**; `orjson` removed. No package is added.
 - Frontend: axios **1.22.0**, ws **8.23.4**, probe-image-size **7.5.0**,
-  postcss-selector-parser **7.1.8**, domutils **4.1.0**, hast-util-from-html
+  postcss-selector-parser **7.2.1**, domutils **4.1.2**, hast-util-from-html
   **2.1.0** (for parse5) and TypeScript **7.1.2** (#2877, #2889, #2901, #3008).
   They come already built.
 
@@ -102,6 +117,7 @@ migrations and brings the freeze limits and the holidays up to date.
 - **@jay23606 (Jay)**: Fyers OCO legs kept with their triggers (#2940).
 - **@santhiprakash (Santhi Prakash)**: tests that no longer disturb each other
   (#2751), reported by **@aakash-code** (#2544).
+- **@sbt987 (BZ)**: reported the instrument types at Shoonya (#2990).
 - **@venugopalreddy22169-a11y**: reported fractional crypto quantities (#2903).
 - **Lukasz Mikula of Monethic**: reported the missing certificate checks
   (GHSA-f33w-773j-pxxv).
@@ -112,10 +128,11 @@ migrations and brings the freeze limits and the holidays up to date.
   started the work (you, a routine, a chat app) and by bot, with the month's
   spend beside them. A week starts on Monday, India time.
 - **What a plan covers is kept apart** from what you pay per token.
-- **`/usage`** answers with it on Telegram and WhatsApp, and a routine can send
-  the report every week.
+- **`/usage`** answers with it on Telegram and WhatsApp, and `usage` on Slack
+  and Discord. A routine can send the report every week.
 - **Upgrade from 2.0.4.4:** nothing to do. Usage from before the update shows
-  as Not recorded, because OpenAlgo did not keep who started it.
+  as Not recorded, because OpenAlgo did not keep who started it. Only an engine's
+  safety tests count as yours.
 
 ### Fyers: option chain and OCO orders
 
