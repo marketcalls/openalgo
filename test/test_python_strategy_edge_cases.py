@@ -19,7 +19,11 @@ from unittest.mock import patch
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+# Only a fallback for direct runs: under pytest, conftest has already assigned
+# the isolated test database -- overwriting it here would leak ``:memory:``
+# into every module imported later in the run. The tests bind their own
+# in-memory engine in the calendar_db fixture below either way.
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 import pytz  # noqa: E402
 
@@ -31,8 +35,13 @@ IST = pytz.timezone("Asia/Kolkata")
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def calendar_db():
+    """In-memory market calendar DB seeded with 2026 holidays.
+
+    Module-scoped with a teardown restore: the rebind must not outlive this
+    file, or every file after it would read this private store.
+    """
     from sqlalchemy import create_engine
     from sqlalchemy.orm import scoped_session, sessionmaker
     from sqlalchemy.pool import StaticPool
@@ -44,10 +53,9 @@ def calendar_db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    previous = (mc.engine, mc.db_session, mc.Base.__dict__["query"])
     mc.engine = engine
-    mc.db_session = scoped_session(
-        sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    )
+    mc.db_session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     mc.Base.query = mc.db_session.query_property()
     mc.Base.metadata.create_all(engine)
     mc.clear_market_calendar_cache()
@@ -55,7 +63,11 @@ def calendar_db():
     mc.seed_holidays_2026()
     mc.seed_market_timings()
 
-    return mc
+    yield mc
+
+    mc.engine, mc.db_session, mc.Base.query = previous
+    mc.clear_market_calendar_cache()
+    engine.dispose()
 
 
 @pytest.fixture()
