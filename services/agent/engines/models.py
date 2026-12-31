@@ -740,11 +740,17 @@ def known_models(spec: EngineSpec) -> tuple[EngineModel, ...]:
     The spec's own list, or the last list its program gave, kept when a later
     listing fails; empty when the program has not given one yet.
     """
-    if not spec.models.live_args:
+    if not spec.models.live_args and "models" not in spec.hooks:
         return spec.models.listed
     with _kept_lock:
         listed = _listed_last.get(spec.kind)
     return listed[1] if listed is not None and listed[0] == spec else ()
+
+
+def keep_listed(spec: EngineSpec, options: tuple[EngineModel, ...]) -> None:
+    """Keep the models a spec's own ``models`` hook listed, for :func:`known_models`."""
+    with _kept_lock:
+        _listed_last[spec.kind] = (spec, options)
 
 
 def forget() -> None:

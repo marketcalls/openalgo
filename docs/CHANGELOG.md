@@ -773,6 +773,66 @@ Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
 Contributed by punksterlabs (#1628, #1703, #1659). Fractional quantities reported
 by venugopalreddy22169-a11y (#2903).
 
+### Agent: Grok Build SDK, a new engine
+
+- **The Agent on a paid Grok Build plan.** Grok Build SDK joins Claude Code,
+  Codex, OpenCode, Antigravity and Grok Build in Agent settings, Engines. It
+  runs through Grok Build's own SDK (the `cursor-sdk` package) on Windows
+  and Linux, Docker included, and everywhere an engine runs, the /trading
+  Assistant panel included. **Not on macOS in this release:** inside macOS's
+  sandbox a program can still read how your other programs were started,
+  their command lines and environment, and no rule of it closes that, so
+  the Engines row says Grok Build SDK is not available on a Mac yet. Guide:
+  [userguide/grok-build-sdk.md](userguide/grok-build-sdk.md).
+- **On Windows it does not start yet.** The boundary OpenAlgo puts around it
+  there is stricter than Grok Build's own package can run in, so the sign-in or
+  the first turn stops with a message. Linux and Docker are not affected, and
+  the other engines work on Windows as before.
+- **Install from Engines.** OpenAlgo downloads `cursor-sdk` 1.6.1 for your
+  machine from PyPI, checks it against the sha256 it was tested with, and
+  keeps it in its own engines folder, never in its Python environment. The
+  package is proprietary, so it is in neither this repository nor the Docker
+  image: in Docker, Install fetches it into the home volume as anywhere else.
+  Every file of the package is checked again before each sign-in and each
+  turn. If 1.6.1 leaves PyPI, a new install fails while existing installs
+  keep working.
+- **Remove from Engines, per install.** Remove deletes this install's Grok
+  Build SDK chat folders, homes and sign-in folders, and the package unless
+  another OpenAlgo install under the same account still has chats with it;
+  then the row says the package stays. Remove waits while a chat answers or
+  a sign-in runs, and no chat, sign-in or install starts while it runs.
+- **Sign in from the browser.** OpenAlgo shows Grok Build's sign-in link;
+  signing in makes a key named OpenAlgo, sealed in the Agent's vault. **The
+  key lasts 90 days: sign in again when the row asks** (from 7 days before
+  it ends). Sign out deletes it from OpenAlgo, and shows while OpenAlgo holds
+  a key, also one that has ended and after Remove; to end it at Grok Build
+  too, delete it on the dashboard's API keys page, which the Sign out dialog
+  links.
+- **A paid plan is needed.** A Free account, the one SuperGrok includes, reads
+  "Grok Build SDK needs a paid Grok Build plan".
+- **Only OpenAlgo's tools.** The SDK's built-in tools are off, and of its MCP
+  tools only listing and calling OpenAlgo's are on; no Cursor settings are
+  read, every other tool approval is refused, and the safety test fails on any
+  tool the model names beyond OpenAlgo's and those two, except the SDK's MCP
+  sign-in tool listed under OpenAlgo's tools, which is always refused and
+  whose call is a breach. As with
+  Antigravity, its chats get no order tools.
+- **Inside a boundary the operating system enforces.** Each turn and each
+  sign-in runs inside it, and a check from inside refuses the turn in a plain
+  sentence if OpenAlgo's files or keys, your user folder or another chat's
+  folder can be read. On Windows it is a less privileged app container that
+  holds `registryRead` (Windows starts Python and its network library there
+  only with it), under a copy of your sign-in with your own account switched
+  off, so your part of the registry stays closed; OpenAlgo must then run
+  under a Windows sign-in of its own, not as a service. The guide lists what
+  it still reaches.
+- **Telemetry.** The SDK reports usage events to Cursor, Grok Build's
+  provider, under your key (runs created and completed, timings, errors).
+  OpenAlgo cannot switch this off.
+- **Existing installs are unaffected.** No migration and no new Python
+  dependency; the Grok Build engine (the `grok` CLI with SuperGrok sign-in)
+  is unchanged.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest

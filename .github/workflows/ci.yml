@@ -18,6 +18,10 @@ concurrency:
 # unless this is set.
 env:
   OPENUI_TELEMETRY_DISABLED: "1"
+  # The tests that start real boxes or containers run only where this is 1; on
+  # GitHub without it they fail rather than skip. The real Grok Build package is
+  # installed only in grok-build-real and the Docker job, where a missing one fails.
+  OPENALGO_REAL_BOX_TESTS: "1"
 
 jobs:
   # Backend linting with Ruff
@@ -218,6 +222,10 @@ jobs:
             test/test_agent_engines_opencode.py \
             test/test_agent_engines_standalone.py \
             test/test_agent_engines_antigravity.py \
+            test/test_agent_engines_grok_build.py \
+            test/test_agent_engines_boundary.py \
+            test/test_agent_engines_announced.py \
+            test/test_agent_engines_answer_parts.py \
             test/test_agent_engines_first_run.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
@@ -710,6 +718,10 @@ jobs:
           test/test_agent_engines_opencode.py
           test/test_agent_engines_standalone.py
           test/test_agent_engines_antigravity.py
+          test/test_agent_engines_grok_build.py
+          test/test_agent_engines_boundary.py
+          test/test_agent_engines_announced.py
+          test/test_agent_engines_answer_parts.py
           test/test_agent_engines_first_run.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
@@ -882,6 +894,45 @@ jobs:
           uv run --no-sync python -m pytest test/test_agent_commands_codex_sandbox.py -q -s -o addopts= -p no:cacheprovider --timeout 300 -rfEs | Tee-Object -Variable said
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if (@($said) -match "CI installs the real Codex") { throw "the real Codex check was skipped" }
+
+  # The pinned Grok Build SDK package, installed as Install does, started by the
+  # launcher a real turn runs (inside the box) and directly; a made-up key, no
+  # account call.
+  grok-build-real:
+    name: grok-build-real (${{ matrix.runner }})
+    needs: backend-lint
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, ubuntu-latest, macos-latest]
+    env:
+      OPENALGO_REAL_GROK_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          prune-cache: ${{ runner.os != 'Windows' }}
+      - run: uv sync
+      - name: Install the pinned Grok Build SDK package
+        run: uv run --no-sync python -c "from services.agent.engines import standalone; from services.agent.engines.spec import get_spec; print(standalone.install(get_spec('grok_build')))"
+      - name: The real package inside the real box
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/test_agent_engines_grok_build.py -k TestRealPackage \
+            -q -o addopts= -p no:cacheprovider --timeout 600 -rfEs | tee grok-real.log
+          if grep SKIPPED grok-real.log | grep -v "switched off on macOS"; then
+            echo "::error::a real-package test was skipped"; exit 1
+          fi
+      - name: The macOS profile with the SDK's own Node.js
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/test_agent_engines_boundary.py -k "sandbox_exec or each_stage" \
+            -q -o addopts= -p no:cacheprovider --timeout 600 -rfEs
 
   # Frontend linting
   frontend-lint:
@@ -1234,7 +1285,24 @@ jobs:
           assert in_docker(), "OpenAlgo does not see itself inside Docker"
           print("in_docker() is true")
           '
-          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap --entrypoint /app/.venv/bin/python "$IMAGE" -m pytest \
+          # The image holds no Grok Build SDK package (cursor-sdk is proprietary):
+          # this container fetches it into its own home, as Install does, so the
+          # real-package tests run here too; the container is removed after.
+          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap -e OPENALGO_REAL_BOX_TESTS \
+            -e GITHUB_ACTIONS -e OPENALGO_REAL_GROK_BUILD=1 --entrypoint bash "$IMAGE" -c '
+          set -e
+          /app/.venv/bin/python -c "
+          from services.agent.engines import standalone
+          from services.agent.engines.spec import get_spec
+          spec = get_spec(\"grok_build\")
+          assert standalone.verified_program(spec) is None, \"the image holds the Grok Build SDK package\"
+          print(\"installed\", standalone.install(spec))
+          from services.agent.engines import linux_box
+          abi = linux_box.landlock_abi()
+          assert abi >= linux_box.MIN_ABI, f\"Landlock ABI {abi} in the Docker job\"
+          print(\"Landlock ABI\", abi)
+          "
+          exec /app/.venv/bin/python -m pytest \
             test/test_agent_engines_confinement.py \
             test/test_agent_engines_egress.py \
             test/test_agent_engines_procs.py \
@@ -1246,7 +1314,12 @@ jobs:
             test/test_agent_commands_engines.py \
             test/test_agent_commands_docker.py \
             test/test_agent_engines_antigravity.py \
+            test/test_agent_engines_grok_build.py \
+            test/test_agent_engines_boundary.py \
+            test/test_agent_engines_announced.py \
+            test/test_agent_engines_answer_parts.py \
             -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
+          '
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       # OpenAlgo's command box is bubblewrap, which the image does not ship.
