@@ -103,10 +103,16 @@ describe('parsing', () => {
     })
   })
 
+  it('keeps apart a contract size that is not known and one that is not sent', () => {
+    const raw = { symbol: 'BTCUSD' } as unknown as Position
+    expect(parsePosition({ ...raw, lot_size: null }).lot_size).toBeNull()
+    expect(parsePosition({ ...raw, lot_size: 0.001 }).lot_size).toBe(0.001)
+    expect(parsePosition(raw)).not.toHaveProperty('lot_size')
+  })
+
   it('keeps what the sandbox says about a position it cannot close', () => {
     const raw = { symbol: 'BTCUSD', lot_size: null, message: 'not known' } as unknown as Position
     expect(parsePosition(raw).message).toBe('not known')
-    expect(parsePosition(raw)).not.toHaveProperty('lot_size')
     expect(parsePosition({ ...raw, message: '' })).not.toHaveProperty('message')
   })
 
