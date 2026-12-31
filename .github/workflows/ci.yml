@@ -399,6 +399,7 @@ jobs:
             test/test_firstock_candle_history.py \
             test/test_firstock_order_adapter.py \
             test/test_firstock_order_refusal.py \
+            test/test_firstock_feed_connection.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is

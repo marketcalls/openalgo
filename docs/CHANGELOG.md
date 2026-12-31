@@ -8,6 +8,13 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: live prices recover and close cleanly
+
+- **A server that does not answer no longer freezes the feed.** Connecting stops
+  after 10 seconds without a reply and is tried again. It used to wait for good.
+- **Disconnecting always ends the feed**, also in the middle of connecting.
+- **Firstock's security certificate is checked** before the login is sent.
+
 ### Firstock: a refused order says why
 
 - **The reason Firstock gives is shown**, such as an IP address that is not on its

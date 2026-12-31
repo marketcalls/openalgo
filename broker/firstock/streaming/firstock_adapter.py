@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from database.auth_db import get_auth_token
 from database.token_db import get_token
+from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 from utils import runtime as _runtime
 
@@ -173,7 +174,9 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if not self.user_id:
             return None
         try:
-            fresh_token = get_auth_token(self.user_id, bypass_cache=True)
+            # Runs on the feed's own thread, which no request teardown covers.
+            with session_cleanup():
+                fresh_token = get_auth_token(self.user_id, bypass_cache=True)
             if not fresh_token:
                 self.logger.warning(
                     "Could not fetch fresh auth token on reconnect; using existing token"

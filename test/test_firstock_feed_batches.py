@@ -178,7 +178,9 @@ class Outage:
         self.connections = 0
         self.waits = []
         client._build_wsapp = lambda: self
-        client._shutdown_event = SimpleNamespace(wait=self._wait, set=lambda: None)
+        client._shutdown_event = SimpleNamespace(
+            wait=self._wait, set=lambda: None, is_set=lambda: False
+        )
         client.is_running = True
 
     def run_forever(self, **_options):

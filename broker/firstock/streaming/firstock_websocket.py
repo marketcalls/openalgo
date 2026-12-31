@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import ssl
 import threading
 import time
 from http import HTTPStatus
@@ -9,6 +8,7 @@ from urllib.parse import urlencode
 
 import websocket
 
+from broker.firstock.streaming.feed_connection import FeedConnection
 from utils.logging import get_logger
 from utils import runtime as _runtime
 
@@ -136,7 +136,7 @@ class FirstockWebSocket:
         params = {"userId": self.user_id, "jKey": self.auth_token, "source": "developer-api"}
         connection_url = f"{self.ROOT_URI}?{urlencode(params)}"
         self.logger.debug(f"Connection URL: {self.ROOT_URI}")
-        return websocket.WebSocketApp(
+        return FeedConnection(
             connection_url,
             on_open=self._on_open,
             on_message=self._on_message,
@@ -223,19 +223,22 @@ class FirstockWebSocket:
             while self.is_running:
                 # Build a fresh WebSocketApp for each run iteration
                 try:
-                    self.wsapp = self._build_wsapp()
+                    wsapp = self._build_wsapp()
                 except Exception as e:
                     self.logger.error(f"Failed to build WebSocketApp: {e}")
                     self.connection_state = self.ERROR
                     break
 
+                # A close that landed meanwhile found nothing to close. After
+                # this, it finds this connection and stops it at any stage.
+                with self._close_lock:
+                    if not self.is_running:
+                        break
+                    self.wsapp = wsapp
+
                 # Run until close. run_forever blocks.
                 try:
-                    self.wsapp.run_forever(
-                        ping_interval=self.HEART_BEAT_INTERVAL,
-                        ping_timeout=10,
-                        sslopt={"cert_reqs": ssl.CERT_NONE},
-                    )
+                    wsapp.run_forever(ping_interval=self.HEART_BEAT_INTERVAL, ping_timeout=10)
                 except Exception as e:
                     self.logger.error(f"WebSocket run_forever crashed: {e}")
                     self.connection_state = self.ERROR
@@ -623,6 +626,9 @@ class FirstockWebSocket:
 
     def _on_error(self, wsapp, error):
         """Handle WebSocket errors"""
+        if self._shutdown_event.is_set():
+            self.logger.debug(f"Firstock WebSocket ended while closing: {error}")
+            return
         self.logger.error(f"Firstock WebSocket error: {error}")
         self.connection_state = self.ERROR
 
