@@ -124,6 +124,7 @@ jobs:
             test/test_history_format.py \
             test/test_precompress_assets.py \
             test/test_broker_credential_logging.py \
+            test/test_broker_feed_certificates.py \
             test/test_option_symbol_service_validation.py \
             test/test_custom_straddle_service.py \
             test/test_fyers_hsm_price_precision.py \
@@ -521,6 +522,7 @@ jobs:
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
+            test/test_broker_feed_certificates_eventlet.py \
             -o addopts="" --timeout=120 -rs --junitxml=eventlet.xml
       - name: Every eventlet test ran
         run: |
@@ -589,7 +591,9 @@ jobs:
   # portable runtime, lifecycle, session, shutdown and sandbox money tests,
   # and the agent engine, ChatGPT sign-in and MCP connector tests: finding a
   # CLI, starting and stopping its processes and writing its files differ on
-  # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
+  # each. So does the place where Python finds the trusted roots that the
+  # broker feeds are checked against.
+  # Shell launcher/systemd/Docker tests stay in the Linux migration job.
   # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
     name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
@@ -646,6 +650,8 @@ jobs:
           test/test_gthread_memory_flow.py
           test/test_gthread_messaging_telegram_resume.py
           test/test_broker_keys.py
+          test/test_broker_feed_certificates.py
+          test/test_broker_feed_certificates_eventlet.py
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
           test/test_mcp_oauth_totp_consent.py

@@ -683,6 +683,24 @@ nothing watched its price, so it did not fire.
   new version. Files that you exported before still open. Until you update, import
   only Parquet files that you made yourself or trust.
 
+### Live data of ten brokers: the broker's certificate is checked
+
+- **OpenAlgo now checks who it is talking to before it sends your login to these
+  live data connections:** 5paisa, Alice Blue, Angel One, Firstock, Fyers,
+  INDmoney, Motilal Oswal, mStock, Upstox and Zerodha. They accepted any security
+  certificate. Someone able to intercept the connection between your OpenAlgo
+  server and the broker could have received what it sends to log in, at most of
+  these brokers the access token itself, and could have sent false prices
+  (GHSA-f33w-773j-pxxv, reported by Lukasz Mikula of Monethic).
+- **Live data goes on as before.** Every feed address of these brokers had a valid
+  certificate on 30 December 2026. Orders, funds and positions use other
+  connections, which already check the certificate.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no need to log in to your
+  broker again. If live data stops and the log says "certificate verify failed",
+  first check the date and time of the server. If an antivirus or proxy inspects
+  its HTTPS traffic, exclude your broker's addresses from the inspection. Then
+  restart OpenAlgo.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest

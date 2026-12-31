@@ -70,6 +70,9 @@ socket code:
 - **Re-read a fresh token on reconnect** (`get_auth_token(user_id,
   bypass_cache=True)`) — Indian broker tokens roll over ~3 AM IST. Bounded
   auth-refresh retry instead of dying on the first 403.
+- **The certificate check stays on.** Pass `sslopt=verified_sslopt()` from
+  `utils/tls.py` to `run_forever` and `create_connection`: the feed carries the
+  access token, so a server that cannot prove its name must not receive it.
 - **Keepalive and the data-stall watchdog.** `run_forever(ping_interval,
   ping_timeout)` keeps the socket alive; it does not prove data is flowing. A
   Noren session kept answering heartbeats while sending no ticks for the rest

@@ -11,6 +11,7 @@ import websocket
 from broker.firstock.streaming.feed_connection import FeedConnection
 from utils.logging import get_logger
 from utils import runtime as _runtime
+from utils.tls import verified_sslopt
 
 _real_threading = _runtime.original("threading")
 
@@ -238,7 +239,11 @@ class FirstockWebSocket:
 
                 # Run until close. run_forever blocks.
                 try:
-                    wsapp.run_forever(ping_interval=self.HEART_BEAT_INTERVAL, ping_timeout=10)
+                    wsapp.run_forever(
+                        ping_interval=self.HEART_BEAT_INTERVAL,
+                        ping_timeout=10,
+                        sslopt=verified_sslopt(),
+                    )
                 except Exception as e:
                     self.logger.error(f"WebSocket run_forever crashed: {e}")
                     self.connection_state = self.ERROR

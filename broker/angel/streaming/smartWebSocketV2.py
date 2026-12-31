@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import ssl
 import struct
 import threading
 import time
@@ -9,6 +8,8 @@ import time
 import logzero
 import websocket
 from logzero import logger
+
+from utils.tls import verified_sslopt
 
 
 class SmartWebSocketV2:
@@ -351,7 +352,7 @@ class SmartWebSocketV2:
                 on_pong=self._on_pong,
             )
             self.wsapp.run_forever(
-                sslopt={"cert_reqs": ssl.CERT_NONE},
+                sslopt=verified_sslopt(),
                 ping_interval=self.HEART_BEAT_INTERVAL,
                 ping_payload=self.HEART_BEAT_MESSAGE,
             )

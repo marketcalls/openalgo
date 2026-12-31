@@ -1,6 +1,7 @@
 """The Firstock feed's connection ends when it is told to, whatever the server does."""
 
 import socket
+import ssl
 import threading
 import time
 from unittest.mock import patch
@@ -123,7 +124,9 @@ def test_the_certificate_check_is_not_switched_off(client):
     with patch.object(feed_connection.FeedConnection, "run_forever", run_forever):
         client._run_websocket()
     assert options["ping_interval"] == client.HEART_BEAT_INTERVAL
-    assert "sslopt" not in options
+    context = options["sslopt"]["context"]
+    assert context.verify_mode is ssl.CERT_REQUIRED
+    assert context.check_hostname
 
 
 def test_the_database_is_released_after_the_token_is_read_again():
