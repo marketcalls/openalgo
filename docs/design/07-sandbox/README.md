@@ -337,7 +337,7 @@ class SandboxConfig(Base):
 | `equity_cnc_leverage` | 1 | 1x for equity delivery |
 | `futures_leverage` | 10 | 10x for futures |
 | `option_buy_leverage` | 1 | Full premium for option buy |
-| `option_sell_leverage` | 1 | Full premium for option sell |
+| `option_sell_margin_percent` | 11.5 | SPAN-style margin for option sell as % of underlying notional |
 | `nse_bse_square_off_time` | 15:15 | NSE/BSE MIS square-off |
 | `cds_bcd_square_off_time` | 16:45 | Currency MIS square-off |
 | `mcx_square_off_time` | 23:30 | MCX MIS square-off |
@@ -367,40 +367,27 @@ class FundManager:
 #### Margin Calculation
 
 ```python
-def calculate_margin_required(self, symbol, exchange, price, quantity, product, action):
+def calculate_margin_required(self, symbol, exchange, product, quantity, price,
+                              action=None, underlying_price=None):
     """
-    Calculate margin based on instrument type and product.
+    Margin by instrument type.
 
-    Formula: Margin = (Quantity × Price) / Leverage
+    Equity, futures and long options:
+      Margin = (Quantity × Price) / Leverage
+
+    Short options:
+      Margin = Quantity × reference_price × contract_value
+               × option_sell_margin_percent / 100
+      reference_price = underlying_price if supplied else strike
 
     Leverage by product/instrument:
     - Equity CNC: 1x (full payment)
     - Equity MIS: 5x (20% margin)
     - Futures: 10x (10% margin)
     - Options Buy: 1x (full premium)
-    - Options Sell: 1x (full premium)
+    - Options Sell: SPAN-style notional margin (default 11.5%)
     """
-    trade_value = Decimal(str(price)) * Decimal(str(quantity))
-
-    # Determine instrument type
-    is_option = self._is_option(symbol, exchange)
-    is_future = self._is_future(symbol, exchange)
-
-    # Get leverage from config
-    if is_option:
-        leverage = Decimal(get_config('option_buy_leverage' if action == 'BUY'
-                                       else 'option_sell_leverage', '1'))
-    elif is_future:
-        leverage = Decimal(get_config('futures_leverage', '10'))
-    elif product == 'MIS':
-        leverage = Decimal(get_config('equity_mis_leverage', '5'))
-    else:  # CNC
-        leverage = Decimal(get_config('equity_cnc_leverage', '1'))
-
-    margin_required = trade_value / leverage
-    return margin_required.quantize(Decimal('0.01'))
 ```
-
 #### Margin Block/Release Flow
 
 ```python

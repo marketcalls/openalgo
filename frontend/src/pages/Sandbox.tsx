@@ -310,6 +310,22 @@ export default function Sandbox() {
       )
     }
 
+    // Short-option margin percentage
+    if (configKey === 'option_sell_margin_percent') {
+      return (
+        <Input
+          id={configKey}
+          type="number"
+          value={configData.value || ''}
+          onChange={(e) => updateConfig(configKey, e.target.value)}
+          min="0.1"
+          max="100"
+          step="0.1"
+          className={cn('min-w-0 flex-1 text-right font-mono tabular-nums', CONTROL)}
+        />
+      )
+    }
+
     // Starting capital selector
     if (configKey === 'starting_capital') {
       const currentValue = parseFloat(configData.value || '10000000').toFixed(0)

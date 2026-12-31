@@ -201,7 +201,7 @@ RESET_KEYS = [
     "equity_cnc_leverage",
     "futures_leverage",
     "option_buy_leverage",
-    "option_sell_leverage",
+    "option_sell_margin_percent",
 ]
 
 

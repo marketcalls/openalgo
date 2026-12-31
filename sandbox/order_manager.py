@@ -129,6 +129,7 @@ class OrderManager:
             price_type = order_data["price_type"].upper()
             product = order_data["product"].upper()
             strategy = order_data.get("strategy", "")
+            underlying_ltp = order_data.get("underlying_ltp")
 
             # Drop fields that don't apply to this price_type so stale values from
             # the form (e.g. a leftover trigger_price after switching SL-M -> LIMIT)
@@ -515,7 +516,13 @@ class OrderManager:
 
             # Calculate required margin using the appropriate price
             margin_required, margin_msg = self.fund_manager.calculate_margin_required(
-                symbol, exchange, product, quantity, margin_calculation_price, action
+                symbol,
+                exchange,
+                product,
+                quantity,
+                margin_calculation_price,
+                action,
+                underlying_price=underlying_ltp,
             )
 
             if margin_required is None:
@@ -554,7 +561,13 @@ class OrderManager:
                         # Order will reverse position - only block margin for excess quantity
                         excess_qty = order_qty - existing_qty
                         actual_margin_to_block, _ = self.fund_manager.calculate_margin_required(
-                            symbol, exchange, product, excess_qty, margin_calculation_price, action
+                            symbol,
+                            exchange,
+                            product,
+                            excess_qty,
+                            margin_calculation_price,
+                            action,
+                            underlying_price=underlying_ltp,
                         )
                         logger.info(
                             f"Order will reverse position - margin for {excess_qty} shares: ₹{actual_margin_to_block}"

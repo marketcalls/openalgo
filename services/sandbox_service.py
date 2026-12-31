@@ -85,6 +85,7 @@ def sandbox_place_order(
             "price_type": order_data.get("pricetype") or order_data.get("price_type", "MARKET"),
             "product": order_data.get("product") or order_data.get("product_type", "MIS"),
             "strategy": order_data.get("strategy", ""),
+            "underlying_ltp": order_data.get("underlying_ltp"),
         }
 
         # Place order in sandbox
@@ -542,6 +543,7 @@ def _place_smart_order_locked(
         "price_type": order_data.get("price_type", "MARKET"),
         "product": product,
         "strategy": order_data.get("strategy", ""),
+        "underlying_ltp": order_data.get("underlying_ltp"),
     }
 
     success, response, status_code = order_manager.place_order(sandbox_order_data)

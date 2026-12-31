@@ -4,7 +4,9 @@ Complete documentation for margin calculation, blocking, and fund management in 
 
 ## Overview
 
-The Sandbox margin system replicates real exchange margin requirements with configurable leverage for sandbox trading.
+The Sandbox margin system replicates real exchange margin requirements for
+sandbox trading. Equity, futures and long options use configurable leverage;
+short options use a SPAN-style percentage of the underlying notional.
 
 ## Fund Structure
 
@@ -34,68 +36,63 @@ not change used margin or realized P&L. See [Sandbox Charges](./sandbox-charges.
 | MIS | Margin Intraday Square-off | 5x | Intraday trades (auto square-off) |
 | NRML | Normal | 1x | F&O overnight positions |
 
+Short options are the exception to the leverage table: they block the
+notional-based percentage described under [Short option margin](#short-option-margin).
+
 ### Margin Calculation
 
 ```python
 def calculate_margin(symbol, exchange, action, quantity, product, price):
     """Calculate required margin for order"""
+    if is_option(symbol, exchange) and action == "SELL":
+        return short_option_margin(quantity, reference_price, option_sell_margin_percent)
+
     total_value = quantity * price
-
     if product == 'CNC':
-        # Full value required for delivery
         margin = total_value
-
     elif product == 'MIS':
-        # 20% margin (5x leverage) for intraday
-        margin = total_value * 0.20
-
+        margin = total_value / Decimal(get_config('equity_mis_leverage', '5'))
     elif product == 'NRML':
-        # Full margin for F&O overnight
-        if exchange in ['NFO', 'MCX', 'CDS', 'BFO']:
-            margin = total_value
-        else:
-            margin = total_value
-
+        margin = total_value / Decimal(get_config('futures_leverage', '10'))
+    else:
+        margin = total_value
     return margin
 ```
 
-## Known limitation: short options are not SPAN margined
+## Short option margin
 
-**A short option in sandbox blocks the premium, not the real margin.** Every
-margin in this system is `traded value / leverage`, and for an option the traded
-value is `premium x quantity`. That is correct for buying an option, where the
-premium really is the whole cost. It is wrong for selling one, where a broker
-blocks SPAN plus exposure computed on the **underlying notional**, and the
-premium received is largely irrelevant to the number.
+A short option does not block its premium. It blocks SPAN plus exposure
+computed on the **underlying notional**, because the premium falls toward zero
+far out of the money while the exchange margin stays roughly constant per lot.
+Long options still block their full premium.
 
-Measured on a live instance, one lot of NIFTY (lot size 65):
+The sandbox estimate is:
 
-| Order | Sandbox blocks | A real broker blocks |
-| --- | --- | --- |
-| BUY 1 lot at premium 100 | 6,500 | about 6,500 (correct) |
-| SELL 1 lot at premium 100 | 6,500 | roughly 1.2 to 1.5 lakh |
-| SELL 1 lot at premium 2 | 130 | roughly 1.2 to 1.5 lakh |
+```
+short option margin = quantity × reference price × contract_value
+                      × option_sell_margin_percent / 100
+```
 
-So a short-option strategy will pass margin checks in sandbox that would be
-rejected live, and the further out of the money the strike, the wider the gap:
-the sandbox number shrinks with the premium while the real requirement barely
-moves.
+- `reference price` is the order's `underlying_ltp` when the caller supplies
+  one; otherwise the option's strike, a close proxy for the underlying
+  notional on near-the-money options.
+- `option_sell_margin_percent` defaults to `11.5`, about the 9.5% SPAN and 2%
+  exposure observed for one-lot NIFTY and SENSEX short options when this was
+  measured. It is configurable on the sandbox settings page from 0.1 to 100.
+- `contract_value` is the exchange contract multiplier (1 for Indian F&O).
 
-**No configuration fixes this.** `option_sell_leverage` divides, so its lowest
-supported value of 1 already blocks the most it can, a full premium. Raising it
-blocks less. And because SPAN is roughly constant per lot while the premium is
-not, no single multiplier can track it: a value tuned for an at-the-money strike
-is wrong by an order of magnitude for a far out-of-the-money one.
+The old `option_sell_leverage` setting is retired. It divided the premium, so
+its lowest value already blocked the most it could and a far out-of-the-money
+short at premium 2 blocked only 130 for one lot. `upgrade/migrate_sandbox_option_margin.py`
+inserts the new setting at its default and removes the old row without
+touching any other saved setting.
 
-**What this means in practice.** Sandbox remains sound for order flow, fills,
-square-off, P&L attribution and strategy logic, including on short options. Do
-not use it to size positions or to validate that a short-option strategy fits a
-given capital. Check the real margin with `/api/v1/margincalculator` or your
-broker before going live.
-
-Modelling this properly needs a SPAN and exposure calculation per underlying,
-including offsets for hedged legs, which is why it is a documented limitation
-rather than an approximation. See issue #1795.
+**What this does not model.** Hedged legs are not netted: a long leg still
+blocks its premium and a short leg still blocks the notional percentage, so a
+defined-risk spread reserves more than a broker's SPAN offset would. SPAN also
+moves with volatility and expiry, and brokers differ. Treat the figure as a
+realistic forward-test reserve, not a contract-note guarantee; use
+`/api/v1/margincalculator` or your broker for the live requirement.
 
 ## Margin Operations
 
@@ -366,7 +363,7 @@ Response:
 | `equity_cnc_leverage` | `1` | Equity CNC leverage multiplier |
 | `futures_leverage` | `10` | Futures leverage multiplier |
 | `option_buy_leverage` | `1` | Long-option leverage multiplier |
-| `option_sell_leverage` | `1` | Short-option leverage multiplier |
+| `option_sell_margin_percent` | `11.5` | Short-option SPAN-style margin as % of underlying notional |
 
 ## Error Codes
 
