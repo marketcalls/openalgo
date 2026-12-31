@@ -11,13 +11,10 @@ export function cn(...inputs: ClassValue[]) {
  */
 export function sanitizeCSV(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return ''
-  const str = String(value)
   // Prefix dangerous formula characters with a single quote
-  if (/^[=+\-@]/.test(str)) {
-    return `'${str}`
-  }
-  // Escape quotes and wrap in quotes if contains comma
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+  const str = /^[=+\-@]/.test(String(value)) ? `'${value}` : String(value)
+  // Escape quotes and wrap in quotes if contains comma, or the rest would start a cell of its own
+  if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`
   }
   return str

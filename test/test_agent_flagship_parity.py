@@ -1,7 +1,7 @@
 """Every kind of model reaches OpenAlgo's flagship capabilities, and a call draws its card.
 
 On both surfaces a trader types on: the Agent chat and the agent panel beside the
-chart on /trading, which is the same bot. On the chart surface every kind also
+chart on /charts, which is the same bot. On the chart surface every kind also
 reads the chart the panel sent and draws on it, and a drawing reaches the turn as
 the same ``chart_command`` frame.
 

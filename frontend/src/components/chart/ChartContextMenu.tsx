@@ -3,7 +3,7 @@
  *
  * The widget tier ships a menu of its own, and it is both short and wrong for
  * this page: its rows are paste, fit, indicators and settings, and paste is for
- * a drawing clipboard nobody reaches for by right-clicking a candle. `/trading`
+ * a drawing clipboard nobody reaches for by right-clicking a candle. `/charts`
  * has the menu people actually use, because it runs a bare `Chart` and builds
  * its own in React.
  *

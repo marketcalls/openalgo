@@ -295,12 +295,12 @@ describe('InboxPanel', () => {
     expect(onOpenChat).toHaveBeenCalledWith(41)
   })
 
-  it("opens an item asked beside the chart in the Trading page's panel", async () => {
+  it("opens an item asked beside the chart in the Charts page's panel", async () => {
     const { onOpenChat, onLeave } = panel(inbox([item(1, { surface: 'chart' })]))
 
     await openArmed(/Morning scan/, 'Approve')
-    const link = screen.getByRole('link', { name: 'Open on the Trading page' })
-    expect(link).toHaveAttribute('href', '/trading?agent_chat=41')
+    const link = screen.getByRole('link', { name: 'Open on the Charts page' })
+    expect(link).toHaveAttribute('href', '/charts?agent_chat=41')
     expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
     await userEvent.click(link)
@@ -561,7 +561,7 @@ describe('InboxPanel', () => {
 })
 
 describe('InboxButton', () => {
-  it('opens at the Inbox address, as the Trading page links it', async () => {
+  it('opens at the Inbox address, as the Charts page links it', async () => {
     listed.view = { rows: [item(1)], count: 1 }
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(

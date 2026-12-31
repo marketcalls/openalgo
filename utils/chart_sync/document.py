@@ -1,6 +1,6 @@
 """The checks a chart setup save passes before anything is stored.
 
-The web's /trading saves its setup with ``PUT /chart-sync/api/state``: the
+The web's /charts saves its setup with ``PUT /chart-sync/api/state``: the
 on-screen grid as openalgo-charts' ``WorkspacePayload``, the interval
 favourites in the library's timeframe format, the id-to-file map of the custom
 indicators it ran, and one drawings document per (context, pane, instrument).

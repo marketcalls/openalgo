@@ -681,10 +681,11 @@ class TestIndianEquityCosts:
         # If GST were charged on STT it would dwarf every other line.
         assert b["tax"] < b["stt"] / 100
 
-    def test_bse_costs_more_to_transact_than_nse(self):
+    def test_bse_costs_less_to_transact_than_nse(self):
         nse = EquityCosts("NSE").charge(50_00_000, 50_00_000)
         bse = EquityCosts("BSE").charge(50_00_000, 50_00_000)
-        assert bse > nse
+        # Rs 307 and Rs 300 per crore of turnover, and GST on the difference.
+        assert nse - bse == pytest.approx(7 * 1.18)
 
     def test_stt_dominates_so_turnover_is_what_hurts(self):
         b = EquityCosts().breakdown(50_00_000, 50_00_000)
@@ -736,7 +737,8 @@ class TestGenericCostSchedule:
     def test_bse_carries_its_own_transaction_rate(self):
         nse = schedule_for("india_delivery_nse").breakdown(50_00_000, 50_00_000)
         bse = schedule_for("india_delivery_bse").breakdown(50_00_000, 50_00_000)
-        assert bse["exchange_txn"] > nse["exchange_txn"]
+        assert nse["exchange_txn"] == pytest.approx(307)
+        assert bse["exchange_txn"] == pytest.approx(300)
 
     def test_a_different_market_needs_no_new_code(self):
         us = schedule_for("us_equity").breakdown(50_000, 50_000, orders=2)

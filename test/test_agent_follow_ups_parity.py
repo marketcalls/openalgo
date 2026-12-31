@@ -2,7 +2,7 @@
 
 The same routes the composer calls (``POST /queue`` with ``follow_up``, and the
 chat's Stop), on both surfaces a trader types on: the Agent chat and the panel
-beside the chart on /trading, which is the built-in bot's chat answered on the
+beside the chart on /charts, which is the built-in bot's chat answered on the
 chart surface. Each kind runs offline: an API model is a real agno agent on a
 scripted model (``test_agent_follow_ups.Turn``), Claude Code and Codex are the
 fakes in ``test/fixtures/engines``. Every kind is the default model, as the

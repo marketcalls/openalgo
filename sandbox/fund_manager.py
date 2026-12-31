@@ -37,6 +37,7 @@ from database.sandbox_db import (
     db_session,
     get_config,
 )
+from database.strategy_book_db import clear_sandbox_book
 from database.token_db import get_symbol_info
 from sandbox.charges import paisa
 from sandbox.resting_orders import (
@@ -395,6 +396,7 @@ class FundManager:
                 # Orders and GTTs still rest after a reset, so they still hold
                 # their margin out of the new capital.
                 reconcile_margin(self.user_id)
+                clear_sandbox_book(self.user_id, orders_deleted=False)
 
                 logger.info(
                     f"Funds reset successfully for user {self.user_id} (Reset #{funds.reset_count})"

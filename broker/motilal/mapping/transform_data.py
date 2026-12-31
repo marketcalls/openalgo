@@ -2,6 +2,7 @@
 # Mapping Motilal Oswal Parameters - See Motilal_Oswal.md documentation
 
 from database.token_db import get_symbol_info
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
 
@@ -77,7 +78,8 @@ def transform_data(data, token, auth_token=None):
                 from broker.motilal.api.data import BrokerData
 
                 broker_data = BrokerData(auth_token)
-                quote_data = broker_data.get_quotes(data["symbol"], openalgo_exchange)
+                with price_read():
+                    quote_data = broker_data.get_quotes(data["symbol"], openalgo_exchange)
                 ltp = float(quote_data.get("ltp", 0)) if quote_data else 0
 
                 if ltp > 0:

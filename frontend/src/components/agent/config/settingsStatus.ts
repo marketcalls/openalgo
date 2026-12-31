@@ -5,6 +5,8 @@ import type {
   ChatGptStatus,
   VoiceConfig,
   WebSearchConfig,
+  WebSearchProvider,
+  WebSearchProviderId,
 } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
@@ -297,9 +299,71 @@ export function backupStatus(chosen: number, models: AgentModel[] | undefined): 
 
 export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus {
   if (!config) return { tone: null, text: 'Checking' }
-  const provider = config.providers.find((entry) => entry.id === config.provider)
-  const name = provider?.label ?? config.provider
+  const chosen = providerOf(config, config.provider)
+  const name =
+    chosen?.result_kind === 'answer' && chosen.ready ? chosen.label : linkProviderLabel(config)
   return { tone: 'ready', text: config.fetch_ready ? `${name} · Reads whole pages` : name }
+}
+
+/** The keyed link providers, in the order the agent turns to them. */
+const LINK_ORDER: readonly WebSearchProviderId[] = ['tavily', 'exa', 'firecrawl', 'tinyfish']
+
+/** The research providers, in the order the agent turns to them. */
+const RESEARCH_ORDER: readonly WebSearchProviderId[] = ['perplexity', 'exa']
+
+interface RoutingState {
+  text: string
+  warn: boolean
+}
+
+function providerOf(config: WebSearchConfig, id: WebSearchProviderId) {
+  return config.providers.find((entry) => entry.id === id)
+}
+
+/** The first provider with a key, the chosen one before the others. */
+function firstReady(config: WebSearchConfig, order: readonly WebSearchProviderId[]) {
+  return [...order]
+    .sort((a, b) => Number(b === config.provider) - Number(a === config.provider))
+    .map((id) => providerOf(config, id))
+    .find((entry) => entry?.ready)
+}
+
+/** Who answers a link search first. DuckDuckGo answers only when no key is stored. */
+function linkProviderLabel(config: WebSearchConfig): string {
+  return firstReady(config, LINK_ORDER)?.label ?? 'DuckDuckGo'
+}
+
+/** What the saved configuration does with a link search, naming who answers it. */
+export function searchRoutingState(config: WebSearchConfig): RoutingState {
+  const chosen = providerOf(config, config.provider)
+  const answers = linkProviderLabel(config)
+  if (chosen?.needs_key && !chosen.ready) {
+    return {
+      text: `${chosen.label} is selected but no ${chosen.label} key is stored, so link searches run on ${answers}.`,
+      warn: true,
+    }
+  }
+  if (answers === 'DuckDuckGo') {
+    return { text: 'Link searches run on DuckDuckGo, which needs no key.', warn: false }
+  }
+  if (chosen?.needs_key === false) {
+    return {
+      text: `Link searches run on ${answers}, because its key is stored. DuckDuckGo answers when no key does.`,
+      warn: false,
+    }
+  }
+  return { text: `Link searches run on ${answers}.`, warn: false }
+}
+
+/** Who answers a question that wants a written answer with its sources. */
+export function researchRoutingState(config: WebSearchConfig): RoutingState {
+  const first = firstReady(config, RESEARCH_ORDER)
+  return first
+    ? { text: `Questions are answered with their sources by ${first.label}.`, warn: false }
+    : {
+        text: 'A written answer with its sources needs an Exa or Perplexity key.',
+        warn: false,
+      }
 }
 
 /**
@@ -309,7 +373,7 @@ export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus 
  * cannot be read, and what to do about it. Without this the agent just reports
  * it, and the operator learns it from a chat answer.
  */
-export function fetchRoutingState(config: WebSearchConfig): { text: string; warn: boolean } {
+export function fetchRoutingState(config: WebSearchConfig): RoutingState {
   const label = (id: string) => config.providers.find((entry) => entry.id === id)?.label ?? id
   const keyed = config.providers.filter((entry) => entry.fetch && entry.ready)
   if (keyed.length === 0) {
@@ -317,13 +381,13 @@ export function fetchRoutingState(config: WebSearchConfig): { text: string; warn
       ? {
           text:
             'Pages are read from this server. A page that needs a browser to show its text ' +
-            'reads better with a Firecrawl or TinyFish key, which is then tried first.',
+            'reads better with an Exa, Firecrawl or TinyFish key, which is then tried first.',
           warn: false,
         }
       : {
           text:
-            'The agent cannot open pages: there is no Firecrawl or TinyFish key and reading from ' +
-            'this server is off. Until one is set it can search but only read the short extracts.',
+            'The agent cannot open pages: there is no Exa, Firecrawl or TinyFish key and reading ' +
+            'from this server is off. Until one is set it can search but only read the short extracts.',
           warn: true,
         }
   }
@@ -339,4 +403,21 @@ export function fetchRoutingState(config: WebSearchConfig): { text: string; warn
     }
   }
   return { text: `Pages are opened with ${label(first)}${fallback}.`, warn: false }
+}
+
+/** Who takes over each job of a provider once its key is removed. */
+export function withoutKey(config: WebSearchConfig, removed: WebSearchProvider): string {
+  const after = {
+    ...config,
+    providers: config.providers.map((entry) =>
+      entry.id === removed.id ? { ...entry, has_api_key: false, ready: false } : entry
+    ),
+  }
+  return [
+    removed.result_kind === 'links' ? searchRoutingState(after) : null,
+    removed.fetch ? fetchRoutingState(after) : null,
+    removed.research ? researchRoutingState(after) : null,
+  ]
+    .flatMap((state) => (state ? [state.text] : []))
+    .join(' ')
 }

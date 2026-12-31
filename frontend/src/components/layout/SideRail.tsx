@@ -1,5 +1,8 @@
 import { ExternalLink, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { type MouseEvent, useRef } from 'react'
 import { Link, useLocation } from 'react-router'
+import { Button } from '@/components/ui/button'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isOffsite, type NavItem, navSection } from '@/config/navigation'
 import { useNavGroups } from '@/hooks/useNavGroups'
@@ -9,6 +12,9 @@ import { cn } from '@/lib/utils'
 import { BrandMark } from './BrandMark'
 import { NavEntryLink } from './NavEntryLink'
 import { TOOL_HREFS } from './navPlace'
+
+// A second click this soon after the first belongs to it: the system's default for a double click.
+const DOUBLE_CLICK_MS = 500
 
 // Rows are 36 on tablets, where the rail is tapped, and 28 from 1280.
 const ROW =
@@ -66,6 +72,49 @@ function RailItem({
   )
 }
 
+interface RailToggleProps {
+  expanded: boolean
+  onToggle: (event: MouseEvent) => void
+}
+
+/**
+ * Folds and opens the rail. Folded, there is room for one mark at the head, so
+ * the logo is the button and turns into the open icon under the pointer or the
+ * keyboard's focus. A finger has no hover, so a touch screen shows the icon.
+ */
+function RailToggle({ expanded, onToggle }: RailToggleProps) {
+  const label = expanded ? 'Collapse navigation' : 'Expand navigation'
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          onClick={onToggle}
+          aria-label={label}
+          className={cn('group/toggle hover:bg-surface', expanded && 'xl:size-7')}
+        >
+          {expanded ? (
+            <PanelLeftClose aria-hidden="true" />
+          ) : (
+            <>
+              <span className="group-hover/toggle:hidden group-focus-visible/toggle:hidden pointer-coarse:hidden">
+                <BrandMark wordmark={false} />
+              </span>
+              <PanelLeftOpen
+                aria-hidden="true"
+                className="hidden group-hover/toggle:block group-focus-visible/toggle:block pointer-coarse:block"
+              />
+            </>
+          )}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 interface SideRailProps {
   /** 240 with labels under group headings, or 56 with icons and tooltips. */
   expanded: boolean
@@ -86,23 +135,17 @@ export function SideRail({ expanded, onToggle, className }: SideRailProps) {
     groups.flatMap((group) => group.items),
     TOOL_HREFS
   )
-  const toggleLabel = expanded ? 'Collapse navigation' : 'Expand navigation'
 
-  const toggle = (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-label={toggleLabel}
-      className={cn(ROW, IDLE, 'w-full', expanded ? 'px-2' : 'justify-center')}
-    >
-      {expanded ? (
-        <PanelLeftClose aria-hidden="true" className="size-4 shrink-0" />
-      ) : (
-        <PanelLeftOpen aria-hidden="true" className="size-4 shrink-0" />
-      )}
-      {expanded && <span>Collapse</span>}
-    </button>
-  )
+  // Opening the rail puts the link to the dashboard under the pointer, where
+  // the second half of a double click would leave the page and its unsaved input.
+  const toggledAt = useRef(Number.NEGATIVE_INFINITY)
+  const toggle = (event: MouseEvent) => {
+    toggledAt.current = event.timeStamp
+    onToggle()
+  }
+  const refuseDoubleClick = (event: MouseEvent) => {
+    if (event.timeStamp - toggledAt.current < DOUBLE_CLICK_MS) event.preventDefault()
+  }
 
   return (
     <nav
@@ -119,20 +162,25 @@ export function SideRail({ expanded, onToggle, className }: SideRailProps) {
         className={cn(
           'flex h-12 shrink-0 items-center border-b border-line',
           RULE,
-          expanded ? 'px-4' : 'justify-center'
+          expanded ? 'justify-between pr-2 pl-4' : 'justify-center'
         )}
       >
-        <Link
-          to="/dashboard"
-          className="flex items-center gap-3 rounded-md outline-ring outline-offset-2 focus-visible:outline-2"
-        >
-          <BrandMark wordmark={expanded} />
-        </Link>
+        {expanded && (
+          <Link
+            to="/dashboard"
+            onClick={refuseDoubleClick}
+            className="flex items-center gap-3 rounded-md outline-ring outline-offset-2 focus-visible:outline-2"
+          >
+            <BrandMark />
+          </Link>
+        )}
+        <RailToggle expanded={expanded} onToggle={toggle} />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1 [scrollbar-width:thin]">
+      {/* Its bar lies over the list and takes no width, so the rows stay centred. */}
+      <ScrollArea className="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:overscroll-contain">
         {groups.map((group, index) => (
-          <div key={group.label}>
+          <div key={group.label} className="first:pt-1 last:pb-1">
             {expanded ? (
               <p
                 aria-hidden="true"
@@ -160,18 +208,7 @@ export function SideRail({ expanded, onToggle, className }: SideRailProps) {
             </ul>
           </div>
         ))}
-      </div>
-
-      <div className={cn('flex h-10 shrink-0 items-center border-t border-line px-2', RULE)}>
-        {expanded ? (
-          toggle
-        ) : (
-          <Tooltip>
-            <TooltipTrigger asChild>{toggle}</TooltipTrigger>
-            <TooltipContent side="right">{toggleLabel}</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
+      </ScrollArea>
     </nav>
   )
 }

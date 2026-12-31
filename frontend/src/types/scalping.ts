@@ -1,6 +1,8 @@
 // Types for the /scalping keyboard-driven options scalping terminal.
 // Order constants mirror OpenAlgo (docs/prompt/order-constants.md).
 
+import type { Position } from './trading'
+
 export type OptionType = 'CE' | 'PE'
 export type ScalpingProduct = 'MIS' | 'NRML' | 'CNC'
 export type ScalpingAction = 'BUY' | 'SELL'
@@ -86,9 +88,16 @@ export interface ScalpingOrderResponse {
   status: string
   orderid?: string
   message?: string
+  /** Positions that Close all did not touch, because another Close of them is under way. */
+  left_out?: string[]
+  /** Whether the server has already shown this answer itself, as Analyze mode does. */
+  is_shown?: boolean
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.
+/** An exit of the stop that has not finished: tried again by itself, or left to the trader. */
+export type StopExitState = 'retrying' | 'needs_you' | 'needs_you_retrying'
+
 export interface ScalpingSLState {
   symbol: string
   exchange: string
@@ -105,11 +114,24 @@ export interface ScalpingSLState {
   current_sl: number | null
   target: number | null
   is_active: boolean
+  exit_state?: StopExitState | null
+  exit_message?: string | null
 }
+
+type PositionFigure = 'quantity' | 'average_price' | 'ltp' | 'pnl'
+
+/** A broker position whose figures are numbers. One the broker did not give is undefined. */
+export type ScalpingPosition = Omit<Position, PositionFigure> &
+  Partial<Pick<Position, PositionFigure>>
 
 export interface SLStatesResponse {
   status: string
   data: ScalpingSLState[]
+}
+
+export interface StopExit {
+  state: StopExitState
+  message: string
 }
 
 // Derived per-(symbol, exchange, product) row for the position book.
@@ -126,6 +148,7 @@ export interface ScalpingPositionRow {
   sl: number | null
   target: number | null // take-profit price (null = none)
   trailingStep: number | null // trailing step when TSL enabled (null = off)
+  stopExit: StopExit | null
   realizedPnl: number
   unrealizedPnl: number
   totalPnl: number

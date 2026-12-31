@@ -265,3 +265,97 @@ def test_without_a_failure_every_day_end_bar_is_repaired(monkeypatch):
     }
     last = bars["11-02 15:25"]
     assert (last.high, last.close, last.volume) == (132.0, 132.0, 50.0)
+
+
+# Bars outside the session, and CDS prices. The calendar is faked so the tests
+# do not depend on which holidays the test database holds.
+_WINDOWS = {
+    "2026-12-28": ("09:15", "15:30"),
+    "2026-11-08": ("14:20", "15:30"),  # Muhurat
+}
+
+
+def _fit(monkeypatch, bars, seconds, exchange="BSE", holidays=("2026-12-25",)):
+    import broker.shoonya.api.data as shoonya_data
+
+    def timings(day):
+        window = _WINDOWS.get(day.isoformat())
+        if window is None:
+            return []
+        start, end = (_ts(f"{day.isoformat()} {t}") * 1000 for t in window)
+        return [{"exchange": "BSE", "start_time": start, "end_time": end}]
+
+    monkeypatch.setattr(shoonya_data, "get_market_timings_for_date", timings)
+    monkeypatch.setattr(
+        shoonya_data, "is_market_holiday", lambda day, ex: day.isoformat() in holidays
+    )
+    out = shoonya_data._fit_to_session(bars, exchange, seconds)
+    return [
+        (
+            datetime.fromtimestamp(int(r.timestamp), IST).strftime("%d %H:%M"),
+            r.open,
+            r.high,
+            r.low,
+            r.close,
+            r.volume,
+        )
+        for r in out.itertuples()
+    ]
+
+
+def test_a_pre_open_bar_without_volume_is_left_out(monkeypatch):
+    bars = _bars(
+        [
+            ("2026-12-28 09:14", 1228.0, 1228.0, 1228.0, 1228.0, 0.0),
+            ("2026-12-28 09:15", 1227.8, 1227.8, 1221.45, 1225.7, 2654.0),
+        ]
+    )
+    want = [("28 09:15", 1227.8, 1227.8, 1221.45, 1225.7, 2654.0)]
+    assert _fit(monkeypatch, bars, 60) == want
+    assert _fit(monkeypatch, bars, 60, exchange="BSE_INDEX") == want
+
+
+def test_a_traded_pre_open_price_becomes_the_open(monkeypatch):
+    bars = _bars(
+        [
+            ("2026-11-08 14:13", 1323.8, 1323.8, 1323.8, 1323.8, 2700.0),
+            ("2026-11-08 14:14", 1323.8, 1323.8, 1323.8, 1323.8, 0.0),
+            ("2026-11-08 14:20", 1323.05, 1323.1, 1322.0, 1322.6, 8342.0),
+        ]
+    )
+    assert _fit(monkeypatch, bars, 60) == [("08 14:20", 1323.8, 1323.8, 1322.0, 1322.6, 8342.0)]
+
+
+def test_a_bar_across_the_open_moves_to_it_and_one_after_the_close_folds_in(monkeypatch):
+    bars = _bars(
+        [
+            ("2026-11-08 14:15", 1323.8, 1324.0, 1317.0, 1317.15, 100.0),
+            ("2026-11-08 15:15", 1322.0, 1323.0, 1321.0, 1323.0, 10.0),
+            ("2026-11-08 15:30", 1323.0, 1325.0, 1323.0, 1324.0, 5.0),
+        ]
+    )
+    assert _fit(monkeypatch, bars, 900) == [
+        ("08 14:20", 1323.8, 1324.0, 1317.0, 1317.15, 100.0),
+        ("08 15:15", 1322.0, 1325.0, 1321.0, 1324.0, 15.0),
+    ]
+
+
+def test_holiday_bars_go_but_an_unknown_weekend_session_stays(monkeypatch):
+    bars = _bars(
+        [
+            ("2026-12-25 09:45", 1300.0, 1330.0, 1300.0, 1330.0, 17.0),
+            ("2026-02-01 09:15", 1.0, 2.0, 1.0, 2.0, 5.0),
+        ]
+    )
+    # is_market_holiday() answers True for every weekend
+    out = _fit(monkeypatch, bars, 900, holidays=("2026-12-25", "2026-02-01"))
+    assert out == [("01 09:15", 1.0, 2.0, 1.0, 2.0, 5.0)]
+
+
+def test_scaled_currency_prices_are_read_in_rupees():
+    from broker.shoonya.api.data import _chart_price
+
+    assert _chart_price("9390000.00", True) == 93.9
+    assert _chart_price("106500.00", True) == 1.065
+    assert _chart_price("93.9000", True) == 93.9  # 1m bars are already right
+    assert _chart_price("93.85", False) == 93.85  # EODChartData and other exchanges

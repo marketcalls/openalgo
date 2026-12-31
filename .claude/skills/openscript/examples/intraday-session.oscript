@@ -14,7 +14,7 @@ version 1
 // through 7 for Sunday: `"0925-1500:12345"` is weekdays only. NOTHING CHECKS
 // THE SPELLING. A malformed spec ("925-1500", "2500-1500", "0925-1500:8")
 // compiles clean and is absent on every bar, so the strategy never enters and
-// nothing reports it. Check the spec by eye, then backtest it on /trading and
+// nothing reports it. Check the spec by eye, then backtest it on /charts and
 // look for entries in the trade list. A window whose end is before its start
 // crosses midnight, which is what an overnight commodity session needs.
 //
@@ -24,7 +24,7 @@ version 1
 // leave the position overnight. That is the difference between an intraday
 // strategy and an intraday strategy that occasionally is not one.
 //
-// BUT NOT ON THE SERVER, YET. `session.isLastBar` works on /trading and in a
+// BUT NOT ON THE SERVER, YET. `session.isLastBar` works on /charts and in a
 // backtest. The server runner a deployed strategy runs in states only
 // `session.isFirstBar`, and it refuses a program that reads `session.isLastBar`
 // when it is started. To deploy this, square off on the script's own clock

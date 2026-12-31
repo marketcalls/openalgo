@@ -39,6 +39,8 @@ Callbacks are copied under a lock and submitted without waiting for subscribers.
 | `order.cancelled`, `order.cancel_failed` | Cancel result |
 | `orders.all_cancelled` | Cancel-all summary |
 | `position.closed` | Close-position summary |
+| `closing_order.placed` | One order of Close All in Live |
+| `scalping.stop_exit` | A stop that did not close its position, or closed it after all |
 | `basket.completed` | Basket summary |
 | `split.completed` | Split summary |
 | `options.completed` | Options-order summary |
