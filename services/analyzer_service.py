@@ -77,10 +77,11 @@ def mode_transition(timeout: float | None = MODE_TRANSITION_TIMEOUT_SECONDS) -> 
 
 
 def _paper_bots_trade() -> bool:
-    """Whether an agent bot trades on paper, so the sandbox must run on a live platform too."""
+    """Whether a paper bot or hosted strategy needs the sandbox on a live platform."""
     from database.agent_db import any_paper_bot
+    from utils.strategy_execution import sandbox_configured
 
-    return any_paper_bot()
+    return sandbox_configured() or any_paper_bot()
 
 
 def _reconcile_sandbox(mode: bool, *, with_scheduler: bool, catchup: bool) -> None:
@@ -117,7 +118,7 @@ def _reconcile_sandbox(mode: bool, *, with_scheduler: bool, catchup: bool) -> No
             logger.info("Execution engine started for Analyze mode")
     else:
         if _paper_bots_trade():
-            logger.info("Analyzer mode disabled - the sandbox keeps running for the paper bots")
+            logger.info("Analyzer mode disabled - the sandbox keeps running for paper trading")
             return
         success, message = stop_execution_engine()
         if not success:

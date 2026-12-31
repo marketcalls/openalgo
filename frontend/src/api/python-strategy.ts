@@ -1,5 +1,6 @@
 import type {
   EnvironmentVariables,
+  ExecutionMode,
   LogContent,
   LogFile,
   MasterContractStatus,
@@ -62,10 +63,12 @@ export const pythonStrategyApi = {
       /** Null runs a crypto strategy 24/7. */
       stop_time: string | null
       days: string[]
+      execution_mode?: ExecutionMode
       exchange?: string
     }
   ): Promise<ApiResponse<{ strategy_id: string }>> => {
     const formData = new FormData()
+    formData.append('execution_mode', schedule.execution_mode ?? 'default')
     formData.append('strategy_name', name)
     formData.append('strategy_file', file)
     formData.append('exchange', schedule.exchange || 'NSE')
@@ -116,6 +119,13 @@ export const pythonStrategyApi = {
    */
   deleteStrategy: async (strategyId: string): Promise<ApiResponse<void>> => {
     const response = await webClient.post<ApiResponse<void>>(`/python/delete/${strategyId}`)
+    return response.data
+  },
+
+  setExecutionMode: async (id: string, mode: ExecutionMode) => {
+    const response = await webClient.post<ApiResponse<void>>(`/python/execution-mode/${id}`, {
+      execution_mode: mode,
+    })
     return response.data
   },
 

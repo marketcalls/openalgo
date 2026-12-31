@@ -111,6 +111,7 @@ describe('a crypto strategy on /python can run 24/7', () => {
 
     await waitFor(() => expect(api.uploadStrategy).toHaveBeenCalledOnce())
     expect(api.uploadStrategy.mock.calls[0][2]).toEqual({
+      execution_mode: 'default',
       start_time: '00:00',
       stop_time: null,
       days: EVERY_DAY,
@@ -225,6 +226,7 @@ describe('Indian exchanges keep their schedule as before', () => {
 
     await waitFor(() => expect(api.uploadStrategy).toHaveBeenCalledOnce())
     expect(api.uploadStrategy.mock.calls[0][2]).toEqual({
+      execution_mode: 'default',
       start_time: '09:00',
       stop_time: '16:00',
       days: ['mon', 'tue', 'wed', 'thu', 'fri'],

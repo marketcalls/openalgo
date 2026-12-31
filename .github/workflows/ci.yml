@@ -157,6 +157,7 @@ jobs:
             test/test_dhan_history_candles.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_coindcx_plugin.py \
+            test/test_hosted_execution_mode.py \
             test/test_order_writes_once.py \
             test/test_position_read_failure.py \
             test/test_paytm_cancel_order_errors.py \

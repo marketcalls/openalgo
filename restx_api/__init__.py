@@ -1,7 +1,10 @@
 from flask import Blueprint
 from flask_restx import Api
 
+from utils.strategy_execution import register_strategy_modes
+
 api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
+register_strategy_modes(api_v1_bp)
 api = Api(
     api_v1_bp,
     version="1.0",

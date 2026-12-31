@@ -40,9 +40,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import type { MasterContractStatus, PythonStrategy } from '@/types/python-strategy'
+import type { ExecutionMode, MasterContractStatus, PythonStrategy } from '@/types/python-strategy'
 import { CRYPTO_EXCHANGE_VALUE, SCHEDULE_DAYS, STATUS_LABELS } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
+import { ExecutionModeSelect } from './ExecutionModeSelect'
 import { PyBand } from './parts/PyBand'
 import { StrategyStatusPill } from './parts/StrategyStatusPill'
 import { BAND_BUTTON, INSET, MICRO, RULE } from './parts/styles'
@@ -144,6 +145,23 @@ export default function PythonStrategyIndex() {
       eventSource.close()
     }
   }, [])
+
+  const changeMode = async (strategy: PythonStrategy, mode: ExecutionMode) => {
+    setActionLoading(strategy.id)
+    try {
+      await pythonStrategyApi.setExecutionMode(strategy.id, mode)
+      await fetchData(true)
+    } catch (error) {
+      const failure = error as { response?: { data?: { message?: string } } }
+      showToast.error(
+        failure.response?.data?.message || 'Could not save execution mode',
+        'pythonStrategy'
+      )
+      await fetchData(true)
+    } finally {
+      setActionLoading(null)
+    }
+  }
 
   const handleStart = async (strategy: PythonStrategy) => {
     try {
@@ -494,6 +512,12 @@ export default function PythonStrategyIndex() {
                     <span className="text-text-3 font-mono text-xs leading-4 [overflow-wrap:anywhere]">
                       {strategy.file_name}
                     </span>
+                    <ExecutionModeSelect
+                      strategyName={strategy.name}
+                      value={strategy.execution_mode ?? 'default'}
+                      disabled={strategy.status === 'running' || actionLoading !== null}
+                      onChange={(mode) => changeMode(strategy, mode)}
+                    />
                   </div>
 
                   <div className="max-lg:contents lg:flex lg:min-w-0 lg:flex-col lg:justify-center lg:[grid-area:status]">
