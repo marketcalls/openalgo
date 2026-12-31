@@ -5,6 +5,7 @@ Synchronous Upstox V3 WebSocket client using websocket-client library.
 Uses the same sync pattern as Angel/Dhan adapters to avoid asyncio event loop
 conflicts with eventlet in gunicorn deployments.
 """
+
 import json
 import ssl
 import threading
@@ -51,12 +52,12 @@ class UpstoxWebSocketClient:
     # Per-mode "individual" key caps from Upstox V3's connection & subscription
     # limits table (upstox-api-docs/21a-websocket-market-data-v3.md). Keyed by the
     # Upstox mode STRING, not by OpenAlgo's internal mode int — OpenAlgo mode 3
-    # (depth) maps to `full`, NOT to `full_d30` (see
+    # (depth) maps to `full` unless the subscriber asked for 30 levels (see
     # UpstoxWebSocketAdapter._get_upstox_mode), so capping "depth" at 50 would
     # throttle every depth subscription to 1/40th of what Upstox actually allows.
-    # `full_d30` is the dangerous row: 50 keys, 40x smaller than plain `full`, so a
-    # depth-30 subscription that is harmless in any other mode breaches its cap at
-    # the 51st symbol.
+    # The `full_d30` cap is per connection, and Upstox does not report a breach:
+    # keys past the 50th stay in the mode they were in (checked live, 2026-12-22).
+    # The adapter grants 30 levels within this cap.
     MODE_KEY_LIMITS = {
         "ltpc": 5000,
         "option_greeks": 3000,
@@ -336,6 +337,10 @@ class UpstoxWebSocketClient:
         cap are sent in chunks of at most `MODE_KEY_LIMITS[mode]`; keys beyond it
         are dropped with an error, because a cap on how many keys may be *subscribed*
         cannot be satisfied by splitting the same keys across more messages.
+
+        `full_d30` keys are sent in `full` first. Upstox ignores a `full_d30`
+        request it will not serve and leaves the key in its previous mode, so
+        the key then falls back to 5 levels instead of receiving nothing.
         """
         if not self._connected or not self.ws:
             self.logger.error("WebSocket not connected")
@@ -352,13 +357,22 @@ class UpstoxWebSocketClient:
         try:
             for start in range(0, len(keys), limit):
                 chunk = keys[start : start + limit]
-                message = self._create_subscription_message(chunk, mode, "sub")
-                # Send as binary frame — original async code used:
-                # await websocket.send(json.dumps(msg).encode("utf-8"))
-                self.ws.send(
-                    json.dumps(message).encode("utf-8"), opcode=websocket.ABNF.OPCODE_BINARY
-                )
+                for send_mode in ("full", mode) if mode == "full_d30" else (mode,):
+                    message = self._create_subscription_message(chunk, send_mode, "sub")
+                    # Send as binary frame — original async code used:
+                    # await websocket.send(json.dumps(msg).encode("utf-8"))
+                    self.ws.send(
+                        json.dumps(message).encode("utf-8"), opcode=websocket.ABNF.OPCODE_BINARY
+                    )
                 self._subscriptions.update(chunk)
+                # Upstox holds one mode per key: a `sub` in this mode moves the
+                # key out of whichever mode it was in before.
+                for other_mode in list(self._keys_by_mode):
+                    if other_mode != mode:
+                        other_keys = self._keys_by_mode[other_mode]
+                        other_keys.difference_update(chunk)
+                        if not other_keys:
+                            del self._keys_by_mode[other_mode]
                 self._keys_by_mode.setdefault(mode, set()).update(chunk)
             self.logger.debug(f"Subscribed to {len(keys)} instruments in {mode} mode")
             return True
@@ -407,7 +421,9 @@ class UpstoxWebSocketClient:
                 return [], dropped
 
         # Combined cap: only bites once a second mode is live on this connection.
-        modes_in_use = set(self._keys_by_mode) | {mode}
+        # A mode whose keys have all moved or been unsubscribed holds none and
+        # does not count.
+        modes_in_use = {m for m, held in self._keys_by_mode.items() if held} | {mode}
         if len(modes_in_use) > 1:
             budget = min(
                 self.MODE_COMBINED_LIMITS.get(m, self.DEFAULT_MODE_COMBINED_LIMIT)
@@ -526,7 +542,9 @@ class UpstoxWebSocketClient:
     def _on_ws_message(self, ws, message):
         """Called for both binary (protobuf) and text (JSON) messages"""
         self._last_message_time = time.time()
-        self.logger.debug(f"Received message: type={type(message).__name__}, size={len(message) if message else 0}")
+        self.logger.debug(
+            f"Received message: type={type(message).__name__}, size={len(message) if message else 0}"
+        )
         if isinstance(message, bytes):
             self._process_binary_message(message)
         else:
@@ -551,9 +569,7 @@ class UpstoxWebSocketClient:
         if self._health_check_thread and self._health_check_thread.is_alive():
             return
 
-        self._health_check_thread = threading.Thread(
-            target=self._health_check_loop, daemon=True
-        )
+        self._health_check_thread = threading.Thread(target=self._health_check_loop, daemon=True)
         self._health_check_thread.start()
 
     def _health_check_loop(self):
@@ -674,9 +690,7 @@ class UpstoxWebSocketClient:
         """Get WebSocket URL from Upstox authorization endpoint"""
         try:
             headers = {"Accept": "application/json", "Authorization": f"Bearer {self.auth_token}"}
-            response = requests.get(
-                self.AUTH_ENDPOINT, headers=headers, timeout=self.HTTP_TIMEOUT
-            )
+            response = requests.get(self.AUTH_ENDPOINT, headers=headers, timeout=self.HTTP_TIMEOUT)
             response.raise_for_status()
             auth_data = response.json()
             ws_url = auth_data.get("data", {}).get("authorized_redirect_uri")

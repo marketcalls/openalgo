@@ -137,8 +137,23 @@ Exactly one recipient form is required: `self`, `username`, `phone`, or
 
 - The bot must be paired and connected for `notify` to deliver. Connect /
   disconnect lives on the `/whatsapp` admin web UI; this REST namespace
-  intentionally does not expose those controls. If the bot is paused, the
-  message is queued in `whatsapp_notification_queue` for a later retry.
+  intentionally does not expose those controls. While the bot is stopped,
+  unpaired or disconnected, the call is refused with 409 and nothing is
+  queued for later.
+- The WhatsApp switch and event groups on the **Alerts** page (`/alerts`)
+  govern automatic order alerts only. They do not apply to this endpoint.
+- When a newer OpenAlgo release is out, the **OpenAlgo updates** group on
+  `/alerts` sends one WhatsApp message about it, with the steps to update
+  your kind of install, to the paired device when the admin user is its
+  owner. It is sent once per release; a restart does not send it again.
+  Untick the group to stop it, or turn the check off with
+  `OPENALGO_UPDATE_CHECK = 'False'` in `.env`. See [Upgrade](../../design/30-upgrade-procedure/README.md).
+- When WhatsApp logs the device out, OpenAlgo clears the session and tells
+  the trader once, in the Agent's Inbox and on the other alert channels that
+  are switched on (Telegram, Slack, Discord), never on WhatsApp itself.
+  Pairing the device again, or unlinking it, closes the Inbox item. From
+  1 January 2027 the phone must also hold the number's SIM; see
+  [WhatsApp](../../whatsapp.md).
 - Image / document paths are read from the OpenAlgo server's filesystem,
   not uploaded by the API call. Place files in a server-readable location
   first.

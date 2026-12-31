@@ -7,8 +7,7 @@ Feature: Strategy module and risk management
   Scenario: Every admitted webhook outcome is validated and audited
     Given a strategy has a webhook token
     When an alert is admitted past route preflight on that token
-    Then token, kill switch, IP allowlist, payload, action, mode, live opt-in,
-      duplicate window and cooling-off are checked in order
+    Then token, kill switch, IP allowlist, payload, action, mode, live opt-in, duplicate window and cooling-off are checked in order
     And every accepted or rejected outcome has its own audit result label
     But Route preflight refusals are not durable webhook audit rows
 
@@ -40,7 +39,7 @@ Feature: Strategy module and risk management
     Then no run row, strategy claim or broker order is created
     And the failure names the leg and reason
 
-  # Source: test/test_strategy_module_qa_segments.py:719
+  # Source: test/test_strategy_module_qa_segments.py:717
   Scenario: Every leg is sent a product its venue accepts
     Given one strategy product applies to cash and derivative legs
     When an order is built
@@ -48,14 +47,14 @@ Feature: Strategy module and risk management
     And carry is NRML on derivatives and CNC on cash
     And the literal product sent is persisted with the order
 
-  # Source: test/test_strategy_module_order_dispatch.py:284
+  # Source: test/test_strategy_module_order_dispatch.py:290
   Scenario: A run mode cannot be diverted by the analyzer toggle
     Given a live run is holding broker positions
     When the platform analyzer toggle changes
     Then subsequent live exits still reach the broker
     And a sandbox run still uses the sandbox book and execution pipe
 
-  # Source: services/strategy_module/engine.py:547, test/test_strategy_module_engine.py:318, test/test_strategy_module_scheduler.py:730
+  # Source: services/strategy_module/engine.py:611, test/test_strategy_module_engine.py:318, test/test_strategy_module_scheduler.py:732
   Scenario: Durable intent and acknowledgement surround every broker call
     Given the engine is about to place an entry or exit
     When it dispatches the order
@@ -146,7 +145,7 @@ Feature: Strategy module and risk management
     Then the adapter translates both levels into the shared risk types
     And the shared position and aggregate evaluators make the decisions
 
-  # Source: test/test_strategy_module_qa_edges.py:812, frontend/src/pages/strategy/Detail.test.tsx:524
+  # Source: test/test_strategy_module_qa_edges.py:812, frontend/src/pages/strategy/Detail.test.tsx:527
   Scenario: An overall target preserves trigger, execution and terminal truth
     Given a multi-leg basket is marked from rolling latest-known one-symbol ticks
     And those marks reach its overall target without promising a simultaneous snapshot
@@ -170,7 +169,7 @@ Feature: Strategy module and risk management
     Then a weekday square-off is installed at that time
     And no start job is installed
 
-  # Source: test/test_strategy_module_qa_segments.py:1888, test/test_strategy_module_webhook_e2e.py:233
+  # Source: test/test_strategy_module_qa_segments.py:1914, test/test_strategy_module_webhook_e2e.py:233
   Scenario: A signal must name a listed contract and never doubles a held side
     Given a derivatives signal leg names only a base symbol or repeats its held side
     When its entry alert arrives
@@ -228,21 +227,21 @@ Feature: Strategy module and risk management
     Then a live run reads the broker and a sandbox run reads sandbox
     And account rows are narrowed to the strategy's durable orders or contracts
 
-  # Source: frontend/src/pages/strategy/Detail.test.tsx:364
+  # Source: frontend/src/pages/strategy/Detail.test.tsx:367
   Scenario: No run means broker truth was not requested
     Given a strategy has no current or historical run
     When an operator opens a broker-backed tab
     Then no broker request is made
     And the page labels recorded rows as strategy audit rather than broker-empty truth
 
-  # Source: frontend/src/pages/strategy/Detail.test.tsx:165
+  # Source: frontend/src/pages/strategy/Detail.test.tsx:168
   Scenario: Broker numerics preserve zero and expose unavailable values
     Given a broker row contains zero, missing, malformed and non-finite numerics
     When the Detail page normalizes it
     Then real zero remains zero
     And every unusable quantity, price and P&L value renders unavailable
 
-  # Source: frontend/src/pages/strategy/Detail.test.tsx:1085, frontend/src/pages/strategy/strategy_module.test.ts:133
+  # Source: frontend/src/pages/strategy/Detail.test.tsx:1088, frontend/src/pages/strategy/strategy_module.test.ts:133
   Scenario: Broker order and trade truth keeps local reconciliation context
     Given broker rows and recorded strategy orders can match, differ or be ambiguous
     When the page reconciles them by broker order id
@@ -250,7 +249,7 @@ Feature: Strategy module and risk management
     And multiple trade fills aggregate quantity and weighted price before comparison
     And local-only, ambiguous, mismatch and rejection context remain visible
 
-  # Source: frontend/src/pages/strategy/Detail.test.tsx:787, frontend/src/pages/strategy/Detail.test.tsx:875, frontend/src/pages/strategy/strategy_module.test.ts:412, test/test_strategy_module_views.py:441
+  # Source: frontend/src/pages/strategy/Detail.test.tsx:790, frontend/src/pages/strategy/Detail.test.tsx:878, frontend/src/pages/strategy/strategy_module.test.ts:412, test/test_strategy_module_views.py:441
   Scenario: Position fallback preserves exposure without inventing valuation
     Given local audit has explicit positive fills in working or terminal statuses
     When the broker positionbook is unavailable
@@ -260,7 +259,7 @@ Feature: Strategy module and risk management
     And a prior-run live frame never values the current run's fallback
     And a broker contract shared with another source is not attributed to this strategy
 
-  # Source: test/test_strategy_module_lifecycle_api.py:232
+  # Source: test/test_strategy_module_lifecycle_api.py:234
   Scenario: Close all records an attempt rather than proof of flatness
     Given an operator calls close_all
     When its intent event is written before the stop and broker results

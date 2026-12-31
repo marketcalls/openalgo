@@ -20,18 +20,23 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import { type DockPosition, positionKey } from './blotter'
 import {
+  ACTION_TOUCH,
   EmptyRows,
   isActiveRow,
   isRowClick,
+  netQtyClass,
+  placeholderClass,
   ROW,
   ROW_ACTIVE,
   SymbolCell,
+  TABLE,
   TD,
+  TD_CODE,
   TD_NUM,
   TH,
   TH_NUM,
@@ -53,7 +58,7 @@ export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoa
 
   return (
     <>
-      <table className="w-full border-collapse text-sm">
+      <table className={TABLE}>
         <thead>
           <tr>
             <th scope="col" className={TH}>
@@ -77,14 +82,16 @@ export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoa
             <th scope="col" className={TH_NUM}>
               P&amp;L
             </th>
-            <th scope="col" className={cn(TH, 'text-right')}>
+            <th scope="col" className={TH_NUM}>
               <span className="sr-only">Actions</span>
             </th>
           </tr>
         </thead>
         <tbody>
           {positions.length === 0 && (
-            <EmptyRows colSpan={8}>{isLoading ? 'Loading positions' : 'No positions.'}</EmptyRows>
+            <EmptyRows colSpan={8} loading={isLoading}>
+              {isLoading ? 'Loading positions' : 'No positions.'}
+            </EmptyRows>
           )}
           {positions.map((p) => {
             const active = isActiveRow(activeSymbol, p)
@@ -92,7 +99,10 @@ export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoa
             return (
               <tr
                 key={positionKey(p)}
-                className={cn(ROW, active && ROW_ACTIVE, !open && 'text-muted-foreground')}
+                // A flat row keeps its realised figure but steps back: nothing in it
+                // can move. It steps back to text-2, never to an opacity, which
+                // would take every figure under 4.5:1; the P&L keeps its tone.
+                className={cn(ROW, active && ROW_ACTIVE, !open && '[&>td]:text-text-2')}
                 onClick={(e) => {
                   if (isRowClick(e)) onPick({ symbol: p.symbol, exchange: p.exchange })
                 }}
@@ -103,20 +113,25 @@ export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoa
                   active={active}
                   onPick={onPick}
                 />
-                <td className={cn(TD, 'text-muted-foreground')}>{p.exchange}</td>
-                <td className={cn(TD, 'text-muted-foreground')}>{p.product}</td>
-                <td className={cn(TD_NUM, 'font-medium', open && toneClass(p.quantity))}>
+                <td className={TD_CODE}>{p.exchange}</td>
+                <td className={TD_CODE}>{p.product}</td>
+                <td className={cn(TD_NUM, 'font-medium', netQtyClass(p.quantity))}>
                   {signedQty(p.quantity)}
                 </td>
                 <td className={TD_NUM}>{fmt2(p.average_price)}</td>
-                <td className={TD_NUM}>{p.ltp ? fmt2(p.ltp) : '-'}</td>
-                <td className={cn(TD_NUM, 'font-medium', toneClass(p.pnl))}>{signed(p.pnl)}</td>
+                <td className={cn(TD_NUM, !p.ltp && placeholderClass(active))}>
+                  {p.ltp ? fmt2(p.ltp) : '--'}
+                </td>
+                {/* The tone on the figure, not the cell, so a flat row's text-2 leaves it. */}
+                <td className={cn(TD_NUM, 'font-medium')}>
+                  <span className={toneClass(p.pnl)}>{signed(p.pnl)}</span>
+                </td>
                 <td className={cn(TD, 'text-right')}>
                   {open && (
                     <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 px-2 text-[11px] text-rose-600 hover:text-rose-600 dark:text-rose-400"
+                      variant="danger-outline"
+                      size="xs"
+                      className={ACTION_TOUCH}
                       onClick={() => setPending(p)}
                       aria-label={`Close ${p.product} position in ${p.symbol}`}
                     >
@@ -136,13 +151,18 @@ export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoa
             <AlertDialogTitle>Close {pending?.symbol}?</AlertDialogTitle>
             <AlertDialogDescription>
               Places a market order on the opposite side for the net{' '}
-              {pending ? signedQty(pending.quantity) : ''} {pending?.product} position on{' '}
-              {pending?.exchange}. Only this position is squared off.
+              <span className="font-mono text-foreground">
+                {pending ? signedQty(pending.quantity) : ''} {pending?.product}
+              </span>{' '}
+              position on <span className="font-mono text-foreground">{pending?.exchange}</span>.
+              Only this position is squared off.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep</AlertDialogCancel>
             <AlertDialogAction
+              // The one solid danger on the dock: the final word of a confirm.
+              className={buttonVariants({ variant: 'destructive' })}
               onClick={() => {
                 if (pending) onClose(pending)
                 setPending(null)

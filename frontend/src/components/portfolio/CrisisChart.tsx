@@ -10,6 +10,10 @@
  * Both bars are labelled. Labelling only the portfolio made a row read as
  * "-7.5%" when the story was the gap to a benchmark that fell twice as far.
  */
+import { formatDate } from '@/lib/trading/format'
+import { cn } from '@/lib/utils'
+import { MICRO, RULE } from './toolClasses'
+
 interface CrisisPeriod {
   key: string
   label: string
@@ -29,13 +33,11 @@ interface Props {
   periods: CrisisPeriod[]
 }
 
-const fmtDate = (iso: string) =>
-  new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: '2-digit',
-    timeZone: 'UTC',
-  })
+// Scope is a category, not a result, so it stays neutral: solid for domestic
+// events, hatched for global shocks.
+const DOMESTIC = 'bg-text-2'
+const GLOBAL =
+  'bg-[repeating-linear-gradient(135deg,var(--text-3)_0_2px,transparent_2px_4px)] ring-1 ring-text-3 ring-inset'
 
 const humanSpan = (days?: number) => {
   if (!days || days < 1) return '1 day'
@@ -62,16 +64,19 @@ export function CrisisChart({ periods }: Props) {
   // The timeline runs across the whole reported history, so each band's
   // position and width are comparable between rows.
   const first = new Date(`${ordered[0].start}T00:00:00Z`).getTime()
-  const last = Math.max(
-    ...ordered.map((p) => new Date(`${p.end}T00:00:00Z`).getTime())
-  )
+  const last = Math.max(...ordered.map((p) => new Date(`${p.end}T00:00:00Z`).getTime()))
   const total = Math.max(last - first, 1)
-  const at = (iso: string) =>
-    ((new Date(`${iso}T00:00:00Z`).getTime() - first) / total) * 100
+  const at = (iso: string) => ((new Date(`${iso}T00:00:00Z`).getTime() - first) / total) * 100
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-[15rem_10rem_1fr] gap-3 border-b pb-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+      <div
+        className={cn(
+          MICRO,
+          'grid grid-cols-[15rem_10rem_1fr] gap-3 border-b border-line pb-1.5 max-lg:hidden',
+          RULE
+        )}
+      >
         <span>Period</span>
         <span>When it ran</span>
         <span>Return over the window</span>
@@ -83,34 +88,38 @@ export function CrisisChart({ periods }: Props) {
         return (
           <div
             key={p.key}
-            className="grid grid-cols-[15rem_10rem_1fr] items-center gap-3"
+            className="grid grid-cols-1 items-center gap-x-3 gap-y-1 lg:grid-cols-[15rem_10rem_1fr]"
           >
             {/* What, and how long */}
             <div className="min-w-0">
-              <div className="truncate text-sm" title={p.note || p.label}>
+              <div
+                className="text-foreground text-sm leading-5 [overflow-wrap:anywhere]"
+                title={p.note || p.label}
+              >
                 {p.label}
                 {p.partial && (
                   <span
-                    className="ml-1 text-[10px] text-amber-500"
+                    className="text-warning ml-1 text-xs"
                     title="the backtest covers only part of this window"
                   >
                     partial
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-muted-foreground">
-                {fmtDate(p.start)} → {fmtDate(p.end)} · {humanSpan(p.days)}
+              <div className="text-text-3 text-xs leading-4">
+                {formatDate(p.start)} → {formatDate(p.end)} · {humanSpan(p.days)}
                 {p.sessions ? ` · ${p.sessions} sessions` : ''}
               </div>
             </div>
 
             {/* When, on a shared timeline */}
             <div className="relative h-6">
-              <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border" />
+              <div className="bg-line absolute inset-x-0 top-1/2 h-px -translate-y-1/2" />
               <div
-                className={`absolute top-1/2 h-2.5 -translate-y-1/2 rounded-sm ${
-                  p.scope === 'india' ? 'bg-violet-500/70' : 'bg-sky-500/70'
-                }`}
+                className={cn(
+                  'absolute top-1/2 h-2.5 -translate-y-1/2 rounded-[2px]',
+                  p.scope === 'india' ? DOMESTIC : GLOBAL
+                )}
                 style={{
                   left: `${at(p.start)}%`,
                   // A single-day event would otherwise be invisible.
@@ -120,13 +129,14 @@ export function CrisisChart({ periods }: Props) {
               />
             </div>
 
-            {/* How bad */}
-            <div className="relative h-8">
-              <div className="absolute inset-y-0 left-1/2 w-px bg-border" />
+            {/* How bad. A phone's track is too narrow to hold the figures beside a long
+                bar, so there they take their own line under it. */}
+            <div className="relative h-8 max-lg:h-auto max-lg:pt-8">
+              <div className="bg-line-strong absolute top-0 left-1/2 h-8 w-px" />
 
               {bench !== null && (
                 <div
-                  className="absolute top-1 h-6 rounded-sm border border-dashed border-muted-foreground/50 bg-muted-foreground/10"
+                  className="border-text-2 absolute top-1 h-6 rounded-[2px] border border-dashed"
                   style={{
                     left: `${bench >= 0 ? half : half - span(bench)}%`,
                     width: `${span(bench)}%`,
@@ -136,9 +146,10 @@ export function CrisisChart({ periods }: Props) {
               )}
 
               <div
-                className={`absolute top-2.5 h-3 rounded-sm ${
-                  port >= 0 ? 'bg-blue-500' : 'bg-rose-500'
-                }`}
+                className={cn(
+                  'absolute top-2.5 h-3 rounded-[2px]',
+                  port >= 0 ? 'bg-profit' : 'bg-loss'
+                )}
                 style={{
                   left: `${port >= 0 ? half : half - span(port)}%`,
                   width: `${span(port)}%`,
@@ -147,9 +158,10 @@ export function CrisisChart({ periods }: Props) {
               />
 
               <span
-                className={`absolute top-1.5 whitespace-nowrap text-xs tabular-nums ${
-                  port >= 0 ? 'text-blue-500' : 'text-rose-500'
-                }`}
+                className={cn(
+                  'absolute top-1.5 font-mono text-xs whitespace-nowrap tabular-nums max-lg:static max-lg:block',
+                  port >= 0 ? 'text-profit' : 'text-loss'
+                )}
                 style={
                   port >= 0
                     ? { left: `calc(${half + span(port)}% + 6px)` }
@@ -159,7 +171,7 @@ export function CrisisChart({ periods }: Props) {
                 {port >= 0 ? '+' : ''}
                 {(port * 100).toFixed(1)}%
                 {bench !== null && (
-                  <span className="ml-1.5 text-muted-foreground">
+                  <span className="text-text-2 ml-1.5">
                     vs {bench >= 0 ? '+' : ''}
                     {(bench * 100).toFixed(1)}%
                   </span>
@@ -170,18 +182,33 @@ export function CrisisChart({ periods }: Props) {
         )
       })}
 
-      <div className="flex flex-wrap justify-end gap-4 border-t pt-2 text-xs text-muted-foreground">
+      <div
+        className={cn(
+          'text-text-2 flex flex-wrap justify-end gap-x-4 gap-y-1 border-t border-line pt-2 text-xs leading-4',
+          RULE
+        )}
+      >
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-4 rounded-sm bg-sky-500/70" /> Global
+          <span aria-hidden="true" className={cn('inline-block h-2 w-4 rounded-[2px]', GLOBAL)} />{' '}
+          Global
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-4 rounded-sm bg-violet-500/70" /> Domestic
+          <span aria-hidden="true" className={cn('inline-block h-2 w-4 rounded-[2px]', DOMESTIC)} />{' '}
+          Domestic
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-4 rounded-sm bg-blue-500" /> Portfolio
+          {/* The portfolio bar takes the colour of its sign, so its key shows both. */}
+          <span aria-hidden="true" className="inline-flex h-2 w-4 overflow-hidden rounded-[2px]">
+            <span className="bg-profit h-full w-1/2" />
+            <span className="bg-loss h-full w-1/2" />
+          </span>{' '}
+          Portfolio
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-4 rounded-sm border border-dashed border-muted-foreground/50 bg-muted-foreground/10" />
+          <span
+            aria-hidden="true"
+            className="border-text-2 inline-block h-2 w-4 rounded-[2px] border border-dashed"
+          />
           Benchmark
         </span>
       </div>

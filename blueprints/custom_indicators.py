@@ -2,7 +2,7 @@
 Custom Chart Indicators Blueprint.
 
 Serves the user's own indicator modules from ``strategies/indicators`` to the
-/trading chart, which imports each one at runtime and hands it the charting
+/charts chart, which imports each one at runtime and hands it the charting
 library's registration API.
 
 Why they are served rather than bundled: ``frontend/dist`` is built by CI from
@@ -52,7 +52,9 @@ def index():
     ``mtime`` is returned so the chart can bust the browser's module cache on
     the next load. Without it an edited indicator keeps running its previous
     version until a hard refresh, since a dynamic import of an unchanged URL is
-    served from memory.
+    served from memory. It is in microseconds, so a file saved twice within one
+    second still gets a new URL; that stays below JavaScript's largest safe
+    integer, so the chart reads it exactly.
     """
     directory = _module_dir()
     if not directory.is_dir():
@@ -63,7 +65,7 @@ def index():
         if not entry.is_file() or not _SAFE_NAME.match(entry.name):
             continue
         try:
-            modules.append({"file": entry.name, "mtime": int(entry.stat().st_mtime)})
+            modules.append({"file": entry.name, "mtime": entry.stat().st_mtime_ns // 1000})
         except OSError:
             # A file that vanished between listing and stat is not an error
             # worth failing the whole picker over.

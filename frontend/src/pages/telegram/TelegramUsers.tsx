@@ -1,7 +1,8 @@
-import { ArrowLeft, Bell, BellOff, Search, Send, Trash2, Users } from 'lucide-react'
+import { Search, Send, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { BackBand, Figure, PAGE } from '@/components/alerts/parts'
+import { TOUCH } from '@/components/platforms/parts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,8 +14,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -23,8 +24,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FilterBar } from '@/components/ui/filter-bar'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
 import {
   Table,
   TableBody,
@@ -34,6 +37,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import type { CommandStats, TelegramUser } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
 
@@ -145,174 +149,201 @@ export default function TelegramUsers() {
     }
   }
 
+  // A date the server did not send reads as the missing-value dash.
   const formatDate = (dateString: string | null) => {
-    if (!dateString) return '-'
+    if (!dateString) return '--'
     return new Date(dateString).toLocaleString()
   }
 
+  const handle = (user: TelegramUser) =>
+    user.telegram_username ? `@${user.telegram_username}` : user.first_name || 'Unknown'
+
+  const emptyText = searchQuery ? 'No matching users found' : 'No users registered yet'
+
+  const account = (user: TelegramUser) =>
+    user.openalgo_username ? (
+      <Badge variant="secondary" className="font-mono">
+        {user.openalgo_username}
+      </Badge>
+    ) : (
+      <span className="text-text-3">Not linked</span>
+    )
+
+  const notifications = (user: TelegramUser) =>
+    user.notifications_enabled ? (
+      <Badge variant="profit">On</Badge>
+    ) : (
+      <Badge variant="secondary">Off</Badge>
+    )
+
+  const actions = (user: TelegramUser, size: 'icon-xs' | 'icon-touch') => (
+    <>
+      <Button
+        size={size}
+        variant="ghost"
+        // A 36 target on a tablet around the 24 desktop button.
+        className={cn(size === 'icon-xs' && 'max-xl:size-9')}
+        onClick={() => {
+          setMessageUser(user)
+          setMessageText('')
+        }}
+        title="Send message"
+        aria-label="Send message"
+      >
+        <Send />
+      </Button>
+      <Button
+        size={size}
+        variant="ghost"
+        className={cn('text-loss hover:text-loss', size === 'icon-xs' && 'max-xl:size-9')}
+        onClick={() => setUnlinkUser(user)}
+        title="Unlink user"
+        aria-label="Unlink user"
+      >
+        <Trash2 />
+      </Button>
+    </>
+  )
+
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      <div className="flex items-center justify-center py-16 text-text-2">
+        <Spinner size={20} />
       </div>
     )
   }
 
   return (
-    <div className="py-6 space-y-6">
-      {/* Header */}
-      <div>
-        <div className="flex items-center gap-2 mb-2">
-          <Link to="/telegram" className="text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Users className="h-6 w-6" />
-            Telegram Users
-          </h1>
-        </div>
-        <p className="text-muted-foreground">Manage users linked to the Telegram bot</p>
-      </div>
+    <div data-page-flush className={PAGE}>
+      <BackBand
+        heading="Telegram Users"
+        description="Manage users linked to the Telegram bot"
+        back={{ to: '/telegram', label: 'Back to Telegram Bot' }}
+      />
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">{users.length}</p>
-            <p className="text-sm text-muted-foreground">Total Users</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">
-              {users.filter((u) => u.notifications_enabled).length}
-            </p>
-            <p className="text-sm text-muted-foreground">Notifications On</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">{users.filter((u) => u.openalgo_username).length}</p>
-            <p className="text-sm text-muted-foreground">Linked Accounts</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">{stats.reduce((sum, s) => sum + s.count, 0)}</p>
-            <p className="text-sm text-muted-foreground">Commands (30d)</p>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 md:grid-cols-4">
+        <Figure label="Total Users" value={users.length} />
+        <Figure
+          label="Notifications On"
+          value={users.filter((u) => u.notifications_enabled).length}
+        />
+        <Figure label="Linked Accounts" value={users.filter((u) => u.openalgo_username).length} />
+        <Figure label="Commands (30d)" value={stats.reduce((sum, s) => sum + s.count, 0)} />
       </div>
 
       {/* Users Table */}
-      <Card>
-        <CardHeader>
+      <Card className="flex-1 border-0">
+        <CardHeader className="flex flex-col gap-0.5 md:flex-row md:items-baseline md:gap-2">
           <CardTitle>User List</CardTitle>
-          <CardDescription>{filteredUsers.length} users total</CardDescription>
+          <CardDescription className="md:text-xs md:leading-4">
+            {filteredUsers.length} users total
+          </CardDescription>
         </CardHeader>
-        <CardContent>
-          {/* Search */}
-          <div className="flex items-center gap-2 mb-4">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search by username..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-          </div>
 
-          {/* Table */}
-          <div className="border rounded-md">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Telegram User</TableHead>
-                  <TableHead>OpenAlgo Account</TableHead>
-                  <TableHead>Notifications</TableHead>
-                  <TableHead>Joined</TableHead>
-                  <TableHead>Last Active</TableHead>
-                  <TableHead className="w-[100px]">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredUsers.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                      {searchQuery ? 'No matching users found' : 'No users registered yet'}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredUsers.map((user) => (
-                    <TableRow key={user.telegram_id}>
-                      <TableCell>
-                        <div>
-                          <p className="font-medium">
-                            {user.telegram_username
-                              ? `@${user.telegram_username}`
-                              : user.first_name || 'Unknown'}
-                          </p>
-                          <p className="text-xs text-muted-foreground">ID: {user.telegram_id}</p>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {user.openalgo_username ? (
-                          <Badge variant="outline">{user.openalgo_username}</Badge>
-                        ) : (
-                          <span className="text-muted-foreground">Not linked</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {user.notifications_enabled ? (
-                          <Badge className="bg-green-500 hover:bg-green-600">
-                            <Bell className="h-3 w-3 mr-1" />
-                            On
-                          </Badge>
-                        ) : (
-                          <Badge variant="secondary">
-                            <BellOff className="h-3 w-3 mr-1" />
-                            Off
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-sm">{formatDate(user.created_at)}</TableCell>
-                      <TableCell className="text-sm">{formatDate(user.last_active)}</TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1">
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            onClick={() => {
-                              setMessageUser(user)
-                              setMessageText('')
-                            }}
-                            title="Send message"
-                            aria-label="Send message"
-                          >
-                            <Send className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8 text-destructive hover:text-destructive"
-                            onClick={() => setUnlinkUser(user)}
-                            title="Unlink user"
-                            aria-label="Unlink user"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+        {/* Search */}
+        <FilterBar className="[&_[data-slot=filter-bar-filters]]:flex-1">
+          <div className="relative w-full md:w-96">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
+            <Input
+              placeholder="Search by username..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-8 max-md:h-11 max-md:pl-9"
+            />
           </div>
-        </CardContent>
+        </FilterBar>
+
+        {/* Table, from 768 */}
+        <Table className="max-md:hidden md:max-lg:text-xs md:max-lg:[&_th]:whitespace-normal">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="first:pl-3 lg:w-32 xl:first:pl-4">Telegram User</TableHead>
+              <TableHead className="lg:w-50">OpenAlgo Account</TableHead>
+              <TableHead className="lg:w-35">Notifications</TableHead>
+              <TableHead className="lg:w-45 xl:w-55">Joined</TableHead>
+              <TableHead className="lg:w-45 xl:w-55">Last Active</TableHead>
+              <TableHead className="w-22 text-right last:pr-3 xl:last:pr-4">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filteredUsers.length === 0 ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={6} className="h-14 text-center text-sm text-text-2">
+                  {emptyText}
+                </TableCell>
+              </TableRow>
+            ) : (
+              filteredUsers.map((user) => (
+                <TableRow key={user.telegram_id}>
+                  <TableCell className="py-1.5 first:pl-3 xl:first:pl-4">
+                    <p className="font-mono text-sm leading-5 font-medium md:max-lg:text-xs">
+                      {handle(user)}
+                    </p>
+                    <p className="font-mono text-xs leading-4 text-text-3">
+                      ID: {user.telegram_id}
+                    </p>
+                  </TableCell>
+                  <TableCell>{account(user)}</TableCell>
+                  <TableCell>{notifications(user)}</TableCell>
+                  <TableCell className="font-mono text-xs">{formatDate(user.created_at)}</TableCell>
+                  <TableCell
+                    className={cn('font-mono text-xs', !user.last_active && 'text-text-3')}
+                  >
+                    {formatDate(user.last_active)}
+                  </TableCell>
+                  <TableCell className="last:pr-3 xl:last:pr-4">
+                    <div className="flex items-center justify-end gap-1">
+                      {actions(user, 'icon-xs')}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+
+        {/* Rows, below 768 */}
+        <ul className="md:hidden">
+          {filteredUsers.length === 0 ? (
+            <li className="px-3 py-8 text-center text-sm leading-5 text-text-2">{emptyText}</li>
+          ) : (
+            filteredUsers.map((user) => (
+              <li key={user.telegram_id} className="border-b border-grid px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="truncate font-mono text-sm leading-5 font-medium">
+                    {handle(user)}
+                  </span>
+                  {account(user)}
+                  <div className="-mr-2 ml-auto flex shrink-0">{actions(user, 'icon-touch')}</div>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs leading-4">
+                  <span className="font-mono text-text-3">ID: {user.telegram_id}</span>
+                  <span className="flex items-center gap-2 text-text-2">
+                    Notifications {notifications(user)}
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap gap-x-4 text-xs leading-5 text-text-2">
+                  <span>
+                    Joined{' '}
+                    <span className="font-mono text-foreground">{formatDate(user.created_at)}</span>
+                  </span>
+                  <span>
+                    Last Active{' '}
+                    <span
+                      className={cn(
+                        'font-mono',
+                        user.last_active ? 'text-foreground' : 'text-text-3'
+                      )}
+                    >
+                      {formatDate(user.last_active)}
+                    </span>
+                  </span>
+                </div>
+              </li>
+            ))
+          )}
+        </ul>
       </Card>
 
       {/* Send Message Dialog */}
@@ -336,14 +367,20 @@ export default function TelegramUsers() {
                 onChange={(e) => setMessageText(e.target.value)}
                 rows={4}
               />
-              <p className="text-xs text-muted-foreground">{messageText.length}/4096 characters</p>
+              <p className="font-mono text-xs leading-4 text-text-2">
+                {messageText.length}/4096 characters
+              </p>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setMessageUser(null)}>
+            <Button variant="outline" className={TOUCH} onClick={() => setMessageUser(null)}>
               Cancel
             </Button>
-            <Button onClick={handleSendMessage} disabled={isSending || !messageText.trim()}>
+            <Button
+              className={TOUCH}
+              onClick={handleSendMessage}
+              disabled={isSending || !messageText.trim()}
+            >
               {isSending ? 'Sending...' : 'Send Message'}
             </Button>
           </DialogFooter>
@@ -364,8 +401,12 @@ export default function TelegramUsers() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleUnlink} disabled={isUnlinking}>
+            <AlertDialogCancel className={TOUCH}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className={cn(buttonVariants({ variant: 'destructive' }), TOUCH)}
+              onClick={handleUnlink}
+              disabled={isUnlinking}
+            >
               {isUnlinking ? 'Unlinking...' : 'Unlink'}
             </AlertDialogAction>
           </AlertDialogFooter>

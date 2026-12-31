@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Verify a claim before stating it, and verify a test before trusting it. Use before asserting that a security control holds, that a pattern is safe, that a bug is fixed, or that a test guards a fix. Also use when reporting audit or scanner findings, when a grep "found nothing", when a lint or test count looks clean, and before telling a user that something is or is not a vulnerability.
+description: Verify a claim before stating it, and verify a test before trusting it. Use before asserting that a security control holds, that a pattern is safe, that a bug is fixed, or that a test guards a fix. Also use when reporting audit or scanner findings, when a grep "found nothing", when a lint or test count looks clean, and before telling a user that something is or is not a vulnerability. Also use before calling a change done: run the app in an instance of its own and exercise the change.
 ---
 
 # Verify before claiming
@@ -61,6 +61,30 @@ When disabling a guard to prove a test, target the exact line. A blind
 `replace(..., 1)` hits the first match, which may be a different, pre-existing
 guard, and then the "proof" proves nothing.
 
+**A surviving mutation is a question, not a verdict.** When a test stays green
+with its guard removed, either the test misses the case or another check backs
+the guard up. Find out which: mutate back to the exact earlier behaviour (the
+separate reads, the permissive comparison, the plain lock), not merely remove
+one line. In the broker-keys work, four "survivors" were each backed up by a
+second check, and only mutations restoring the old code showed the tests
+were real; one more was a genuinely missing test (the resume case).
+
+**Before trusting a new test**, check that:
+
+- its fake applies the call it receives; it never returns the end state the
+  test then asserts;
+- each positive assertion has its negative twin, so the refused case is pinned
+  too;
+- an `all()` or `every()` runs over a list already asserted non-empty;
+- the expected value is written out, never computed by the code under test;
+- it waits on a condition or an event, never a fixed sleep or an elapsed-time
+  bound;
+- a page test finds an element by its accessible name, not its position;
+- a patch goes through `monkeypatch` or is restored in `afterEach`;
+- a checker or probe reports "nothing checked" when its sample set is empty,
+  and has been run once against a seeded failure before its "no defects" line
+  is believed.
+
 ## Rule 3 - grep for the sink, not the variable name
 
 A grep that returns nothing is not evidence of absence. It is evidence about
@@ -87,14 +111,27 @@ A tool's output is meaningless without its prior value. Capture the count on
 `HEAD`, apply the change, capture it again.
 
 ```bash
+uv run python scripts/lint_changed.py        # what the blocking CI job enforces
 uv run ruff check <paths> | grep -oE "Found [0-9]+ errors"
 git stash -q && uv run ruff check <paths> | grep -oE "Found [0-9]+ errors"; git stash pop -q
 ```
 
 Two traps specific to this repo:
 
-- **`F401` is in the ruff ignore list** (`pyproject.toml`). An orphaned
-  `import logging` will not be flagged. Verify unused imports by grep.
+- **`F401` is ignored by the base rules only** (`pyproject.toml`). Plain
+  `ruff check` will not flag an orphaned `import logging` in a file you
+  modify; verify unused imports there by grep. A file the branch adds is held
+  to `ruff-strict.toml`, which re-enables `F401`, by `scripts/lint_changed.py`:
+  the `backend-lint-changed` CI job and the pre-commit check in root
+  `CLAUDE.md`. Use `lint_changed.py` for the before and after, because plain
+  `ruff check` passes new files that job refuses.
+- **Lint again before every push, not only before the first commit.** The job
+  lints the branch as it is when pushed, so a follow-up edit (a review fix, a
+  test tidied after the run) can fail it after an earlier run passed. One such
+  edit replaced `kit._open_position_quantity = ...` in a new test with
+  `setattr(kit, "_open_position_quantity", ...)`, which `ruff-strict.toml`
+  refuses as B010. Assign the attribute, or use `monkeypatch.setattr`; never
+  call `setattr` with a constant name.
 - **Windows checkouts fail Biome on CRLF.** Every `.tsx` reports a format error,
   including files you never touched. Run the check on an untouched file first to
   establish that the error is environmental.
@@ -123,6 +160,30 @@ source, expect false positives and triage each one:
 If a tool times out, is not installed, or is skipped, say so and treat the area
 as unverified. `detect-secrets` timing out means secret scanning did not happen,
 regardless of the exit code of the run that contained it.
+
+## Rule 7 - run the app before you call a change done
+
+A change a trader can see or reach (a page, an API route, the agent, a broker
+call, a background job) is checked in a running OpenAlgo, not only in tests.
+Run it in an instance of its own, never in a trader's install or data.
+
+1. Work in a fresh clone or git worktree in a temporary folder, so its `db/`
+   and `.env` are its own.
+2. `cp .sample.env .env`, then pick ports nothing else uses: `FLASK_PORT`,
+   `HOST_SERVER`, `WEBSOCKET_PORT` and `ZMQ_PORT`. Port 5000 is usually a
+   trader's own install. The app fills in its placeholder keys on first start.
+3. `uv sync`, then `uv run app.py`. Wait until the page answers HTTP 200 and the
+   log has no traceback.
+4. Create the admin at `/setup` with test credentials. No broker is logged in,
+   so an order goes to analyzer (sandbox) mode, never to a broker.
+5. For each change: exercise the part that changed, try one thing that should
+   fail and see it refused, and show the output, the log lines or a
+   screenshot.
+6. Stop the instance and remove the temporary folder.
+
+Use the evals' throwaway worlds (`evals/common/agent_world.py`) for the agent:
+they run the real chat route with a scripted model and fake brokers,
+connectors and chat apps.
 
 ## When you are wrong
 

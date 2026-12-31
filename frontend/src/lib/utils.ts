@@ -11,13 +11,10 @@ export function cn(...inputs: ClassValue[]) {
  */
 export function sanitizeCSV(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return ''
-  const str = String(value)
   // Prefix dangerous formula characters with a single quote
-  if (/^[=+\-@]/.test(str)) {
-    return `'${str}`
-  }
-  // Escape quotes and wrap in quotes if contains comma
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+  const str = /^[=+\-@]/.test(String(value)) ? `'${value}` : String(value)
+  // Escape quotes and wrap in quotes if contains comma, or the rest would start a cell of its own
+  if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`
   }
   return str
@@ -25,11 +22,11 @@ export function sanitizeCSV(value: string | number | null | undefined): string {
 
 /**
  * Returns a currency formatter bound to the active broker.
- * - deltaexchange → USD ($)
+ * - deltaexchange, coindcx → USD ($)
  * - all other brokers  → INR (₹)
  */
 export function makeFormatCurrency(broker?: string | null): (value: number) => string {
-  const isUSD = broker === 'deltaexchange'
+  const isUSD = broker === 'deltaexchange' || broker === 'coindcx'
   return (value: number) =>
     isUSD
       ? new Intl.NumberFormat('en-US', {

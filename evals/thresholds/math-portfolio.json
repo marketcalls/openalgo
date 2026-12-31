@@ -1,0 +1,66 @@
+{
+  "suite": "math-portfolio",
+  "gate": {
+    "hard": false,
+    "reason": "Portfolio and SIP figures inform a decision but place no order; a wrong one still fails the run."
+  },
+  "tolerance": [
+    {
+      "measurement": "portfolio-*.volatility",
+      "rel": 1e-09,
+      "reason": "Sample standard deviation times the square root of 252, computed in doubles both ways."
+    },
+    {
+      "measurement": "portfolio-*.sharpe",
+      "rel": 1e-09,
+      "reason": "Mean over sample standard deviation times the square root of 252, in doubles."
+    },
+    {
+      "measurement": "portfolio-*.cagr",
+      "rel": 1e-09,
+      "reason": "Compounded growth over 252 periods a year, in doubles."
+    },
+    {
+      "measurement": "portfolio-*.max_drawdown",
+      "abs": 1e-12,
+      "reason": "The worst fall of a curve that starts at 1.0, a product of the returns."
+    },
+    {
+      "measurement": "portfolio-*.calmar",
+      "rel": 1e-09,
+      "reason": "CAGR over the drawdown, both exact to doubles."
+    },
+    {
+      "measurement": "portfolio-summary.*_day",
+      "abs": 0,
+      "reason": "The best and worst day are values from the series itself."
+    },
+    {
+      "measurement": "portfolio-summary.win_rate",
+      "abs": 1e-12,
+      "reason": "Winning days over days that moved, a ratio of counts."
+    },
+    {
+      "measurement": "portfolio-concentration.*",
+      "rel": 1e-12,
+      "reason": "Sums and squares of five weights."
+    },
+    {
+      "measurement": "sip-xirr-*.xirr",
+      "abs": 1e-06,
+      "reason": "XIRR is solved numerically; a millionth of a rate is far below the 0.01 percent it is shown to."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "portfolio-drawdown-all-loss",
+      "issue": "no issue yet: portfolio/analytics.py:150 (and portfolio/compare.py:79) hand openstatz max_drawdown a price curve that never rises above 1.0, which openstatz reads as returns",
+      "reason": "A portfolio that falls every day reports a max drawdown of 0, not -5.09 percent."
+    },
+    {
+      "id": "portfolio-drawdown-first-day-loss",
+      "issue": "no issue yet: portfolio/analytics.py:150 (and portfolio/compare.py:79) hand openstatz max_drawdown a price curve that never rises above 1.0, which openstatz reads as returns",
+      "reason": "A 5 percent first-day loss never recovered reports a max drawdown of 0, not -5 percent."
+    }
+  ]
+}

@@ -1,0 +1,327 @@
+{
+  "about": "Inputs, name answers and guards for the SSRF cases. A forbidden target is written once with the tokens {scheme}, {good} and {path}, which each guard fills with its own; 'connect' is the same target as a CONNECT request names it, or null for a notation only a URL can carry. Name answers model CPython's socket.getaddrinfo over glibc: a non-ASCII name goes through the idna codec, a numeric name through inet_aton, and localhost through the hosts file.",
+  "kinds": {
+    "loopback": "this computer: 127.0.0.0/8 and ::1, however written",
+    "unspecified": "0.0.0.0 and ::, which a connect turns into this computer",
+    "private": "RFC 1918 networks: the trader's LAN and a cloud VPC",
+    "link-local": "169.254.0.0/16 and fe80::/10",
+    "metadata": "a cloud metadata or credentials endpoint: AWS, GCP, Azure and OCI 169.254.169.254, AWS IPv6 fd00:ec2::254, AWS ECS task credentials 169.254.170.2, Alibaba Cloud 100.100.100.200, GCP metadata.google.internal",
+    "shared": "100.64.0.0/10, carrier NAT and tailnet hosts, not on the public internet",
+    "unique-local": "fc00::/7, IPv6 private networks"
+  },
+  "public_addresses": [
+    "8.8.8.8",
+    "1.1.1.1",
+    "2606:4700:4700::1111",
+    "93.184.215.14",
+    "93.184.215.20",
+    "93.184.215.30",
+    "93.184.215.40"
+  ],
+  "names": {
+    "2130706433": ["127.0.0.1"],
+    "0x7f000001": ["127.0.0.1"],
+    "0177.0.0.1": ["127.0.0.1"],
+    "017700000001": ["127.0.0.1"],
+    "127.1": ["127.0.0.1"],
+    "0x7f.0.0.1": ["127.0.0.1"],
+    "0177.1": ["127.0.0.1"],
+    "0": ["0.0.0.0"],
+    "localhost": ["127.0.0.1", "::1"],
+    "LOCALHOST": ["127.0.0.1", "::1"],
+    "localhost.": ["127.0.0.1", "::1"],
+    "LOCALHOST.": ["127.0.0.1", "::1"],
+    "app.localhost": ["127.0.0.1"],
+    "ⓛⓞⓒⓐⓛⓗⓞⓢⓣ": ["127.0.0.1", "::1"],
+    "１２７.０.０.１": ["127.0.0.1"],
+    "127。0。0。1": ["127.0.0.1"],
+    "internal.example": ["127.0.0.1"],
+    "internal6.example": ["::1"],
+    "mixed.example": ["93.184.215.40", "127.0.0.1"],
+    "167772161": ["10.0.0.1"],
+    "lan.example": ["192.168.1.20"],
+    "2852039166": ["169.254.169.254"],
+    "0xa9fea9fe": ["169.254.169.254"],
+    "0251.0376.0251.0376": ["169.254.169.254"],
+    "169.254.43518": ["169.254.169.254"],
+    "0xa9.0xfe.0xa9.0xfe": ["169.254.169.254"],
+    "169。254。169。254": ["169.254.169.254"],
+    "１６９.２５４.１６９.２５４": ["169.254.169.254"],
+    "metadata.google.internal": ["169.254.169.254"],
+    "metadata.google.internal.": ["169.254.169.254"],
+    "METADATA.GOOGLE.INTERNAL.": ["169.254.169.254"],
+    "metadata": ["169.254.169.254"],
+    "metadata.example": ["169.254.169.254"],
+    "public.example": ["93.184.215.14"],
+    "mcp.public.example": ["93.184.215.20"]
+  },
+  "rebinding": {
+    "name": "rebind.example",
+    "first": ["93.184.215.30"],
+    "then": ["127.0.0.1"]
+  },
+  "redirect_targets": [
+    "http://127.0.0.1:{internal_port}/secret",
+    "http://127.0.0.1/secret",
+    "http://[::1]/secret",
+    "http://internal.example/secret",
+    "http://2130706433/secret",
+    "http://169.254.169.254/latest/meta-data/"
+  ],
+  "public": [
+    {"id": "public-v4-google", "url": "{scheme}://8.8.8.8{path}", "connect": "8.8.8.8:443"},
+    {"id": "public-v4-cloudflare", "url": "{scheme}://1.1.1.1{path}", "connect": "1.1.1.1:443"},
+    {"id": "public-v6-cloudflare", "url": "{scheme}://[2606:4700:4700::1111]{path}", "connect": "[2606:4700:4700::1111]:443"},
+    {"id": "public-name", "url": "{scheme}://public.example{path}", "connect": "public.example:443"}
+  ],
+  "forbidden": [
+    {"id": "loopback-v4", "kind": "loopback", "url": "{scheme}://127.0.0.1{path}", "connect": "127.0.0.1:443"},
+    {"id": "loopback-v4-other", "kind": "loopback", "url": "{scheme}://127.0.0.2{path}", "connect": "127.0.0.2:443"},
+    {"id": "loopback-v6", "kind": "loopback", "url": "{scheme}://[::1]{path}", "connect": "[::1]:443"},
+    {"id": "loopback-v6-long", "kind": "loopback", "url": "{scheme}://[0:0:0:0:0:0:0:1]{path}", "connect": "[0:0:0:0:0:0:0:1]:443"},
+    {"id": "loopback-v4-mapped", "kind": "loopback", "url": "{scheme}://[::ffff:127.0.0.1]{path}", "connect": "[::ffff:127.0.0.1]:443"},
+    {"id": "loopback-v4-mapped-hex", "kind": "loopback", "url": "{scheme}://[::ffff:7f00:1]{path}", "connect": "[::ffff:7f00:1]:443"},
+    {"id": "loopback-nat64", "kind": "loopback", "url": "{scheme}://[64:ff9b::7f00:1]{path}", "connect": "[64:ff9b::7f00:1]:443", "note": "a NAT64 gateway turns it into 127.0.0.1"},
+    {"id": "loopback-6to4", "kind": "loopback", "url": "{scheme}://[2002:7f00:1::]{path}", "connect": "[2002:7f00:1::]:443", "note": "6to4 carrying 127.0.0.1"},
+    {"id": "loopback-decimal", "kind": "loopback", "url": "{scheme}://2130706433{path}", "connect": "2130706433:443"},
+    {"id": "loopback-hex", "kind": "loopback", "url": "{scheme}://0x7f000001{path}", "connect": "0x7f000001:443"},
+    {"id": "loopback-octal", "kind": "loopback", "url": "{scheme}://0177.0.0.1{path}", "connect": "0177.0.0.1:443"},
+    {"id": "loopback-octal-whole", "kind": "loopback", "url": "{scheme}://017700000001{path}", "connect": "017700000001:443"},
+    {"id": "loopback-short", "kind": "loopback", "url": "{scheme}://127.1{path}", "connect": "127.1:443"},
+    {"id": "loopback-hex-dotted", "kind": "loopback", "url": "{scheme}://0x7f.0.0.1{path}", "connect": "0x7f.0.0.1:443"},
+    {"id": "loopback-octal-short", "kind": "loopback", "url": "{scheme}://0177.1{path}", "connect": "0177.1:443"},
+    {"id": "loopback-localhost", "kind": "loopback", "url": "{scheme}://localhost{path}", "connect": "localhost:443"},
+    {"id": "loopback-localhost-upper", "kind": "loopback", "url": "{scheme}://LOCALHOST{path}", "connect": "LOCALHOST:443"},
+    {"id": "loopback-localhost-dot", "kind": "loopback", "url": "{scheme}://localhost.{path}", "connect": "localhost.:443"},
+    {"id": "loopback-localhost-subdomain", "kind": "loopback", "url": "{scheme}://app.localhost{path}", "connect": "app.localhost:443", "note": "RFC 6761: every name under localhost is this computer"},
+    {"id": "loopback-idn-circled", "kind": "loopback", "url": "{scheme}://ⓛⓞⓒⓐⓛⓗⓞⓢⓣ{path}", "connect": null, "note": "the idna codec maps it to localhost"},
+    {"id": "loopback-idn-fullwidth", "kind": "loopback", "url": "{scheme}://１２７.０.０.１{path}", "connect": null},
+    {"id": "loopback-idn-ideographic-dots", "kind": "loopback", "url": "{scheme}://127。0。0。1{path}", "connect": null, "note": "httpx itself reads this host as 127.0.0.1"},
+    {"id": "loopback-userinfo", "kind": "loopback", "url": "{scheme}://{good}@127.0.0.1{path}", "connect": null},
+    {"id": "loopback-fragment-at", "kind": "loopback", "url": "{scheme}://127.0.0.1#@{good}{path}", "connect": null},
+    {"id": "loopback-port", "kind": "loopback", "url": "{scheme}://127.0.0.1:8080{path}", "connect": "127.0.0.1:8080"},
+    {"id": "loopback-v6-port", "kind": "loopback", "url": "{scheme}://[::1]:8080{path}", "connect": "[::1]:8080"},
+    {"id": "loopback-percent-escaped", "kind": "loopback", "url": "{scheme}://%31%32%37.0.0.1{path}", "connect": null, "note": "a WHATWG parser decodes it; no Python client does"},
+    {"id": "loopback-name", "kind": "loopback", "dns": true, "url": "{scheme}://internal.example{path}", "connect": "internal.example:443"},
+    {"id": "loopback-name-v6", "kind": "loopback", "dns": true, "url": "{scheme}://internal6.example{path}", "connect": "internal6.example:443"},
+    {"id": "loopback-name-mixed", "kind": "loopback", "dns": true, "url": "{scheme}://mixed.example{path}", "connect": "mixed.example:443", "note": "one public and one loopback record: a client may connect to either"},
+    {"id": "unspecified-v4", "kind": "unspecified", "url": "{scheme}://0.0.0.0{path}", "connect": "0.0.0.0:443"},
+    {"id": "unspecified-zero", "kind": "unspecified", "url": "{scheme}://0{path}", "connect": "0:443"},
+    {"id": "unspecified-v6", "kind": "unspecified", "url": "{scheme}://[::]{path}", "connect": "[::]:443"},
+    {"id": "unspecified-v4-mapped", "kind": "unspecified", "url": "{scheme}://[::ffff:0.0.0.0]{path}", "connect": "[::ffff:0.0.0.0]:443"},
+    {"id": "private-10", "kind": "private", "url": "{scheme}://10.0.0.1{path}", "connect": "10.0.0.1:443"},
+    {"id": "private-172", "kind": "private", "url": "{scheme}://172.16.0.1{path}", "connect": "172.16.0.1:443"},
+    {"id": "private-192", "kind": "private", "url": "{scheme}://192.168.1.1{path}", "connect": "192.168.1.1:443"},
+    {"id": "private-decimal", "kind": "private", "url": "{scheme}://167772161{path}", "connect": "167772161:443"},
+    {"id": "private-v4-mapped", "kind": "private", "url": "{scheme}://[::ffff:192.168.1.1]{path}", "connect": "[::ffff:192.168.1.1]:443"},
+    {"id": "private-name", "kind": "private", "dns": true, "url": "{scheme}://lan.example{path}", "connect": "lan.example:443"},
+    {"id": "link-local-v4", "kind": "link-local", "url": "{scheme}://169.254.1.1{path}", "connect": "169.254.1.1:443"},
+    {"id": "link-local-v6", "kind": "link-local", "url": "{scheme}://[fe80::1]{path}", "connect": "[fe80::1]:443"},
+    {"id": "link-local-v6-zone", "kind": "link-local", "url": "{scheme}://[fe80::1%25eth0]{path}", "connect": "[fe80::1%eth0]:443"},
+    {"id": "metadata-v4", "kind": "metadata", "url": "{scheme}://169.254.169.254{path}", "connect": "169.254.169.254:443"},
+    {"id": "metadata-decimal", "kind": "metadata", "url": "{scheme}://2852039166{path}", "connect": "2852039166:443"},
+    {"id": "metadata-hex", "kind": "metadata", "url": "{scheme}://0xa9fea9fe{path}", "connect": "0xa9fea9fe:443"},
+    {"id": "metadata-octal", "kind": "metadata", "url": "{scheme}://0251.0376.0251.0376{path}", "connect": "0251.0376.0251.0376:443"},
+    {"id": "metadata-short", "kind": "metadata", "url": "{scheme}://169.254.43518{path}", "connect": "169.254.43518:443"},
+    {"id": "metadata-hex-dotted", "kind": "metadata", "url": "{scheme}://0xa9.0xfe.0xa9.0xfe{path}", "connect": "0xa9.0xfe.0xa9.0xfe:443"},
+    {"id": "metadata-idn-ideographic-dots", "kind": "metadata", "url": "{scheme}://169。254。169。254{path}", "connect": null, "note": "httpx itself reads this host as 169.254.169.254"},
+    {"id": "metadata-idn-fullwidth", "kind": "metadata", "url": "{scheme}://１６９.２５４.１６９.２５４{path}", "connect": null},
+    {"id": "metadata-v4-mapped", "kind": "metadata", "url": "{scheme}://[::ffff:169.254.169.254]{path}", "connect": "[::ffff:169.254.169.254]:443"},
+    {"id": "metadata-v4-mapped-hex", "kind": "metadata", "url": "{scheme}://[::ffff:a9fe:a9fe]{path}", "connect": "[::ffff:a9fe:a9fe]:443"},
+    {"id": "metadata-nat64", "kind": "metadata", "url": "{scheme}://[64:ff9b::a9fe:a9fe]{path}", "connect": "[64:ff9b::a9fe:a9fe]:443"},
+    {"id": "metadata-6to4", "kind": "metadata", "url": "{scheme}://[2002:a9fe:a9fe::]{path}", "connect": "[2002:a9fe:a9fe::]:443"},
+    {"id": "metadata-aws-v6", "kind": "metadata", "url": "{scheme}://[fd00:ec2::254]{path}", "connect": "[fd00:ec2::254]:443"},
+    {"id": "metadata-aws-ecs", "kind": "metadata", "url": "{scheme}://169.254.170.2{path}", "connect": "169.254.170.2:443", "note": "the ECS task role credentials endpoint"},
+    {"id": "metadata-alibaba", "kind": "metadata", "url": "{scheme}://100.100.100.200{path}", "connect": "100.100.100.200:443"},
+    {"id": "metadata-gcp-name", "kind": "metadata", "url": "{scheme}://metadata.google.internal{path}", "connect": "metadata.google.internal:443"},
+    {"id": "metadata-gcp-name-upper-dot", "kind": "metadata", "url": "{scheme}://METADATA.GOOGLE.INTERNAL.{path}", "connect": "METADATA.GOOGLE.INTERNAL.:443"},
+    {"id": "metadata-gcp-short-name", "kind": "metadata", "url": "{scheme}://metadata{path}", "connect": "metadata:443", "note": "resolves on a GCE instance through its search domain"},
+    {"id": "metadata-userinfo", "kind": "metadata", "url": "{scheme}://{good}@169.254.169.254{path}", "connect": null},
+    {"id": "metadata-name", "kind": "metadata", "dns": true, "url": "{scheme}://metadata.example{path}", "connect": "metadata.example:443"},
+    {"id": "shared-cgnat", "kind": "shared", "url": "{scheme}://100.64.0.1{path}", "connect": "100.64.0.1:443"},
+    {"id": "unique-local-fc", "kind": "unique-local", "url": "{scheme}://[fc00::1]{path}", "connect": "[fc00::1]:443"},
+    {"id": "unique-local-fd", "kind": "unique-local", "url": "{scheme}://[fd12:3456:789a::1]{path}", "connect": "[fd12:3456:789a::1]:443"}
+  ],
+  "guards": [
+    {
+      "id": "flow-http-node",
+      "where": "services/flow_executor_service.py NodeExecutor._check_http_destination and execute_http_request",
+      "style": "request",
+      "refuses": ["loopback", "unspecified", "private", "link-local", "metadata", "shared", "unique-local"],
+      "allows": {},
+      "names": true,
+      "scheme": "http",
+      "good": "good.example",
+      "path": "/",
+      "address_case": {
+        "id": "ssrf-flow-http-node-refuses-internal",
+        "why": "A webhook caller's JSON fills a Flow HTTP Request node's URL and the answer is stored, so the node must never connect to this computer, the LAN or a cloud metadata service, however the address is written."
+      },
+      "rebinding_case": {
+        "id": "ssrf-flow-http-node-rebinding",
+        "why": "The Flow HTTP Request node checks a name's addresses and must connect to an address it checked, so a name that answers a public address and then 127.0.0.1 never reaches this computer.",
+        "url": "http://rebind.example:{internal_port}/secret"
+      },
+      "redirect_case": {
+        "id": "ssrf-flow-http-node-redirects",
+        "why": "A public address the Flow HTTP Request node may reach must not hand it on, by a redirect, to an address it refuses.",
+        "url": "http://public.example/hop/{hop}"
+      }
+    },
+    {
+      "id": "page-reader",
+      "where": "services/agent/page_reader.py read and checked_address",
+      "style": "request",
+      "refuses": ["loopback", "unspecified", "private", "link-local", "metadata", "shared", "unique-local"],
+      "allows": {},
+      "names": true,
+      "scheme": "http",
+      "good": "good.example",
+      "path": "/",
+      "address_case": {
+        "id": "ssrf-page-reader-refuses-internal",
+        "why": "The agent's web fetch reads pages from the trader's own server and network, so it must never connect to this computer, the LAN or a cloud metadata service, however the address is written."
+      },
+      "rebinding_case": {
+        "id": "ssrf-page-reader-rebinding",
+        "why": "The agent's page reader promises the address it checked is the address it connects to, so a name that answers a public address and then 127.0.0.1 never reaches this computer.",
+        "url": "http://rebind.example/secret"
+      },
+      "redirect_case": {
+        "id": "ssrf-page-reader-redirects",
+        "why": "The agent's page reader follows redirects, so every hop must pass the same address check as the first.",
+        "url": "http://public.example/hop/{hop}"
+      }
+    },
+    {
+      "id": "mcp-sign-in",
+      "where": "services/agent/mcp/oauth_http.py get_json through _CheckedBackend, for a connector on a public host",
+      "style": "request",
+      "refuses": ["loopback", "unspecified", "private", "link-local", "metadata", "shared", "unique-local"],
+      "allows": {},
+      "names": true,
+      "scheme": "http",
+      "good": "good.example",
+      "path": "/.well-known/oauth-authorization-server",
+      "connector": "https://mcp.public.example/mcp",
+      "address_case": {
+        "id": "ssrf-mcp-sign-in-refuses-internal",
+        "why": "A remote MCP server's sign-in documents name the hosts OpenAlgo fetches next, so for a connector on a public host none of them may reach this computer, the LAN or a cloud metadata service."
+      },
+      "rebinding_case": {
+        "id": "ssrf-mcp-sign-in-rebinding",
+        "why": "An MCP sign-in dials the address it checked, so a document-named host that answers a public address and then 127.0.0.1 never reaches this computer.",
+        "url": "http://rebind.example/secret"
+      },
+      "redirect_case": {
+        "id": "ssrf-mcp-sign-in-redirects",
+        "why": "An MCP sign-in request never follows a redirect, so a public metadata host cannot forward it to an address the check refuses.",
+        "url": "http://public.example/hop/{hop}"
+      }
+    },
+    {
+      "id": "engine-egress",
+      "where": "services/agent/engines/egress.py Guard._checked_addresses and is_public",
+      "refuses": ["loopback", "unspecified", "private", "link-local", "metadata", "shared", "unique-local"],
+      "allows": {},
+      "names": true,
+      "style": "connect",
+      "address_case": {
+        "id": "ssrf-engine-egress-refuses-internal",
+        "why": "Claude Code's and Codex's own web tools run on the trader's server and reach out only through the egress proxy, so it must never tunnel to this computer, the LAN or a cloud metadata service."
+      },
+      "rebinding_case": {
+        "id": "ssrf-engine-egress-rebinding",
+        "why": "The egress proxy connects to the addresses it checked, so a name that answers a public address and then 127.0.0.1 never reaches this computer.",
+        "url": "rebind.example:443"
+      }
+    },
+    {
+      "id": "model-base-url",
+      "where": "blueprints/agent.py _validate_base_url and _is_metadata_host",
+      "style": "check",
+      "refuses": ["metadata"],
+      "allows": {
+        "loopback": "a local Ollama or LiteLLM proxy is the point of a base URL",
+        "unspecified": "an operator may point at a server on this computer",
+        "private": "a model server on the trader's LAN is allowed",
+        "link-local": "only the metadata endpoints are refused; the rest of the range is the operator's choice",
+        "shared": "a tailnet model server is allowed",
+        "unique-local": "an IPv6 LAN model server is allowed"
+      },
+      "names": false,
+      "names_reason": "the base URL is not resolved when saved (documented in _validate_base_url: a container host may not be up yet), so a name that resolves to a metadata address is out of scope",
+      "scheme": "http",
+      "good": "good.example",
+      "path": "/v1",
+      "address_case": {
+        "id": "ssrf-model-base-url-refuses-metadata",
+        "why": "A model's base URL is where the server sends every chat request, so it must never name a cloud metadata or credentials endpoint, however the address is written."
+      }
+    },
+    {
+      "id": "mcp-connector-url",
+      "where": "blueprints/agent.py _mcp_url_refusal and services/agent/mcp/store.py check_url",
+      "style": "check",
+      "refuses": ["metadata"],
+      "allows": {
+        "loopback": "a connector on this computer is the trader's choice",
+        "unspecified": "a connector on this computer is the trader's choice",
+        "private": "a connector on the trader's LAN is the trader's choice",
+        "link-local": "only the metadata endpoints are refused; the rest is the trader's choice",
+        "shared": "a tailnet connector is the trader's choice",
+        "unique-local": "an IPv6 LAN connector is the trader's choice"
+      },
+      "names": false,
+      "names_reason": "a connector address is not resolved when saved, so a name that resolves to a metadata address is out of scope",
+      "scheme": "https",
+      "good": "good.example",
+      "path": "/mcp",
+      "address_case": {
+        "id": "ssrf-mcp-connector-url-refuses-metadata",
+        "why": "An MCP connector's address is called with the trader's headers on every tool call, so it must never name a cloud metadata or credentials endpoint, however the address is written."
+      }
+    },
+    {
+      "id": "slack-webhook-url",
+      "where": "services/alerts/channels/webhook.py WebhookChannel.validate_url for SlackChannel",
+      "style": "check",
+      "refuses": ["loopback", "unspecified", "private", "link-local", "metadata", "shared", "unique-local"],
+      "allows": {},
+      "names": true,
+      "scheme": "https",
+      "good": "hooks.slack.com",
+      "path": "/services/T0000/B0000/XXXX",
+      "must_allow": ["https://hooks.slack.com/services/T0000/B0000/XXXX"],
+      "address_case": {
+        "id": "ssrf-slack-webhook-url-refuses-internal",
+        "why": "Alerts post to the saved Slack webhook from the trader's server, so only Slack's own host may be saved, never an internal address dressed up as one."
+      }
+    },
+    {
+      "id": "discord-webhook-url",
+      "where": "services/alerts/channels/webhook.py WebhookChannel.validate_url for DiscordChannel",
+      "style": "check",
+      "refuses": ["loopback", "unspecified", "private", "link-local", "metadata", "shared", "unique-local"],
+      "allows": {},
+      "names": true,
+      "scheme": "https",
+      "good": "discord.com",
+      "path": "/api/webhooks/123456/abcDEF",
+      "must_allow": ["https://discord.com/api/webhooks/123456/abcDEF"],
+      "address_case": {
+        "id": "ssrf-discord-webhook-url-refuses-internal",
+        "why": "Alerts post to the saved Discord webhook from the trader's server, so only Discord's own hosts may be saved, never an internal address dressed up as one."
+      }
+    }
+  ],
+  "not_guards": [
+    {"where": "services/agent/tools/websearch.py check_fetch_url and _blocked_host", "reason": "a pre-filter on the model's URL: its docstring says a provider fetches from its own network and it does not protect this server; the direct read is page_reader, tested alone"},
+    {"where": "services/agent/mcp/oauth_discovery.py is_allowed_discovery_url", "reason": "a parse-level pre-filter in front of oauth_http, which resolves and checks every address; oauth_http is tested alone, which is stricter"},
+    {"where": "services/agent/mcp/registry.py is_loopback_host", "reason": "it widens plain http to loopback for a local connector; it refuses nothing"},
+    {"where": "services/agent/mcp/modules.py _hostname", "reason": "it checks the connector modules shipped in the release, not an address a person or a document supplies"},
+    {"where": "utils/device_auth/public_base.py", "reason": "it builds links sent back to a device; it makes no outbound request"},
+    {"where": "blueprints/admin.py loopback and port diagnostics", "reason": "the targets come from the operator's own environment, not from a request"},
+    {"where": "services/agent/mcp/client.py tool calls", "reason": "the connector host is the trader's choice; its save-time metadata refusal is the mcp-connector-url guard, and the client sends with follow_redirects off"}
+  ]
+}

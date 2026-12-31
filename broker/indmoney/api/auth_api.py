@@ -37,6 +37,9 @@ logger = get_logger(__name__)
 # escalates to a 1-hour lockout). Never auto-retry -- a retry burns the throttle
 # and, with a stale code, walks the account toward a lockout.
 _TOKEN_ENDPOINT = "/generate/token"
+# Token generation moved to api.indmoney.com (docs 04-authentication-users);
+# api.indstocks.com/generate/token still answers for now but will be retired.
+_TOKEN_URL = "https://api.indmoney.com" + _TOKEN_ENDPOINT
 _REQUEST_TIMEOUT = 30.0
 
 
@@ -191,7 +194,7 @@ def authenticate_broker_totp(mpin, totp_code):
 
     try:
         client = get_httpx_client()
-        url = get_url(_TOKEN_ENDPOINT)
+        url = _TOKEN_URL
 
         logger.info("Requesting IndMoney access token via TOTP")
         response = client.post(url, headers=headers, content=payload, timeout=_REQUEST_TIMEOUT)

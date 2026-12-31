@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useOptionChainLive } from './useOptionChainLive'
+import { mergeOptionChainMarketData, useOptionChainLive } from './useOptionChainLive'
 
 const marketDataCapture = vi.hoisted(() => ({
   symbols: [] as Array<{ symbol: string; exchange: string }>,
@@ -62,6 +62,49 @@ function option(symbol: string, ltp: number) {
     tick_size: 0.5,
   }
 }
+
+describe('mergeOptionChainMarketData', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the settled Greeks the server sent once the expiry cut-off has passed', () => {
+    const cutoff = Date.parse('2026-12-29T15:30:00+05:30')
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T15:35:00+05:30'))
+    const settled = { delta: 1, gamma: 0, theta: 0, vega: 0 }
+    const polled = {
+      ...optionChainResponse(),
+      underlying: 'RELIANCE',
+      underlying_symbol: 'RELIANCE',
+      underlying_exchange: 'NSE',
+      underlying_ltp: 1310,
+      expiry_date: '29DEC26',
+      expiry_ts: cutoff / 1000,
+      server_ts: cutoff / 1000 + 300,
+      atm_strike: 1300,
+      forward_price: 1310,
+      chain: [
+        {
+          strike: 1300,
+          ce: { ...option('RELIANCE29DEC261300CE', 10.4), ...settled },
+          pe: { ...option('RELIANCE29DEC261300PE', 0.05), ...settled, delta: 0 },
+        },
+      ],
+    }
+    const ticks = new Map([
+      [
+        'NFO:RELIANCE29DEC261300CE',
+        { exchange: 'NFO', symbol: 'RELIANCE29DEC261300CE', data: { ltp: 10.5 } },
+      ],
+    ])
+
+    const merged = mergeOptionChainMarketData(polled, 'NFO', ticks, 0)
+
+    expect(merged.chain[0].ce).toMatchObject({ ltp: 10.5, ...settled })
+    expect(merged.chain[0].ce?.implied_volatility).toBeUndefined()
+    expect(merged.chain[0].pe).toMatchObject({ delta: 0, gamma: 0, theta: 0, vega: 0 })
+  })
+})
 
 describe('useOptionChainLive', () => {
   beforeEach(() => {
@@ -458,5 +501,72 @@ describe('useOptionChainLive', () => {
 
     await waitFor(() => expect(requestCount).toBe(2))
     await waitFor(() => expect(result.current.clockOffsetMs).not.toBe(firstOffset))
+  })
+})
+
+describe('mergeOptionChainMarketData', () => {
+  function strike(value: number, call: number, put: number) {
+    return { strike: value, ce: option(`BTC${value}CE`, call), pe: option(`BTC${value}PE`, put) }
+  }
+
+  it('names the forward the page reprices off, not the one the server sent', () => {
+    // 24000 + 1130 - 140 is 24990, against 24030 at the strike each side.
+    const polled = {
+      ...optionChainResponse(),
+      underlying_ltp: 24000,
+      atm_strike: 24000,
+      expiry_ts: Math.floor(Date.now() / 1000) + 7 * 86400,
+      forward_price: 24990,
+      forward_source: 'atm_pair' as const,
+      chain: [strike(23950, 280, 200), strike(24000, 1130, 140), strike(24050, 182, 202)],
+    }
+    const ticks = new Map([
+      ['CRYPTO:BTCUSD', { symbol: 'BTCUSD', exchange: 'CRYPTO', data: { ltp: 24000 } }],
+    ])
+
+    const merged = mergeOptionChainMarketData(polled, 'CRYPTO', ticks, 0)
+
+    expect(merged.forward_price).toBe(24030)
+    expect(merged.forward_source).toBe('strikes_around_atm')
+  })
+
+  it('judges carry by the time left to the expiry of the chain', () => {
+    // 24000 + 2044.2 - 724.2 is 25320, 5.5% over spot: a year of carry, or 5.5% unexplained.
+    const chain = [strike(24000, 2044.2, 724.2)]
+    const ticks = new Map([
+      ['CRYPTO:BTCUSD', { symbol: 'BTCUSD', exchange: 'CRYPTO', data: { ltp: 24000 } }],
+    ])
+    const expiring = (days: number) => ({
+      ...optionChainResponse(),
+      underlying_ltp: 24000,
+      atm_strike: 24000,
+      expiry_ts: Math.floor(Date.now() / 1000) + days * 86400,
+      chain,
+    })
+
+    const yearOut = mergeOptionChainMarketData(expiring(365), 'CRYPTO', ticks, 0)
+    const weekOut = mergeOptionChainMarketData(expiring(7), 'CRYPTO', ticks, 0)
+
+    expect(yearOut.forward_price).toBeCloseTo(25320, 8)
+    expect(yearOut.forward_source).toBe('atm_pair')
+    expect(weekOut.forward_price).toBeCloseTo(25320, 8)
+    expect(weekOut.forward_source).toBe('atm_pair_unconfirmed')
+  })
+
+  it('keeps the server forward and its source until a tick arrives', () => {
+    const polled = {
+      ...optionChainResponse(),
+      underlying_ltp: 24000,
+      atm_strike: 24000,
+      expiry_ts: Math.floor(Date.now() / 1000) + 7 * 86400,
+      forward_price: 24990,
+      forward_source: 'atm_pair_unconfirmed' as const,
+      chain: [strike(23950, 280, 200), strike(24000, 1130, 140), strike(24050, 182, 202)],
+    }
+
+    const merged = mergeOptionChainMarketData(polled, 'CRYPTO', new Map(), 0)
+
+    expect(merged.forward_price).toBe(24990)
+    expect(merged.forward_source).toBe('atm_pair_unconfirmed')
   })
 })

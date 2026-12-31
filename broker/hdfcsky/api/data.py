@@ -68,6 +68,18 @@ class HDFCSkyAPIError(Exception):
 _CDS_SERIES = {"FUT": "FUTCUR", "CE": "OPTCUR", "PE": "OPTCUR"}
 
 
+def _candle_day(candle):
+    """The day of a chart candle, which HDFC Sky stamps day-first ("22-10-2024")."""
+    return datetime.strptime(str(candle[6])[:10], "%d-%m-%Y")
+
+
+# Minutes past the hour at which each exchange's session opens in IST, used to
+# anchor intraday bars built from 1-minute candles: NSE and BSE and their
+# derivatives open at 09:15, MCX and the currency segments at 09:00.
+_SESSION_OPEN_MINUTE = {"MCX": 0, "MCX_INDEX": 0, "CDS": 0, "BCD": 0}
+_DEFAULT_SESSION_OPEN_MINUTE = 15
+
+
 def _series_type(row):
     """Derive the chart-data `seriesType` for a SymToken row."""
     exchange = row.exchange
@@ -230,7 +242,7 @@ class BrokerData:
             )
             if not candles:
                 return empty
-            last = max(candles, key=lambda c: c[6])
+            last = max(candles, key=_candle_day)
             return {
                 "open": float(last[0] or 0.0),
                 "high": float(last[1] or 0.0),
@@ -625,10 +637,21 @@ class BrokerData:
         return (payload.get("data") or {}).get("results") or []
 
     @staticmethod
-    def _resample(df, rule):
-        """Aggregate candles to a coarser interval."""
-        indexed = df.set_index(pd.to_datetime(df["timestamp"], unit="s"))
-        agg = indexed.resample(rule, label="left", closed="left").agg(
+    def _resample(df, rule, session_open_minute=None):
+        """Aggregate candles to a coarser interval.
+
+        With ``session_open_minute`` the bins run in IST from the exchange's
+        session open (09:15 or 09:00), so a 30m or 1h bar starts at the open
+        rather than at UTC midnight. Without it (weekly and monthly bars from
+        daily candles) the calendar bins are kept.
+        """
+        times = pd.to_datetime(df["timestamp"], unit="s")
+        anchor = {}
+        if session_open_minute is not None:
+            times = times.dt.tz_localize("UTC").dt.tz_convert("Asia/Kolkata")
+            anchor = {"origin": "start_day", "offset": pd.Timedelta(minutes=session_open_minute)}
+        indexed = df.set_index(times)
+        agg = indexed.resample(rule, label="left", closed="left", **anchor).agg(
             {
                 "open": "first",
                 "high": "max",
@@ -806,7 +829,12 @@ class BrokerData:
             )
 
             if resample_rule:
-                df = self._resample(df, resample_rule)[base_cols]
+                session_open_minute = None
+                if chart_type == "MINUTE":
+                    session_open_minute = _SESSION_OPEN_MINUTE.get(
+                        exchange, _DEFAULT_SESSION_OPEN_MINUTE
+                    )
+                df = self._resample(df, resample_rule, session_open_minute)[base_cols]
                 df["volume"] = df["volume"].astype("int64")
                 df["oi"] = df["oi"].fillna(0).astype("int64")
 

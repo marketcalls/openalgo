@@ -1,0 +1,43 @@
+{
+ "suite": "agent-performance",
+ "recorded": "2026-12-09",
+ "machine": "windows-88a1605f1a",
+ "python": "3.14.0",
+ "commit": "50b880738",
+ "reason": "First Agent area baseline on the reference machine (Windows 11, Python 3.14), after settle was reworked to wait for each turn's drive, which cut the ci run from 377 s to 131 s. Recorded while other eval workers shared the machine, so the time figures may sit high.",
+ "cases": {
+  "quote-turns-complete": true,
+  "memory-turns-complete": true
+ },
+ "measurements": {
+  "after_model_ms.max": 80.6274,
+  "after_model_ms.p50": 57.6599,
+  "after_model_ms.p95": 79.0362,
+  "after_model_ms.p99": 80.3092,
+  "before_model_ms.max": 120.008,
+  "before_model_ms.p50": 91.4485,
+  "before_model_ms.p95": 116.0515,
+  "before_model_ms.p99": 119.2167,
+  "db.slow_statements": 0.0,
+  "db.statements_per_turn": 39.0,
+  "db.statements_per_turn_max": 40.0,
+  "first_frame_ms.max": 113.2949,
+  "first_frame_ms.p50": 90.1004,
+  "first_frame_ms.p95": 111.6012,
+  "first_frame_ms.p99": 112.8984,
+  "memory.rss_growth_mb": 17.85,
+  "memory.rss_mb": 585.6,
+  "model_ms.max": 0.5647,
+  "model_ms.p50": 0.5039,
+  "model_ms.p95": 0.5594,
+  "model_ms.p99": 0.5636,
+  "model_requests_per_turn": 2.0,
+  "system_prompt_bytes": 30091.0,
+  "tool_definition_bytes": 54255.0,
+  "tools_offered": 34.0,
+  "turn_overhead_ms.max": 229.015,
+  "turn_overhead_ms.p50": 166.878,
+  "turn_overhead_ms.p95": 209.8891,
+  "turn_overhead_ms.p99": 225.1898
+ }
+}

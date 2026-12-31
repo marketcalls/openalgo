@@ -1,3 +1,4 @@
+import type { OpenInterestUnit } from '@/types/option-chain'
 import { webClient } from './client'
 
 export interface OIChainItem {
@@ -13,12 +14,15 @@ export interface OIDataResponse {
   spot_price?: number
   futures_price?: number | null
   lot_size?: number
-  pcr_oi?: number
-  pcr_volume?: number
+  /** Put OI over call OI; null when there is no call OI to divide by */
+  pcr_oi?: number | null
+  /** Put volume over call volume; null when there is no call volume */
+  pcr_volume?: number | null
   total_ce_oi?: number
   total_pe_oi?: number
   atm_strike?: number
   expiry_date?: string
+  oi_unit?: OpenInterestUnit | null
   chain?: OIChainItem[]
 }
 
@@ -39,8 +43,10 @@ export interface MaxPainResponse {
   atm_strike?: number
   max_pain_strike?: number
   lot_size?: number
-  pcr_oi?: number
-  pcr_volume?: number
+  /** Put OI over call OI; null when there is no call OI to divide by */
+  pcr_oi?: number | null
+  /** Put volume over call volume; null when there is no call volume */
+  pcr_volume?: number | null
   expiry_date?: string
   pain_data?: PainDataItem[]
 }

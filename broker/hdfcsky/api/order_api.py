@@ -76,21 +76,31 @@ def get_order_book(auth):
     HDFC Sky splits the book across two calls (`type=pending` and
     `type=completed`); OpenAlgo's orderbook is a single list, so both are
     fetched and merged. A failure on one half is logged and skipped rather
-    than sinking the whole book.
+    than sinking the whole book; when neither half can be read the book is
+    an error, never an empty list.
     """
     orders = []
+    failures = []
+    read_any_half = False
     for order_type in ("pending", "completed"):
         try:
             payload = _request("GET", "/oapi/v1/orders", auth, params={"type": order_type})
-            if payload.get("status") == "error":
-                logger.warning(
-                    f"HDFC Sky {order_type} order book error: {payload.get('message')}"
-                )
+            if payload.get("status") != "success":
+                reason = payload.get("message") or payload.get("error") or "no status in reply"
+                logger.warning(f"HDFC Sky {order_type} order book error: {reason}")
+                failures.append(str(reason))
                 continue
             rows = (payload.get("data") or {}).get("orders") or []
             orders.extend(rows)
+            read_any_half = True
         except Exception as e:
             logger.exception(f"Error fetching HDFC Sky {order_type} orders: {e}")
+            failures.append(str(e))
+    if not read_any_half:
+        return {
+            "status": "error",
+            "message": f"Could not read the order book from HDFC Sky: {failures[0]}",
+        }
     return {"status": "success", "data": {"orders": orders}}
 
 
@@ -309,11 +319,28 @@ def place_smartorder_api(data, auth):
 
 
 def close_all_positions(current_api_key, auth):
-    """Square off every open position with market orders."""
-    positions = _position_rows(get_positions(auth))
+    """Square off every open position with market orders.
+
+    A position book that could not be read is an error, not "no positions",
+    and every square-off HDFC Sky refuses is reported with its reason.
+    """
+    positions_data = get_positions(auth)
+    if not _position_book_ok(positions_data):
+        reason = None
+        if isinstance(positions_data, dict):
+            reason = positions_data.get("message") or positions_data.get("error")
+        logger.error(f"HDFC Sky position book could not be read for close-all: {reason}")
+        return {
+            "status": "error",
+            "message": f"Could not read positions from HDFC Sky: {reason or 'unknown error'}. "
+            "No position was closed.",
+        }, 502
+
+    positions = _position_rows(positions_data)
     if not positions:
         return {"message": "No Open Positions Found"}, 200
 
+    failures: list[str] = []
     for position in positions:
         net_qty = int(float(position.get("net_quantity", 0) or 0))
         if net_qty == 0:
@@ -335,12 +362,30 @@ def close_all_positions(current_api_key, auth):
         }
         logger.debug(f"Close position payload: {payload}")
         try:
-            _, api_response, _ = place_order_api(payload, auth)
+            res, api_response, orderid = place_order_api(payload, auth)
             logger.debug(f"Close position response: {api_response}")
         except Exception as e:
             logger.exception(f"Error squaring off {exchange}:{symbol}: {e}")
+            failures.append(f"{symbol} ({exchange}): {e}")
+            continue
+        if getattr(res, "status", None) != 200 or not orderid:
+            reason = (
+                api_response.get("message") or "order was refused"
+                if isinstance(api_response, dict)
+                else "order was refused"
+            )
+            logger.error(f"HDFC Sky square-off failed for {exchange}:{symbol}: {reason}")
+            failures.append(f"{symbol} ({exchange}): {reason}")
 
     _invalidate_position_cache(auth)
+    if failures:
+        return {
+            "status": "error",
+            "message": (
+                f"{len(failures)} position(s) could not be squared off and are still "
+                f"open: {'; '.join(failures)}"
+            ),
+        }, 500
     return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
 
 

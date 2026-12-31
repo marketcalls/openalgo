@@ -1,12 +1,21 @@
-import { Loader2, ShieldCheck } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Loader2 } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
 import { webClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { RULE } from '@/lib/classes'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
+
+const ROW = `flex min-h-14 items-center justify-between gap-4 border-t border-line px-(--card-pad) py-3 ${RULE}`
+// The switch is drawn 16 x 28; invisible padding takes its hit area to 44 on a
+// phone and 36 from 768.
+const SWITCH_HIT =
+  'relative after:absolute after:-inset-x-2 after:-inset-y-3.5 md:after:-inset-x-1 md:after:-inset-y-2.5'
 
 interface TwoFactorStatus {
   totp_enabled: boolean
@@ -50,6 +59,8 @@ export default function TwoFactorEnforcement() {
     totp_required_for_password_reset: false,
   })
   const [totpCode, setTotpCode] = useState('')
+  // Each switch takes its row's label as its name, and the label toggles it.
+  const switchId = useId()
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: one-time 2FA status load on mount; fetchStatus has no reactive inputs
   useEffect(() => {
@@ -137,58 +148,72 @@ export default function TwoFactorEnforcement() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-6">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      <div aria-hidden="true" className={cn('space-y-3 border-b border-line p-3 xl:p-4', RULE)}>
+        <Skeleton className="h-4 w-32" />
+        <Skeleton className="h-3 w-full max-w-md" />
+        <Skeleton className="h-9 w-full" />
       </div>
     )
   }
 
   return (
-    <Card>
+    <Card className="border-0 border-b">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5" />
-          2FA Enforcement
-        </CardTitle>
-        <CardDescription>
+        <CardTitle>2FA Enforcement</CardTitle>
+      </CardHeader>
+      <CardContent className="p-0">
+        <CardDescription className="p-(--card-pad)">
           Choose where 2FA is required. Default is off — when on, pick which purposes.
         </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
         {/* Master switch */}
-        <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
+        <div className={ROW}>
           <div className="flex-1">
-            <Label className="font-semibold">Enable 2FA</Label>
-            <p className="text-sm text-muted-foreground mt-1">
+            <Label htmlFor={`${switchId}-enabled`} className="font-semibold">
+              Enable 2FA
+            </Label>
+            <p className="mt-0.5 text-xs leading-4 text-text-2">
               Master switch. When off, every per-purpose toggle below is ignored and the install
               behaves as it did before this feature.
             </p>
           </div>
-          <Switch checked={draft.totp_enabled} onCheckedChange={setMaster} />
+          <Switch
+            id={`${switchId}-enabled`}
+            checked={draft.totp_enabled}
+            onCheckedChange={setMaster}
+            className={SWITCH_HIT}
+          />
         </div>
 
         {/* Per-purpose toggles */}
         {draft.totp_enabled ? (
-          <div className="space-y-3 rounded-lg border p-4">
-            <div className="flex items-center justify-between">
+          <div>
+            <div className={cn(ROW, 'min-h-10 py-2')}>
               <span className="text-sm font-medium">Apply 2FA to:</span>
-              <button
+              {/* A link-styled action, 24 high in its 40 row; 44 on a phone,
+                  with the extra height taken from the row's padding. */}
+              <Button
                 type="button"
-                className="text-xs text-primary hover:underline"
+                variant="link"
+                size="xs"
+                className="-mr-1 max-md:-my-2.5 max-md:h-11"
                 onClick={() => setAll(!allOn)}
               >
                 {allOn ? 'Clear all' : 'Select all'}
-              </button>
+              </Button>
             </div>
             {PURPOSES.map((p) => (
-              <div key={p.key} className="flex items-start justify-between gap-4">
+              <div key={p.key} className={cn(ROW, 'md:pl-[calc(var(--card-pad)+16px)]')}>
                 <div className="flex-1">
-                  <Label className="font-medium">{p.label}</Label>
-                  <p className="text-xs text-muted-foreground mt-0.5">{p.help}</p>
+                  <Label htmlFor={`${switchId}-${p.key}`} className="font-medium">
+                    {p.label}
+                  </Label>
+                  <p className="mt-0.5 text-xs leading-4 text-text-2">{p.help}</p>
                 </div>
                 <Switch
+                  id={`${switchId}-${p.key}`}
                   checked={Boolean(draft[p.key])}
                   onCheckedChange={(v) => setPurpose(p.key, v)}
+                  className={SWITCH_HIT}
                 />
               </div>
             ))}
@@ -197,11 +222,12 @@ export default function TwoFactorEnforcement() {
 
         {/* TOTP confirmation */}
         {isDirty ? (
-          <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-4 dark:bg-amber-950/30">
+          // An inset box with a warning outline, as the alerts draw theirs.
+          <div className="mx-(--card-pad) my-3 space-y-2 rounded-md border border-warning/40 bg-warning-soft p-4">
             <Label htmlFor="confirm-totp" className="text-sm font-semibold">
               Confirm with TOTP code
             </Label>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs leading-4 text-text-2">
               Enter the current 6-digit code from your authenticator app to apply this change.
               Required whether you are turning 2FA on or off.
             </p>
@@ -214,15 +240,22 @@ export default function TwoFactorEnforcement() {
               placeholder="123456"
               value={totpCode}
               onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              className="font-mono text-center tracking-widest max-w-xs"
+              className="h-11 max-w-xs bg-surface text-center font-mono tracking-widest md:h-9"
             />
             <div className="flex gap-2 pt-1">
-              <Button onClick={handleSave} disabled={saving || totpCode.length !== 6}>
-                {saving ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : null}
+              <Button
+                size="lg"
+                className="h-11 flex-1 md:h-9 md:flex-none"
+                onClick={handleSave}
+                disabled={saving || totpCode.length !== 6}
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 Save 2FA settings
               </Button>
               <Button
                 variant="outline"
+                size="lg"
+                className="h-11 flex-1 md:h-9 md:flex-none"
                 onClick={() => {
                   if (status) {
                     setDraft({
@@ -243,7 +276,7 @@ export default function TwoFactorEnforcement() {
         ) : null}
 
         {status?.last_totp_verified_at ? (
-          <p className="text-xs text-muted-foreground">
+          <p className={cn('border-t border-line px-(--card-pad) py-2 text-xs text-text-2', RULE)}>
             Last TOTP verification: {new Date(status.last_totp_verified_at).toLocaleString()}
           </p>
         ) : null}

@@ -11,7 +11,9 @@
  * 1.0 being "good" is a convention, not a law, and the labels say where the
  * boundaries were drawn so a reader can disagree with them.
  */
+import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
+import { INSET, MICRO, RULE } from './toolClasses'
 
 type Direction = 'higher' | 'lower' | 'centre'
 
@@ -19,7 +21,6 @@ interface Spec {
   key: string
   label: string
   badge: string
-  badgeClass: string
   meaning: string
   /** Value at each end of the bar, and the label under each third. */
   from: number
@@ -37,22 +38,28 @@ interface Spec {
 
 type Tone = 'great' | 'good' | 'fair' | 'poor'
 
-const TONE_CLASS: Record<Tone, string> = {
-  great: 'bg-emerald-500/15 text-emerald-400',
-  good: 'bg-teal-500/15 text-teal-400',
-  fair: 'bg-amber-500/15 text-amber-400',
-  poor: 'bg-rose-500/15 text-rose-400',
+// A verdict on money: great and good read as profit, fair as a warning, poor as loss.
+const TONE_BADGE: Record<Tone, 'profit' | 'warning' | 'loss'> = {
+  great: 'profit',
+  good: 'profit',
+  fair: 'warning',
+  poor: 'loss',
 }
 
-const pctOf = (dp = 1) => (v: number) => `${(v * 100).toFixed(dp)}%`
-const plain = (dp = 2) => (v: number) => v.toFixed(dp)
+const pctOf =
+  (dp = 1) =>
+  (v: number) =>
+    `${(v * 100).toFixed(dp)}%`
+const plain =
+  (dp = 2) =>
+  (v: number) =>
+    v.toFixed(dp)
 
 const SPECS: Spec[] = [
   {
     key: 'cagr',
     label: 'CAGR',
     badge: 'RETURN',
-    badgeClass: 'bg-emerald-500/15 text-emerald-400',
     meaning:
       'Compound annual growth rate: what the portfolio earned per year, with compounding. Compare it directly against the benchmark CAGR. Beating it by 2 points a year is a real edge.',
     from: 0,
@@ -62,18 +69,33 @@ const SPECS: Spec[] = [
     format: pctOf(),
     verdict: (v) =>
       v >= 0.18
-        ? { rating: 'Excellent', tone: 'great', says: 'Compounding at a rate few portfolios sustain.' }
+        ? {
+            rating: 'Excellent',
+            tone: 'great',
+            says: 'Compounding at a rate few portfolios sustain.',
+          }
         : v >= 0.12
-          ? { rating: 'Strong', tone: 'good', says: 'Comfortably ahead of a fixed deposit and most index funds.' }
+          ? {
+              rating: 'Strong',
+              tone: 'good',
+              says: 'Comfortably ahead of a fixed deposit and most index funds.',
+            }
           : v >= 0.06
-            ? { rating: 'Modest', tone: 'fair', says: 'Growing, but not by much more than inflation.' }
-            : { rating: 'Weak', tone: 'poor', says: 'Barely growing, or losing ground in real terms.' },
+            ? {
+                rating: 'Modest',
+                tone: 'fair',
+                says: 'Growing, but not by much more than inflation.',
+              }
+            : {
+                rating: 'Weak',
+                tone: 'poor',
+                says: 'Barely growing, or losing ground in real terms.',
+              },
   },
   {
     key: 'sharpe',
     label: 'Sharpe Ratio',
     badge: 'RISK ADJUSTED',
-    badgeClass: 'bg-indigo-500/15 text-indigo-400',
     meaning:
       'Return per unit of risk. Above 1.0 is good, above 1.5 is very good. Below 0.5 means the portfolio took a lot of risk for what it delivered.',
     from: 0,
@@ -94,7 +116,6 @@ const SPECS: Spec[] = [
     key: 'max_drawdown',
     label: 'Max Drawdown',
     badge: 'RISK',
-    badgeClass: 'bg-rose-500/15 text-rose-400',
     meaning:
       'The worst fall from a peak. A value of 35% means the portfolio lost 35% from its high before recovering. This is the pain you would have had to sit through.',
     from: -0.4,
@@ -104,18 +125,33 @@ const SPECS: Spec[] = [
     format: pctOf(),
     verdict: (v) =>
       v >= -0.15
-        ? { rating: 'Comfortable', tone: 'great', says: 'Never fell far enough to test your nerve.' }
+        ? {
+            rating: 'Comfortable',
+            tone: 'great',
+            says: 'Never fell far enough to test your nerve.',
+          }
         : v >= -0.25
-          ? { rating: 'Normal', tone: 'good', says: 'A fall most equity investors would recognise.' }
+          ? {
+              rating: 'Normal',
+              tone: 'good',
+              says: 'A fall most equity investors would recognise.',
+            }
           : v >= -0.4
-            ? { rating: 'Painful', tone: 'fair', says: 'Deep enough that many would have sold near the bottom.' }
-            : { rating: 'Severe', tone: 'poor', says: 'A fall this deep needs years to recover from.' },
+            ? {
+                rating: 'Painful',
+                tone: 'fair',
+                says: 'Deep enough that many would have sold near the bottom.',
+              }
+            : {
+                rating: 'Severe',
+                tone: 'poor',
+                says: 'A fall this deep needs years to recover from.',
+              },
   },
   {
     key: 'volatility',
     label: 'Volatility',
     badge: 'RISK',
-    badgeClass: 'bg-rose-500/15 text-rose-400',
     meaning:
       'How much the value swings year to year. Lower is calmer. Indian equity indices typically run near 15%, so under that is a smooth ride and well over it is a bumpy one.',
     from: 0.3,
@@ -136,7 +172,6 @@ const SPECS: Spec[] = [
     key: 'sortino',
     label: 'Sortino Ratio',
     badge: 'DOWNSIDE',
-    badgeClass: 'bg-purple-500/15 text-purple-400',
     meaning:
       'Like Sharpe, but it only counts the downside swings. Upside volatility is not a problem for an investor. A high Sortino next to a modest Sharpe means the swings were mostly upward.',
     from: 0,
@@ -157,7 +192,6 @@ const SPECS: Spec[] = [
     key: 'alpha',
     label: 'Alpha',
     badge: 'SKILL',
-    badgeClass: 'bg-emerald-500/15 text-emerald-400',
     meaning:
       'Return above the benchmark once its risk is accounted for. Positive means the choices added something. Negative means a plain index fund would have done better.',
     from: -0.1,
@@ -167,18 +201,33 @@ const SPECS: Spec[] = [
     format: (v) => v.toFixed(3),
     verdict: (v) =>
       v >= 0.05
-        ? { rating: 'Real edge', tone: 'great', says: 'The choices added meaningfully over the index.' }
+        ? {
+            rating: 'Real edge',
+            tone: 'great',
+            says: 'The choices added meaningfully over the index.',
+          }
         : v > 0.005
-          ? { rating: 'Slight edge', tone: 'good', says: 'A little better than simply buying the index.' }
+          ? {
+              rating: 'Slight edge',
+              tone: 'good',
+              says: 'A little better than simply buying the index.',
+            }
           : v > -0.005
-            ? { rating: 'Neutral', tone: 'fair', says: 'Effectively matching the index once risk is counted.' }
-            : { rating: 'Negative', tone: 'poor', says: 'An index fund would have served you better.' },
+            ? {
+                rating: 'Neutral',
+                tone: 'fair',
+                says: 'Effectively matching the index once risk is counted.',
+              }
+            : {
+                rating: 'Negative',
+                tone: 'poor',
+                says: 'An index fund would have served you better.',
+              },
   },
   {
     key: 'beta',
     label: 'Beta',
     badge: 'SENSITIVITY',
-    badgeClass: 'bg-amber-500/15 text-amber-400',
     meaning:
       'How much the portfolio moves when the market moves. Beta 1.2 means it swings 20% harder than the index, in both directions. Below 0.8 is defensive.',
     from: 0,
@@ -188,18 +237,29 @@ const SPECS: Spec[] = [
     format: plain(),
     verdict: (v) =>
       v <= 0.8
-        ? { rating: 'Defensive', tone: 'good', says: 'Moves less than the market, in both directions.' }
+        ? {
+            rating: 'Defensive',
+            tone: 'good',
+            says: 'Moves less than the market, in both directions.',
+          }
         : v <= 1.2
           ? { rating: 'Market-like', tone: 'good', says: 'Rises and falls roughly with the index.' }
           : v <= 1.5
-            ? { rating: 'Aggressive', tone: 'fair', says: 'Amplifies the market, gains and losses alike.' }
-            : { rating: 'Very aggressive', tone: 'poor', says: 'Swings far harder than the index.' },
+            ? {
+                rating: 'Aggressive',
+                tone: 'fair',
+                says: 'Amplifies the market, gains and losses alike.',
+              }
+            : {
+                rating: 'Very aggressive',
+                tone: 'poor',
+                says: 'Swings far harder than the index.',
+              },
   },
   {
     key: 'calmar',
     label: 'Calmar Ratio',
     badge: 'RECOVERY',
-    badgeClass: 'bg-sky-500/15 text-sky-400',
     meaning:
       'Annual return divided by the worst drawdown. It answers whether the return justified the deepest fall along the way. Above 1.0 means yes.',
     from: 0,
@@ -209,18 +269,29 @@ const SPECS: Spec[] = [
     format: plain(),
     verdict: (v) =>
       v >= 2
-        ? { rating: 'Excellent', tone: 'great', says: 'The return more than justified the worst fall.' }
+        ? {
+            rating: 'Excellent',
+            tone: 'great',
+            says: 'The return more than justified the worst fall.',
+          }
         : v >= 1
-          ? { rating: 'Good', tone: 'good', says: 'The return was worth the drawdown along the way.' }
+          ? {
+              rating: 'Good',
+              tone: 'good',
+              says: 'The return was worth the drawdown along the way.',
+            }
           : v >= 0.5
-            ? { rating: 'Fair', tone: 'fair', says: 'The fall was steep relative to what it earned.' }
+            ? {
+                rating: 'Fair',
+                tone: 'fair',
+                says: 'The fall was steep relative to what it earned.',
+              }
             : { rating: 'Weak', tone: 'poor', says: 'The drawdown was not repaid by the return.' },
   },
   {
     key: 'win_rate',
     label: 'Win Rate',
     badge: 'CONSISTENCY',
-    badgeClass: 'bg-teal-500/15 text-teal-400',
     meaning:
       'The share of days that finished positive. Around 50% is normal for equities. Far more important is how big the winners are against the losers, so treat this as texture, not a verdict.',
     from: 0.4,
@@ -230,16 +301,27 @@ const SPECS: Spec[] = [
     format: pctOf(0),
     verdict: (v) =>
       v >= 0.55
-        ? { rating: 'Frequent wins', tone: 'good', says: 'More up days than most, though size matters more.' }
+        ? {
+            rating: 'Frequent wins',
+            tone: 'good',
+            says: 'More up days than most, though size matters more.',
+          }
         : v >= 0.48
-          ? { rating: 'Typical', tone: 'good', says: 'About half the days are positive, as expected.' }
-          : { rating: 'Few wins', tone: 'fair', says: 'Fewer up days, so the winners must be large.' },
+          ? {
+              rating: 'Typical',
+              tone: 'good',
+              says: 'About half the days are positive, as expected.',
+            }
+          : {
+              rating: 'Few wins',
+              tone: 'fair',
+              says: 'Fewer up days, so the winners must be large.',
+            },
   },
   {
     key: 'cvar',
     label: 'Conditional VaR',
     badge: 'TAIL RISK',
-    badgeClass: 'bg-rose-500/15 text-rose-400',
     meaning:
       'The average loss on the worst 5% of days. Value at Risk says how bad a bad day is; this says how bad it gets once you are already in one.',
     from: -0.05,
@@ -251,8 +333,16 @@ const SPECS: Spec[] = [
       v >= -0.015
         ? { rating: 'Light tail', tone: 'great', says: 'Even the worst days stay small.' }
         : v >= -0.03
-          ? { rating: 'Normal tail', tone: 'good', says: 'Bad days look like ordinary equity bad days.' }
-          : { rating: 'Heavy tail', tone: 'poor', says: 'The worst days are severe when they come.' },
+          ? {
+              rating: 'Normal tail',
+              tone: 'good',
+              says: 'Bad days look like ordinary equity bad days.',
+            }
+          : {
+              rating: 'Heavy tail',
+              tone: 'poor',
+              says: 'The worst days are severe when they come.',
+            },
   },
 ]
 
@@ -263,72 +353,74 @@ function position(spec: Spec, value: number): number {
 
 export function MetricGuide({ metrics }: { metrics: Record<string, number | null | undefined> }) {
   return (
-    <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-      {SPECS.map((spec) => {
-        const value = metrics[spec.key]
-        const known = value !== null && value !== undefined && Number.isFinite(value)
-        const at = known ? position(spec, value as number) : null
-        const verdict = known ? spec.verdict(value as number) : null
+    // Cells draw their own right and bottom rules and the frame clips the outer
+    // ones, so the hairlines hold at any column count. Ten cards are five by two
+    // at the full desktop width; the breakpoint is in rem so it sorts after xl.
+    <div className={cn('overflow-hidden border-b border-line', RULE)}>
+      <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3 min-[87.5rem]:grid-cols-5">
+        {SPECS.map((spec) => {
+          const value = metrics[spec.key]
+          const known = value !== null && value !== undefined && Number.isFinite(value)
+          const at = known ? position(spec, value as number) : null
+          const verdict = known ? spec.verdict(value as number) : null
 
-        return (
-          <div key={spec.key} className="rounded-lg border p-4">
-            <div className="flex items-start justify-between gap-2">
-              <span className="font-semibold">{spec.label}</span>
-              <span
-                className={cn(
-                  'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tracking-wide',
-                  spec.badgeClass
+          return (
+            <div
+              key={spec.key}
+              className={cn(
+                'flex flex-col border-r border-b border-line py-3 xl:py-4',
+                INSET,
+                RULE
+              )}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-foreground text-sm leading-5 font-semibold">
+                  {spec.label}
+                </span>
+                <span className={cn(MICRO, 'shrink-0')}>{spec.badge}</span>
+              </div>
+
+              <p className="text-text-2 mt-1.5 text-xs leading-4">{spec.meaning}</p>
+
+              {/* The scale in thirds, weak to strong, with this portfolio marked on it. */}
+              <div className="relative mt-4 flex h-1.5 gap-0.5">
+                <span className="bg-loss flex-1 rounded-l-full" />
+                <span className="bg-warning flex-1" />
+                <span className="bg-profit flex-1 rounded-r-full" />
+                {at !== null && (
+                  <span
+                    className="bg-foreground ring-surface absolute top-1/2 h-4 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2"
+                    style={{ left: `${at}%` }}
+                    title={`This portfolio: ${spec.format(value as number)}`}
+                  />
                 )}
-              >
-                {spec.badge}
-              </span>
-            </div>
+              </div>
 
-            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              {spec.meaning}
-            </p>
+              <div className="text-text-3 mt-1 flex justify-between font-mono text-xs leading-4">
+                {spec.stops.map((label) => (
+                  <span key={label}>{label}</span>
+                ))}
+              </div>
 
-            <div className="relative mt-4 h-2 rounded-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-500">
-              {at !== null && (
-                <span
-                  className="absolute top-1/2 h-4 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground ring-2 ring-background"
-                  style={{ left: `${at}%` }}
-                  title={`This portfolio: ${spec.format(value as number)}`}
-                />
+              {known ? (
+                <div className="mt-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-foreground font-mono text-lg leading-6 font-medium tabular-nums">
+                      {spec.format(value as number)}
+                    </span>
+                    <Badge variant={TONE_BADGE[verdict!.tone]}>{verdict!.rating}</Badge>
+                  </div>
+                  <p className="text-text-2 mt-1 text-xs leading-4">{verdict!.says}</p>
+                </div>
+              ) : (
+                <div className="text-text-2 mt-3 text-xs leading-4">
+                  Not available. Alpha and beta need a benchmark.
+                </div>
               )}
             </div>
-
-            <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
-              {spec.stops.map((label) => (
-                <span key={label}>{label}</span>
-              ))}
-            </div>
-
-            {known ? (
-              <div className="mt-3 rounded-md bg-muted/40 p-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-lg font-semibold tabular-nums">
-                    {spec.format(value as number)}
-                  </span>
-                  <span
-                    className={cn(
-                      'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                      TONE_CLASS[verdict!.tone]
-                    )}
-                  >
-                    {verdict!.rating}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">{verdict!.says}</p>
-              </div>
-            ) : (
-              <div className="mt-3 text-xs text-muted-foreground">
-                Not available. Alpha and beta need a benchmark.
-              </div>
-            )}
-          </div>
-        )
-      })}
+          )
+        })}
+      </div>
     </div>
   )
 }

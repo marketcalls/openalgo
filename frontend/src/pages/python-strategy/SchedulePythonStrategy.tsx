@@ -1,17 +1,26 @@
-import { ArrowLeft, Calendar, Clock } from 'lucide-react'
+import { AlertTriangle, Clock, Info } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
+import { cn } from '@/lib/utils'
 import type { PythonStrategy } from '@/types/python-strategy'
-import { CRYPTO_EXCHANGE_VALUE, SCHEDULE_DAYS } from '@/types/python-strategy'
+import { CRYPTO_EXCHANGE_VALUE } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
+import { DayChips } from './parts/DayChips'
+import { PyBand } from './parts/PyBand'
+import { FIELD, FIELD_HINT, INSET, RULE, SECTION_HEADER, SUBMIT_BAR } from './parts/styles'
 import { ALL_DAY_START, ALL_DAYS, RunAllDaySwitch } from './RunAllDaySwitch'
+
+// The quick picks: three equal 44 targets on a phone, 36 on a tablet, 28 on desktop.
+const QUICK_SELECT =
+  'h-11 flex-1 px-4 text-sm md:h-9 md:flex-none md:px-3 xl:h-7 xl:px-[9px] xl:text-xs'
 
 export default function SchedulePythonStrategy() {
   const { strategyId } = useParams<{ strategyId: string }>()
@@ -49,11 +58,15 @@ export default function SchedulePythonStrategy() {
       : brokerExchanges
 
   useEffect(() => {
+    // Set when another strategy is opened or the page goes, so a late reply
+    // cannot prefill this form with a different strategy's schedule.
+    let cancelled = false
     const fetchStrategy = async () => {
       if (!strategyId) return
       try {
         setLoading(true)
         const data = await pythonStrategyApi.getStrategy(strategyId)
+        if (cancelled) return
         setStrategy(data)
         // Pre-fill with existing schedule (schedule is always enabled)
         if (data.exchange) setExchange(data.exchange)
@@ -63,13 +76,18 @@ export default function SchedulePythonStrategy() {
         // A crypto strategy saved with no stop time is one that runs 24/7.
         setRunAllDay(data.exchange === CRYPTO_EXCHANGE_VALUE && !data.schedule_stop_time)
       } catch (_error) {
+        if (cancelled) return
         showToast.error('Failed to load strategy', 'pythonStrategy')
         navigate('/python')
       } finally {
-        setLoading(false)
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- this is the finally; a cancelled run leaves the flag to the run that replaced it, whose own finally lowers it
+        if (!cancelled) setLoading(false)
       }
     }
     fetchStrategy()
+    return () => {
+      cancelled = true
+    }
   }, [strategyId, navigate])
 
   const handleDayToggle = (day: string) => {
@@ -128,10 +146,17 @@ export default function SchedulePythonStrategy() {
 
   if (loading) {
     return (
-      <div className="container mx-auto py-6 max-w-2xl space-y-6">
-        <Skeleton className="h-8 w-32" />
-        <Skeleton className="h-12" />
-        <Skeleton className="h-64" />
+      <div data-page-flush className="flex min-w-0 flex-col">
+        <PyBand title="Edit Schedule" back context={<Skeleton className="h-4 w-40" />} />
+        <div aria-hidden="true" className="flex flex-col gap-6 p-3 md:p-6">
+          <Skeleton className="h-4 w-32" />
+          <div className="grid gap-6 lg:grid-cols-3">
+            <Skeleton className="h-9" />
+            <Skeleton className="h-9" />
+            <Skeleton className="h-9" />
+          </div>
+          <Skeleton className="h-9" />
+        </div>
       </div>
     )
   }
@@ -140,59 +165,48 @@ export default function SchedulePythonStrategy() {
     return null
   }
 
+  const nameInBand = (
+    <span className="text-foreground min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere] md:text-sm md:leading-5 md:font-medium">
+      {strategy.name}
+    </span>
+  )
+
   if (strategy.status === 'running') {
     return (
-      <div className="container mx-auto py-6 max-w-2xl space-y-6">
-        <Button variant="ghost" asChild>
-          <Link to="/python">
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            Back to Python Strategies
-          </Link>
-        </Button>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-muted-foreground">
+      <div data-page-flush className="flex min-w-0 flex-col">
+        <PyBand title="Edit Schedule" back context={nameInBand} />
+        <div className="p-3 xl:p-4">
+          {/* Drawn as a warning, but it stays static text: a note, not a live alert. */}
+          <Alert variant="warning" role="note">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>
               Cannot modify schedule while strategy is running. Please stop the strategy first.
-            </p>
-          </CardContent>
-        </Card>
+            </AlertDescription>
+          </Alert>
+        </div>
       </div>
     )
   }
 
   return (
-    <div className="container mx-auto py-6 max-w-2xl space-y-6">
-      {/* Back Button */}
-      <Button variant="ghost" asChild>
-        <Link to="/python">
-          <ArrowLeft className="h-4 w-4 mr-2" />
-          Back to Python Strategies
-        </Link>
-      </Button>
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <PyBand title="Edit Schedule" back context={nameInBand} />
 
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Edit Schedule</h1>
-        <p className="text-muted-foreground">{strategy.name}</p>
-      </div>
-
-      {/* Form */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Calendar className="h-5 w-5" />
-            Schedule Settings
-          </CardTitle>
-          <CardDescription>
+      <form onSubmit={handleSubmit} className="bg-surface flex flex-col">
+        {/* Schedule Settings */}
+        <div className={cn(SECTION_HEADER, INSET, RULE)}>
+          <h2 className="text-foreground text-sm leading-5 font-semibold">Schedule Settings</h2>
+          <p className="text-text-2 text-xs leading-4">
             Set when the strategy should automatically start and stop (IST)
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-6">
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-6 p-3 md:p-6">
+          <div className="grid gap-x-6 gap-y-4 lg:grid-cols-3">
             {/* Exchange */}
-            <div className="space-y-2">
+            <div className="flex min-w-0 flex-col gap-2 lg:row-span-3">
               <Label htmlFor="exchange">Exchange</Label>
-              <select
+              <NativeSelect
                 id="exchange"
                 value={exchange}
                 onChange={(e) => {
@@ -200,103 +214,82 @@ export default function SchedulePythonStrategy() {
                   // Moving a strategy to CRYPTO offers it the full day by default.
                   if (e.target.value === CRYPTO_EXCHANGE_VALUE) setRunAllDay(true)
                 }}
-                className="w-full px-3 py-2 text-sm border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+                className={FIELD}
               >
                 {exchanges.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
                 ))}
-              </select>
-              <p className="text-xs text-muted-foreground">
+              </NativeSelect>
+              <p className={FIELD_HINT}>
                 {isCrypto
                   ? 'CRYPTO trades 24/7. Run the strategy around the clock, or limit it to set hours.'
                   : 'Drives holiday awareness for this strategy. Each exchange has its own holiday list and per-date session timings (e.g. on 14-Apr-2026 NSE/BSE are closed but MCX runs 17:00-23:55 per the calendar DB). SPECIAL_SESSION entries also override weekend rejects (e.g. Sunday Muhurat).'}
               </p>
             </div>
 
-            {isCrypto && <RunAllDaySwitch checked={runAllDay} onCheckedChange={setRunAllDay} />}
+            {isCrypto && (
+              <div className="min-w-0 lg:col-span-2">
+                <RunAllDaySwitch checked={runAllDay} onCheckedChange={setRunAllDay} />
+              </div>
+            )}
 
             {/* Times and days: a 24/7 strategy has neither. */}
             {!allDay && (
               <>
-                <div className="space-y-2">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="start_time" className="flex items-center gap-2">
-                        <Clock className="h-4 w-4" />
-                        Start Time (IST)
-                      </Label>
-                      <Input
-                        id="start_time"
-                        type="time"
-                        value={startTime}
-                        onChange={(e) => setStartTime(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="stop_time" className="flex items-center gap-2">
-                        <Clock className="h-4 w-4" />
-                        Stop Time (IST)
-                      </Label>
-                      <Input
-                        id="stop_time"
-                        type="time"
-                        value={stopTime}
-                        onChange={(e) => setStopTime(e.target.value)}
-                        required
-                      />
-                    </div>
+                <div className="grid min-w-0 grid-cols-2 gap-3 md:gap-6 lg:col-span-2">
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <Label htmlFor="start_time">
+                      <Clock className="text-text-2 h-4 w-4" />
+                      Start Time (IST)
+                    </Label>
+                    <Input
+                      id="start_time"
+                      type="time"
+                      value={startTime}
+                      onChange={(e) => setStartTime(e.target.value)}
+                      className={cn(FIELD, 'font-mono')}
+                      required
+                    />
                   </div>
-                  {sessionWindow && !isCrypto && (
-                    <p className="text-xs text-muted-foreground">
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <Label htmlFor="stop_time">
+                      <Clock className="text-text-2 h-4 w-4" />
+                      Stop Time (IST)
+                    </Label>
+                    <Input
+                      id="stop_time"
+                      type="time"
+                      value={stopTime}
+                      onChange={(e) => setStopTime(e.target.value)}
+                      className={cn(FIELD, 'font-mono')}
+                      required
+                    />
+                  </div>
+                </div>
+                {sessionWindow && !isCrypto && (
+                  // A hint that changes with the exchange: a note, not a live alert, so a
+                  // screen reader does not break in each time the exchange moves.
+                  <Alert variant="info" role="note" className="min-w-0 lg:col-span-2">
+                    <Info className="h-4 w-4" />
+                    <AlertDescription>
                       {exchange} trades {sessionWindow.start} - {sessionWindow.stop} IST today. The
                       strategy is stopped at whichever comes first, your stop time or the session
                       close.
-                    </p>
-                  )}
-                </div>
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </>
+            )}
+          </div>
 
-                {/* Days Selection */}
-                <div className="space-y-3">
-                  <Label>Days to Run</Label>
-                  <div className="flex flex-wrap gap-2">
-                    {SCHEDULE_DAYS.map((day) => (
-                      <button
-                        type="button"
-                        key={day.value}
-                        className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-colors ${
-                          selectedDays.includes(day.value)
-                            ? 'bg-primary text-primary-foreground border-primary'
-                            : 'bg-background hover:bg-muted'
-                        }`}
-                        onClick={() => handleDayToggle(day.value)}
-                      >
-                        <div
-                          className={`h-4 w-4 rounded border flex items-center justify-center ${
-                            selectedDays.includes(day.value)
-                              ? 'bg-primary-foreground border-primary-foreground'
-                              : 'border-current'
-                          }`}
-                        >
-                          {selectedDays.includes(day.value) && (
-                            <svg
-                              className="h-3 w-3 text-primary"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="3"
-                            >
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                          )}
-                        </div>
-                        <span className="text-sm font-medium">{day.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+          {!allDay && (
+            <div className={cn('flex flex-col gap-2 border-t border-line pt-6', RULE)}>
+              {/* Days Selection */}
+              <Label>Days to Run</Label>
+              <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+                <DayChips selected={selectedDays} onToggle={handleDayToggle} />
 
                 {/* Quick Select */}
                 <div className="flex gap-2">
@@ -304,6 +297,7 @@ export default function SchedulePythonStrategy() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className={QUICK_SELECT}
                     onClick={() => setSelectedDays(['mon', 'tue', 'wed', 'thu', 'fri'])}
                   >
                     Weekdays
@@ -312,6 +306,7 @@ export default function SchedulePythonStrategy() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className={QUICK_SELECT}
                     onClick={() => setSelectedDays(['sat', 'sun'])}
                   >
                     Weekend
@@ -320,6 +315,7 @@ export default function SchedulePythonStrategy() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className={QUICK_SELECT}
                     onClick={() =>
                       setSelectedDays(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])
                     }
@@ -327,26 +323,26 @@ export default function SchedulePythonStrategy() {
                     Every Day
                   </Button>
                 </div>
-              </>
-            )}
-
-            {/* Submit */}
-            <div className="flex gap-3 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                className="flex-1"
-                onClick={() => navigate('/python')}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" className="flex-1" disabled={saving}>
-                {saving ? 'Saving...' : 'Save Schedule'}
-              </Button>
+              </div>
             </div>
-          </form>
-        </CardContent>
-      </Card>
+          )}
+        </div>
+
+        {/* Submit: pinned above the bottom bar on a phone */}
+        <div className={cn(SUBMIT_BAR, INSET, RULE)}>
+          <Button
+            type="button"
+            variant="outline"
+            className={cn(FIELD, 'max-md:flex-1 md:px-4')}
+            onClick={() => navigate('/python')}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" className={cn(FIELD, 'max-md:flex-1 md:px-4')} disabled={saving}>
+            {saving ? 'Saving...' : 'Save Schedule'}
+          </Button>
+        </div>
+      </form>
     </div>
   )
 }

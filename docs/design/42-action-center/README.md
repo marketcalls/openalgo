@@ -19,20 +19,19 @@ The Action Center is a centralized order approval system for semi-automated trad
 │                          Order Router Service                                │
 │                                                                              │
 │  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │  should_route_to_pending(api_key, api_type)                          │   │
+│  │  hold_for_approval(api_key, order_data, api_type)                    │   │
 │  │                                                                      │   │
-│  │  Check 1: Is user in semi_auto mode?                                │   │
-│  │  Check 2: Is this a restricted operation?                           │   │
+│  │  Reads the order mode once: auto, semi_auto or unknown              │   │
+│  │  (unknown: the read failed, no key row, or neither mode stored)     │   │
 │  └─────────────────────────────────────────────────────────────────────┘   │
 │                                    │                                         │
-│              ┌─────────────────────┴─────────────────────┐                  │
-│              │                                           │                   │
-│         Auto Mode                                   Semi-Auto Mode           │
-│         or Restricted                               (Queue Order)            │
-│              │                                           │                   │
-│              ▼                                           ▼                   │
-│      Execute Immediately                        Create Pending Order         │
-│      with Broker                                in Action Center             │
+│        ┌───────────────────────────┼───────────────────────────┐            │
+│        │                           │                           │            │
+│    Auto Mode                  Unknown Mode               Semi-Auto Mode     │
+│        │                           │                           │            │
+│        ▼                           ▼                           ▼            │
+│  Execute Immediately       Refuse with a reason       Create Pending Order  │
+│  with Broker               (nothing is sent)          in Action Center      │
 └─────────────────────────────────────────────────────────────────────────────┘
                                                            │
                                                            ▼
@@ -179,7 +178,7 @@ CREATE INDEX idx_created_at ON pending_orders(created_at);
 | optionsmultiorder | Multi-leg options orders |
 | placegttorder | GTT placement for brokers with a GTT module |
 
-Approval dispatch in `services/pending_order_execution_service.py` handles all seven queued API types. Single orders retain their broker order ID, batch and multi-leg orders retain child order IDs with `open` or `partial` execution state, and GTT placement retains the broker trigger ID. The GTT service capability gate returns HTTP 501 for unsupported brokers; only Dhan and Zerodha currently provide GTT modules.
+Approval dispatch in `services/pending_order_execution_service.py` handles all seven queued API types. Single orders retain their broker order ID, batch and multi-leg orders retain child order IDs with `open` or `partial` execution state, and GTT placement retains the broker trigger ID. The GTT service capability gate returns HTTP 501 for unsupported brokers; Angel One, Dhan, Fyers, Rupeezy, Upstox and Zerodha currently provide GTT modules.
 
 The committed `pending_orders` row is the authoritative queue result. Socket.IO notification is best-effort: if background notification startup fails, the error is logged and the already-created order still returns a successful queue response.
 
@@ -201,43 +200,21 @@ These operations are never queued. Read-only operations execute immediately; des
 | holdings | Data retrieval |
 | funds | Data retrieval |
 
+## Execution Claims And Interrupted Sends
+
+`approve_pending_order` is a compare-and-set state transition. Before contacting the broker, the executor also atomically claims the row's `broker_status` as `submitting`; concurrent approvals cannot send it twice. A row left `submitting` by a restart is never automatically resent. The UI uses server-computed `approved_age_seconds` to distinguish a recent send from an old unconfirmed one; check the broker order book before placing another order.
+
+A failed database claim sends nothing. If it can restore the row to pending, the trader can approve again. Under gthread, a proven pre-send broker-pacer refusal for an eligible single-order type can likewise return it to pending. That rule does not authorize retrying a partially executed batch. Lost broker replies are a separate uncertainty; see [PlaceOrder Call Flow](../19-placeorder-flow/) and [known conflicts](../../prd/CONFLICTS.md).
+
 ## API Endpoints
 
 ### Get Orders
 
 ```
-POST /action-center/api/data?status=pending
+GET /action-center/api/data?status=pending
 ```
 
-**Response:**
-```json
-{
-    "status": "success",
-    "orders": [
-        {
-            "id": 1,
-            "strategy": "MyStrategy",
-            "symbol": "SBIN",
-            "exchange": "NSE",
-            "action": "BUY",
-            "quantity": 100,
-            "price": 0,
-            "price_type": "MARKET",
-            "product": "MIS",
-            "order_type": "placeorder",
-            "status": "pending",
-            "created_at": "5 minutes ago"
-        }
-    ],
-    "statistics": {
-        "total_pending": 3,
-        "total_approved": 15,
-        "total_rejected": 2,
-        "total_buy_orders": 10,
-        "total_sell_orders": 10
-    }
-}
-```
+**Response:** The route returns `{"status": "success", "data": {"orders": [...], "statistics": {...}}}`. Rows include `api_type`, `product_type`, `broker_order_id`, `broker_status`, IST timestamps and `approved_age_seconds`; `raw_order_data` excludes API keys. `services/action_center_service.py:parse_pending_order` defines type-specific display fields.
 
 ### Approve Order
 
@@ -273,9 +250,9 @@ POST /action-center/approve-all
 ```json
 {
     "status": "success",
-    "approved": 5,
-    "executed": 5,
-    "failed": 0
+    "approved_count": 5,
+    "executed_count": 5,
+    "failed_executions": []
 }
 ```
 
@@ -330,32 +307,35 @@ socket.on('pending_order_updated', () => {
 ### Tabbed Interface
 
 ```
-[Pending (3)]  [Approved]  [Rejected]  [All Orders]
+[Pending 3]  [Approved 15]  [Rejected]  [All Orders]
      ↓
-  (pulse animation when pending > 0)
+  (a warning count pill when pending > 0; Approved and Rejected
+   show a neutral count when above zero; nothing pulses)
 ```
 
 ### Statistics Dashboard
 
+Every record, whatever the tab:
+
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│  Pending: 3    │    Buy: 2    │    Sell: 1    │    Approved: 15 │
-│  (yellow)           (green)        (red)            (green)     │
-└─────────────────────────────────────────────────────────────────┘
+Pending Approval: 3 | Buy Orders: 2 | Sell Orders: 1 | Approved: 15 | Rejected: 0
 ```
+
+Pending Approval takes the warning tone when it is above zero; the other
+figures stay neutral.
 
 ### Order Table Columns
 
 | Column | Content |
 |--------|---------|
-| Strategy | Strategy name |
+| Strategy | Strategy name, with the API call (placeorder, smartorder, etc.) under it |
 | Symbol | Trading symbol |
-| Exchange | NSE/NFO/MCX badge |
-| Action | BUY (green) / SELL (red) |
+| Exchange | NSE/NFO/MCX tag (neutral) |
+| Action | BUY in the buy tone (blue) / SELL in the sell tone (orange) |
 | Quantity | Order quantity |
 | Price | Price or "MARKET" |
-| Order Type | placeorder/smartorder/etc |
-| Product | CNC/MIS/NRML badge |
+| Order Type | MARKET/LIMIT/SL/SL-M tag (neutral) |
+| Product | CNC/MIS/NRML tag (neutral) |
 | Created | Relative time ("5 min ago") |
 | Actions | Approve/Reject/Delete buttons |
 
@@ -383,13 +363,34 @@ Click chevron to view raw order data:
 ### Order Router
 
 ```python
-def should_route_to_pending(api_key, api_type=None):
-    """Return True only for queue-eligible requests in semi-auto mode."""
-    if api_type in IMMEDIATE_EXECUTION_OPERATIONS:
-        return False
-    user_id = verify_api_key(api_key)
-    return bool(user_id and get_order_mode(user_id) == 'semi_auto')
+def hold_for_approval(api_key, order_data, api_type):
+    """Queue in semi-auto mode, refuse when the mode cannot be read, None to send now."""
+    mode = order_mode_for_api_key(api_key)  # None when the key belongs to no account
+    if mode is OrderMode.AUTO:
+        return None
+    if mode is OrderMode.SEMI_AUTO:
+        return queue_order(api_key, order_data, api_type)
+    if mode is None:
+        return False, {"status": "error", "message": "Invalid openalgo apikey"}, 403
+    return False, {"status": "error", "message": ORDER_MODE_UNREADABLE_MESSAGE}, 503
 ```
+
+Place, smart, basket, split, options, options multi-leg and place GTT call
+`hold_for_approval`. Modify, cancel, cancel all, close, modify GTT, cancel GTT
+and the analyzer toggle call `refuse_unless_auto`, which refuses in semi-auto
+mode (403) and when the mode cannot be read (503). Every order path reads the
+mode through these two helpers, keyed by the user the API key belongs to, and
+a test fails if another module reads it (the API Key page reads it only to
+show it). The mode cannot be read when the database read fails, when the
+account has no API key row, or when the row holds neither `auto` nor
+`semi_auto`. Such a mode is never queued (the queue needs the same database)
+and never cached, so the next request reads it again. In analyzer mode the
+blocked actions run in the sandbox without reading the mode; the queueable
+orders still read it.
+
+The analyzer toggle is refused in semi-auto mode because SEBI's Research
+Analyst rules make switching between Live and analyzer mode the client's
+decision, taken in the UI.
 
 ### Queue Order
 
@@ -465,7 +466,7 @@ When in semi_auto mode, analyzer toggle is blocked to ensure RA compliance.
 |------|---------|
 | `database/action_center_db.py` | PendingOrder model |
 | `services/action_center_service.py` | Order parsing, stats |
-| `services/order_router_service.py` | Route decisions |
+| `services/order_router_service.py` | Reads the order mode for every order path: queue, refuse or send |
 | `services/pending_order_execution_service.py` | Execute approved |
 | `blueprints/orders.py` | Action center routes |
 | `blueprints/apikey.py` | Mode toggle |

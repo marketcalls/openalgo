@@ -2,10 +2,11 @@
 // Right sidebar for configuring selected nodes - Full implementation
 
 import { useQuery } from '@tanstack/react-query'
-import { Copy, Eye, EyeOff, Info, Loader2, Settings2, Trash2, X } from 'lucide-react'
+import { Copy, Eye, EyeOff, Info, Loader2, Settings2, Trash2, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useParams } from 'react-router'
 import { flowQueryKeys, getIndexSymbolsLotSizes, getWebhookInfo } from '@/api/flow'
+import { Notice } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -20,6 +21,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { RULE } from '@/lib/classes'
 import type { PriceType } from '@/lib/flow/constants'
 import {
   DAYS_OF_WEEK,
@@ -51,6 +53,19 @@ const BASKET_PRODUCT_AUTO = 'AUTO'
 
 import { CustomLegsFields } from './CustomLegsFields'
 import { IndicatorParamsFields } from './IndicatorParamsFields'
+import {
+  CHOICE_BUY,
+  CHOICE_OFF,
+  CHOICE_ON,
+  CHOICE_SELL,
+  FIELD_BUTTON,
+  FIELD_ICON,
+  FIELD_INPUT,
+  FIELD_LABEL,
+  FIELD_SELECT,
+  TAG_BUY,
+  TAG_SELL,
+} from './inspectorStyles'
 import { MarginPositionsFields } from './MarginPositionsFields'
 import {
   ActionField,
@@ -62,6 +77,10 @@ import {
 } from './OrderFields'
 import { getOptionsMultiStrategyUpdate, OrderPriceFields } from './OrderPriceFields'
 import { TemplatableField } from './TemplatableField'
+
+/** The inspector column: 320 on the surface, a hairline to the canvas that turns dashed in Analyzer. */
+const PANEL = 'border-line bg-surface flex h-full w-80 shrink-0 flex-col border-l'
+const PANEL_HEAD = 'border-line flex min-h-12 items-center justify-between gap-2 border-b px-4 py-2'
 
 // ===== LOCAL CONSTANTS =====
 
@@ -100,9 +119,9 @@ const VARIABLE_OPERATIONS = [
 ]
 
 const LOG_LEVELS = [
-  { value: 'info', label: 'Info', color: 'text-blue-400' },
-  { value: 'warn', label: 'Warning', color: 'text-yellow-400' },
-  { value: 'error', label: 'Error', color: 'text-red-400' },
+  { value: 'info', label: 'Info', color: 'text-text-2' },
+  { value: 'warn', label: 'Warning', color: 'text-warning' },
+  { value: 'error', label: 'Error', color: 'text-loss' },
 ]
 
 const TIME_OPERATORS = [
@@ -173,6 +192,8 @@ const NODE_TITLES: Record<string, string> = {
   log: 'Log',
   telegramAlert: 'Telegram Alert',
   whatsappAlert: 'WhatsApp Alert',
+  slackAlert: 'Slack Alert',
+  discordAlert: 'Discord Alert',
   variable: 'Variable',
   mathExpression: 'Math Expression',
   httpRequest: 'HTTP Request',
@@ -303,16 +324,16 @@ export function ConfigPanel() {
 
   if (!selectedNode) {
     return (
-      <div className="w-80 border-l border-border bg-card flex flex-col h-full">
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+      <div className={cn(PANEL, RULE)}>
+        <div className={cn(PANEL_HEAD, RULE)}>
           <div className="flex items-center gap-2">
-            <Settings2 className="h-4 w-4 text-muted-foreground" />
-            <span className="font-medium">Properties</span>
+            <Settings2 className="text-text-2 size-4" />
+            <span className="text-foreground text-sm leading-5 font-semibold">Properties</span>
           </div>
         </div>
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="text-center text-muted-foreground">
-            <Settings2 className="h-12 w-12 mx-auto mb-3 opacity-30" />
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="text-text-2 text-center">
+            <Settings2 className="text-text-3 mx-auto mb-3 size-6" />
             <p className="text-sm">Select a node to configure</p>
           </div>
         </div>
@@ -337,30 +358,30 @@ export function ConfigPanel() {
   const nodeTitle = NODE_TITLES[nodeType] || nodeInfo?.label || nodeType
 
   return (
-    <div className="w-80 border-l border-border bg-card flex flex-col h-full">
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <div>
-          <h2 className="font-semibold text-sm">{nodeTitle}</h2>
-          <p className="text-xs text-muted-foreground">Configure node</p>
+    <div className={cn(PANEL, RULE)}>
+      <div className={cn(PANEL_HEAD, RULE)}>
+        <div className="min-w-0">
+          <h2 className="text-foreground truncate text-sm leading-5 font-semibold">{nodeTitle}</h2>
+          <p className="text-text-3 text-xs leading-4">Configure node</p>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="-mr-1 flex items-center gap-1">
           <Button
             variant="ghost"
-            size="icon"
-            className="h-7 w-7 text-destructive hover:text-destructive"
+            size="icon-sm"
+            className={cn(FIELD_ICON, 'text-loss hover:text-loss')}
             onClick={handleDelete}
             aria-label="Delete node"
           >
-            <Trash2 className="h-4 w-4" />
+            <Trash2 />
           </Button>
           <Button
             variant="ghost"
-            size="icon"
-            className="h-7 w-7"
+            size="icon-sm"
+            className={FIELD_ICON}
             onClick={handleClose}
             aria-label="Close configuration panel"
           >
-            <X className="h-4 w-4" />
+            <X />
           </Button>
         </div>
       </div>
@@ -372,12 +393,12 @@ export function ConfigPanel() {
             {nodeType === 'start' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Schedule Type</Label>
+                  <Label className={FIELD_LABEL}>Schedule Type</Label>
                   <Select
                     value={(nodeData.scheduleType as string) || 'daily'}
                     onValueChange={(v) => handleDataChange('scheduleType', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -391,10 +412,10 @@ export function ConfigPanel() {
                 </div>
                 {nodeData.scheduleType !== 'interval' && (
                   <div className="space-y-2">
-                    <Label className="text-xs">Time</Label>
+                    <Label className={FIELD_LABEL}>Time</Label>
                     <Input
                       type="time"
-                      className="h-8"
+                      className={FIELD_INPUT}
                       value={(nodeData.time as string) || '09:15'}
                       onChange={(e) => handleDataChange('time', e.target.value)}
                     />
@@ -402,12 +423,12 @@ export function ConfigPanel() {
                 )}
                 {nodeData.scheduleType === 'interval' && (
                   <div className="space-y-2">
-                    <Label className="text-xs">Repeat Every</Label>
+                    <Label className={FIELD_LABEL}>Repeat Every</Label>
                     <div className="flex gap-2">
                       <Input
                         type="number"
                         min="1"
-                        className="h-8 w-20"
+                        className={cn(FIELD_INPUT, 'w-20')}
                         value={(nodeData.intervalValue as number) || 1}
                         onChange={(e) =>
                           handleDataChange('intervalValue', parseInt(e.target.value, 10) || 1)
@@ -417,7 +438,7 @@ export function ConfigPanel() {
                         value={(nodeData.intervalUnit as string) || 'minutes'}
                         onValueChange={(v) => handleDataChange('intervalUnit', v)}
                       >
-                        <SelectTrigger className="h-8 flex-1">
+                        <SelectTrigger className={cn(FIELD_SELECT, 'flex-1')}>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -431,26 +452,26 @@ export function ConfigPanel() {
                 )}
                 {(nodeData.scheduleType === 'daily' || nodeData.scheduleType === 'weekly') && (
                   <div className="space-y-2">
-                    <Label className="text-xs">Run On Days</Label>
+                    <Label className={FIELD_LABEL}>Run On Days</Label>
                     <div className="flex flex-wrap gap-1 mb-2">
                       <button
                         type="button"
                         onClick={() => handleDataChange('days', [0, 1, 2, 3, 4])}
-                        className="rounded-md bg-muted px-2 py-1 text-[10px] hover:bg-accent"
+                        className="border-edge text-text-2 hover:bg-raised rounded-sm border px-2 py-1 text-xs"
                       >
                         Weekdays
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDataChange('days', [5, 6])}
-                        className="rounded-md bg-muted px-2 py-1 text-[10px] hover:bg-accent"
+                        className="border-edge text-text-2 hover:bg-raised rounded-sm border px-2 py-1 text-xs"
                       >
                         Weekends
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDataChange('days', [0, 1, 2, 3, 4, 5, 6])}
-                        className="rounded-md bg-muted px-2 py-1 text-[10px] hover:bg-accent"
+                        className="border-edge text-text-2 hover:bg-raised rounded-sm border px-2 py-1 text-xs"
                       >
                         All
                       </button>
@@ -472,10 +493,8 @@ export function ConfigPanel() {
                               )
                             }
                             className={cn(
-                              'flex h-8 w-8 items-center justify-center rounded-md text-xs font-medium',
-                              sel
-                                ? 'bg-primary text-primary-foreground'
-                                : 'bg-muted text-muted-foreground hover:bg-accent'
+                              'flex h-8 w-8 items-center justify-center rounded-md border text-xs font-medium',
+                              sel ? CHOICE_ON : CHOICE_OFF
                             )}
                           >
                             {day.label}
@@ -487,10 +506,10 @@ export function ConfigPanel() {
                 )}
                 {nodeData.scheduleType === 'once' && (
                   <div className="space-y-2">
-                    <Label className="text-xs">Date</Label>
+                    <Label className={FIELD_LABEL}>Date</Label>
                     <Input
                       type="date"
-                      className="h-8"
+                      className={FIELD_INPUT}
                       value={(nodeData.executeAt as string) || ''}
                       onChange={(e) => handleDataChange('executeAt', e.target.value)}
                     />
@@ -503,7 +522,7 @@ export function ConfigPanel() {
                     gating was added, but nothing rendered them, so the window
                     could only be set by hand-editing the workflow JSON. */}
                 <div className="flex items-center justify-between gap-2">
-                  <Label className="text-xs">Only during market hours</Label>
+                  <Label>Only during market hours</Label>
                   <Switch
                     checked={nodeData.marketHoursOnly !== false}
                     onCheckedChange={(v) => handleDataChange('marketHoursOnly', v)}
@@ -514,19 +533,19 @@ export function ConfigPanel() {
                   <>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-2">
-                        <Label className="text-xs">Start</Label>
+                        <Label className={FIELD_LABEL}>Start</Label>
                         <Input
                           type="time"
-                          className="h-8"
+                          className={FIELD_INPUT}
                           value={(nodeData.marketHoursStart as string) || '09:15'}
                           onChange={(e) => handleDataChange('marketHoursStart', e.target.value)}
                         />
                       </div>
                       <div className="space-y-2">
-                        <Label className="text-xs">End</Label>
+                        <Label className={FIELD_LABEL}>End</Label>
                         <Input
                           type="time"
-                          className="h-8"
+                          className={FIELD_INPUT}
                           value={(nodeData.marketHoursEnd as string) || '15:15'}
                           onChange={(e) => handleDataChange('marketHoursEnd', e.target.value)}
                         />
@@ -537,7 +556,7 @@ export function ConfigPanel() {
                       value={(nodeData.marketHoursExchange as string) || 'NSE'}
                       onChange={(v) => handleDataChange('marketHoursExchange', v)}
                     />
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-xs text-text-2">
                       The window narrows the exchange's own session; it never reopens a holiday or a
                       weekend. Leave the calendar on the exchange you trade, so MCX and CRYPTO
                       inherit their real hours.
@@ -551,9 +570,9 @@ export function ConfigPanel() {
             {nodeType === 'priceAlert' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -564,12 +583,12 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Condition</Label>
+                  <Label className={FIELD_LABEL}>Condition</Label>
                   <Select
                     value={(nodeData.condition as string) || 'above'}
                     onValueChange={(v) => handleDataChange('condition', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -582,22 +601,22 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Target Price</Label>
+                  <Label className={FIELD_LABEL}>Target Price</Label>
                   <Input
                     type="number"
                     step="0.05"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.price as number) || ''}
                     onChange={(e) => handleDataChange('price', parseFloat(e.target.value) || 0)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Trigger</Label>
+                  <Label className={FIELD_LABEL}>Trigger</Label>
                   <Select
                     value={(nodeData.trigger as string) || 'once'}
                     onValueChange={(v) => handleDataChange('trigger', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -610,12 +629,12 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Expiration</Label>
+                  <Label className={FIELD_LABEL}>Expiration</Label>
                   <Select
                     value={(nodeData.expiration as string) || 'none'}
                     onValueChange={(v) => handleDataChange('expiration', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -627,9 +646,9 @@ export function ConfigPanel() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="flex items-center justify-between rounded-lg border p-3">
+                <div className="border-line flex items-center justify-between rounded-md border p-3">
                   <div>
-                    <Label className="text-xs">Play Sound</Label>
+                    <Label>Play Sound</Label>
                   </div>
                   <Switch
                     checked={(nodeData.playSound as boolean) ?? true}
@@ -637,9 +656,9 @@ export function ConfigPanel() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Alert Message</Label>
+                  <Label className={FIELD_LABEL}>Alert Message</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Custom message"
                     value={(nodeData.message as string) || ''}
                     onChange={(e) => handleDataChange('message', e.target.value)}
@@ -652,9 +671,9 @@ export function ConfigPanel() {
             {nodeType === 'webhookTrigger' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Label</Label>
+                  <Label className={FIELD_LABEL}>Label</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="TradingView Alert"
                     value={(nodeData.label as string) || ''}
                     onChange={(e) => handleDataChange('label', e.target.value)}
@@ -668,17 +687,17 @@ export function ConfigPanel() {
                 ) : webhookQuery.data ? (
                   <>
                     <div className="space-y-2">
-                      <Label className="text-xs">Webhook URL</Label>
+                      <Label className={FIELD_LABEL}>Webhook URL</Label>
                       <div className="flex gap-1">
                         <Input
                           readOnly
                           value={webhookQuery.data.webhook_url}
-                          className="font-mono text-[10px] h-8"
+                          className={cn(FIELD_INPUT, 'font-mono text-xs')}
                         />
                         <Button
                           variant="outline"
                           size="icon"
-                          className="h-8 w-8"
+                          className={FIELD_ICON}
                           onClick={() =>
                             copyToClipboard(
                               nodeData.symbol
@@ -694,19 +713,19 @@ export function ConfigPanel() {
                       </div>
                     </div>
                     <div className="space-y-2">
-                      <Label className="text-xs">Webhook Secret</Label>
+                      <Label className={FIELD_LABEL}>Webhook Secret</Label>
                       <div className="flex gap-1">
                         <div className="relative flex-1">
                           <Input
                             readOnly
                             type={showSecret ? 'text' : 'password'}
                             value={webhookQuery.data.webhook_secret}
-                            className="font-mono text-[10px] h-8 pr-8"
+                            className={cn(FIELD_INPUT, 'font-mono text-xs pr-9 xl:pr-7')}
                           />
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="absolute right-0 top-0 h-8 w-8"
+                            className={cn(FIELD_ICON, 'absolute right-0 top-0')}
                             onClick={() => setShowSecret(!showSecret)}
                             aria-label={showSecret ? 'Hide webhook secret' : 'Show webhook secret'}
                           >
@@ -720,7 +739,7 @@ export function ConfigPanel() {
                         <Button
                           variant="outline"
                           size="icon"
-                          className="h-8 w-8"
+                          className={FIELD_ICON}
                           onClick={() =>
                             copyToClipboard(webhookQuery.data.webhook_secret, 'Secret')
                           }
@@ -730,21 +749,25 @@ export function ConfigPanel() {
                         </Button>
                       </div>
                     </div>
-                    <div
-                      className={cn(
-                        'rounded-lg border p-2 text-center text-xs',
-                        webhookQuery.data.webhook_enabled
-                          ? 'border-green-500/30 bg-green-500/10 text-green-600'
-                          : 'border-yellow-500/30 bg-yellow-500/10 text-yellow-600'
+                    {/* A state, not money, so enabled takes the info tone and never profit.
+                        A Notice, not an Alert: the alert role would announce the box every
+                        time the panel opens. */}
+                    <Notice tone={webhookQuery.data.webhook_enabled ? 'info' : 'warning'}>
+                      {webhookQuery.data.webhook_enabled ? (
+                        <Info aria-hidden="true" />
+                      ) : (
+                        <TriangleAlert aria-hidden="true" />
                       )}
-                    >
-                      {webhookQuery.data.webhook_enabled ? 'Webhook enabled' : 'Webhook disabled'}
-                    </div>
+                      <div>
+                        {webhookQuery.data.webhook_enabled ? 'Webhook enabled' : 'Webhook disabled'}
+                      </div>
+                    </Notice>
                   </>
                 ) : (
-                  <div className="rounded-lg border-yellow-500/30 bg-yellow-500/10 p-3 text-center text-xs text-yellow-600">
-                    Save workflow first
-                  </div>
+                  <Notice tone="warning">
+                    <TriangleAlert aria-hidden="true" />
+                    <div>Save workflow first</div>
+                  </Notice>
                 )}
               </>
             )}
@@ -752,39 +775,39 @@ export function ConfigPanel() {
             {nodeType === 'orderUpdateTrigger' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Order ID (optional)</Label>
+                  <Label className={FIELD_LABEL}>Order ID (optional)</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="240221025997024"
                     value={(nodeData.orderId as string) || ''}
                     onChange={(e) => handleDataChange('orderId', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     A literal broker order id. {'{{variable}}'} references are not supported here -
                     a trigger has no upstream node to resolve them from. To react to an order this
                     workflow placed, filter by Symbol instead.
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol (optional)</Label>
+                  <Label className={FIELD_LABEL}>Symbol (optional)</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="NIFTY28OCT2525950CE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
                   />
                 </div>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-text-2">
                   Set at least one of Order ID / Symbol - an unfiltered watch would fire on every
                   order in the account.
                 </p>
                 <div className="space-y-2">
-                  <Label className="text-xs">Exchange (optional)</Label>
+                  <Label className={FIELD_LABEL}>Exchange (optional)</Label>
                   <Select
                     value={(nodeData.exchange as string) || 'ANY'}
                     onValueChange={(v) => handleDataChange('exchange', v === 'ANY' ? '' : v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -798,12 +821,12 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Status</Label>
+                  <Label className={FIELD_LABEL}>Status</Label>
                   <Select
                     value={(nodeData.status as string) || 'complete'}
                     onValueChange={(v) => handleDataChange('status', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -817,12 +840,12 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Trigger</Label>
+                  <Label className={FIELD_LABEL}>Trigger</Label>
                   <Select
                     value={(nodeData.trigger as string) || 'once'}
                     onValueChange={(v) => handleDataChange('trigger', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -838,9 +861,9 @@ export function ConfigPanel() {
             {nodeType === 'placeOrder' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -874,16 +897,14 @@ export function ConfigPanel() {
                   onTriggerPriceChange={(value) => handleDataChange('triggerPrice', value)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="orderResult"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Use {`{{orderResult.orderid}}`}
-                  </p>
+                  <p className="text-xs text-text-2">Use {`{{orderResult.orderid}}`}</p>
                 </div>
               </>
             )}
@@ -892,9 +913,9 @@ export function ConfigPanel() {
             {nodeType === 'smartOrder' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -914,17 +935,17 @@ export function ConfigPanel() {
                   min={0}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Position Size</Label>
+                  <Label className={FIELD_LABEL}>Position Size</Label>
                   <Input
                     type="number"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.positionSize as number) ?? 0}
                     onChange={(e) => {
                       const val = parseInt(e.target.value, 10)
                       handleDataChange('positionSize', Number.isNaN(val) ? 0 : val)
                     }}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Target position (positive=long, negative=short, 0=use quantity)
                   </p>
                 </div>
@@ -944,9 +965,9 @@ export function ConfigPanel() {
                   onTriggerPriceChange={(value) => handleDataChange('triggerPrice', value)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="smartResult"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -959,7 +980,7 @@ export function ConfigPanel() {
             {nodeType === 'optionsOrder' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Underlying</Label>
+                  <Label className={FIELD_LABEL}>Underlying</Label>
                   <Select
                     value={(nodeData.underlying as string) || 'NIFTY'}
                     onValueChange={(v) => {
@@ -972,7 +993,7 @@ export function ConfigPanel() {
                       // below reflects the instrument's lot size.
                     }}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1001,7 +1022,7 @@ export function ConfigPanel() {
                     value={(nodeData.offset as string) || 'ATM'}
                     onValueChange={(v) => handleDataChange('offset', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1028,12 +1049,9 @@ export function ConfigPanel() {
                         type="button"
                         onClick={() => handleDataChange('optionType', o.value)}
                         className={cn(
-                          'rounded-lg border py-2 text-sm font-semibold',
-                          nodeData.optionType === o.value
-                            ? o.value === 'CE'
-                              ? 'bg-green-500/20 border-green-500 text-green-600'
-                              : 'bg-red-500/20 border-red-500 text-red-600'
-                            : 'border-border bg-muted'
+                          'rounded-md border text-sm font-semibold xl:text-xs',
+                          FIELD_BUTTON,
+                          nodeData.optionType === o.value ? CHOICE_ON : CHOICE_OFF
                         )}
                       >
                         {o.label}
@@ -1058,7 +1076,7 @@ export function ConfigPanel() {
                   // than printed against the token.
                   if (!lotSize || typeof lots !== 'number') return null
                   return (
-                    <p className="-mt-1 text-[10px] text-muted-foreground">
+                    <p className="-mt-1 text-xs text-text-2">
                       {lots} lot{lots === 1 ? '' : 's'} x {lotSize} ={' '}
                       <span className="font-medium text-foreground">{lots * lotSize} units</span>
                     </p>
@@ -1080,9 +1098,9 @@ export function ConfigPanel() {
                   onTriggerPriceChange={(value) => handleDataChange('triggerPrice', value)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="optionOrder"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -1095,7 +1113,7 @@ export function ConfigPanel() {
             {nodeType === 'optionsMultiOrder' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Strategy</Label>
+                  <Label className={FIELD_LABEL}>Strategy</Label>
                   <Select
                     value={(nodeData.strategy as string) || 'straddle'}
                     onValueChange={(strategy) => {
@@ -1112,7 +1130,7 @@ export function ConfigPanel() {
                       )
                     }}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1125,12 +1143,12 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Underlying</Label>
+                  <Label className={FIELD_LABEL}>Underlying</Label>
                   <Select
                     value={(nodeData.underlying as string) || 'NIFTY'}
                     onValueChange={(v) => applyUnderlying(v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1148,7 +1166,7 @@ export function ConfigPanel() {
                   options={expiryTypesFor((nodeData.underlying as string) || 'NIFTY')}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Action</Label>
+                  <Label className={FIELD_LABEL}>Action</Label>
                   <div className="grid grid-cols-2 gap-2">
                     {ORDER_ACTIONS.map((a) => (
                       <button
@@ -1156,19 +1174,20 @@ export function ConfigPanel() {
                         type="button"
                         onClick={() => handleDataChange('action', a.value)}
                         className={cn(
-                          'rounded-lg border py-2 text-sm font-semibold',
+                          'rounded-md border text-sm font-semibold xl:text-xs',
+                          FIELD_BUTTON,
                           nodeData.action === a.value
                             ? a.value === 'BUY'
-                              ? 'bg-green-500/20 border-green-500 text-green-600'
-                              : 'bg-red-500/20 border-red-500 text-red-600'
-                            : 'border-border bg-muted'
+                              ? CHOICE_BUY
+                              : CHOICE_SELL
+                            : CHOICE_OFF
                         )}
                       >
                         {a.label}
                       </button>
                     ))}
                   </div>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     {nodeData.action === 'BUY' ? 'Long strategy' : 'Short strategy'}
                   </p>
                 </div>
@@ -1193,7 +1212,7 @@ export function ConfigPanel() {
                   onTriggerPriceChange={(value) => handleDataChange('triggerPrice', value)}
                 />
                 {nodeData.strategy === 'custom' && (
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Custom legs inherit these common product and price fields when omitted. A
                     leg&apos;s explicit product, price type, price, or trigger price overrides the
                     common value.
@@ -1201,35 +1220,27 @@ export function ConfigPanel() {
                 )}
                 {orderPriceType === 'LIMIT' && nodeData.strategy !== 'custom' && (
                   <div>
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-xs text-text-2">
                       Applied to every generated leg. A LIMIT order without a positive price is
                       rejected rather than sent at market.
                     </p>
                   </div>
                 )}
                 {/* Strategy Legs Preview */}
-                <div className="rounded-lg border bg-muted/30 p-2">
-                  <p className="text-[10px] font-medium mb-1.5">Strategy Legs:</p>
-                  <div className="space-y-0.5 text-[10px] font-mono">
+                <div className="bg-raised rounded-md p-2">
+                  <p className="text-xs font-medium mb-1.5">Strategy Legs:</p>
+                  <div className="space-y-1 text-xs font-mono">
                     {nodeData.strategy === 'straddle' && (
                       <>
                         <div className="flex justify-between">
                           <span>ATM CE</span>
-                          <span
-                            className={
-                              nodeData.action === 'BUY' ? 'text-green-600' : 'text-red-600'
-                            }
-                          >
+                          <span className={nodeData.action === 'BUY' ? TAG_BUY : TAG_SELL}>
                             {(nodeData.action as string) || 'SELL'}
                           </span>
                         </div>
                         <div className="flex justify-between">
                           <span>ATM PE</span>
-                          <span
-                            className={
-                              nodeData.action === 'BUY' ? 'text-green-600' : 'text-red-600'
-                            }
-                          >
+                          <span className={nodeData.action === 'BUY' ? TAG_BUY : TAG_SELL}>
                             {(nodeData.action as string) || 'SELL'}
                           </span>
                         </div>
@@ -1239,21 +1250,13 @@ export function ConfigPanel() {
                       <>
                         <div className="flex justify-between">
                           <span>OTM2 CE</span>
-                          <span
-                            className={
-                              nodeData.action === 'BUY' ? 'text-green-600' : 'text-red-600'
-                            }
-                          >
+                          <span className={nodeData.action === 'BUY' ? TAG_BUY : TAG_SELL}>
                             {(nodeData.action as string) || 'SELL'}
                           </span>
                         </div>
                         <div className="flex justify-between">
                           <span>OTM2 PE</span>
-                          <span
-                            className={
-                              nodeData.action === 'BUY' ? 'text-green-600' : 'text-red-600'
-                            }
-                          >
+                          <span className={nodeData.action === 'BUY' ? TAG_BUY : TAG_SELL}>
                             {(nodeData.action as string) || 'SELL'}
                           </span>
                         </div>
@@ -1263,19 +1266,19 @@ export function ConfigPanel() {
                       <>
                         <div className="flex justify-between">
                           <span>OTM2 CE</span>
-                          <span className="text-red-600">SELL</span>
+                          <span className={TAG_SELL}>SELL</span>
                         </div>
                         <div className="flex justify-between">
                           <span>OTM4 CE</span>
-                          <span className="text-green-600">BUY</span>
+                          <span className={TAG_BUY}>BUY</span>
                         </div>
                         <div className="flex justify-between">
                           <span>OTM2 PE</span>
-                          <span className="text-red-600">SELL</span>
+                          <span className={TAG_SELL}>SELL</span>
                         </div>
                         <div className="flex justify-between">
                           <span>OTM4 PE</span>
-                          <span className="text-green-600">BUY</span>
+                          <span className={TAG_BUY}>BUY</span>
                         </div>
                       </>
                     )}
@@ -1283,11 +1286,11 @@ export function ConfigPanel() {
                       <>
                         <div className="flex justify-between">
                           <span>ATM CE</span>
-                          <span className="text-green-600">BUY</span>
+                          <span className={TAG_BUY}>BUY</span>
                         </div>
                         <div className="flex justify-between">
                           <span>OTM2 CE</span>
-                          <span className="text-red-600">SELL</span>
+                          <span className={TAG_SELL}>SELL</span>
                         </div>
                       </>
                     )}
@@ -1295,16 +1298,16 @@ export function ConfigPanel() {
                       <>
                         <div className="flex justify-between">
                           <span>ATM PE</span>
-                          <span className="text-green-600">BUY</span>
+                          <span className={TAG_BUY}>BUY</span>
                         </div>
                         <div className="flex justify-between">
                           <span>OTM2 PE</span>
-                          <span className="text-red-600">SELL</span>
+                          <span className={TAG_SELL}>SELL</span>
                         </div>
                       </>
                     )}
                     {nodeData.strategy === 'custom' && (
-                      <p className="text-muted-foreground">Built below, leg by leg.</p>
+                      <p className="text-text-2">Built below, leg by leg.</p>
                     )}
                   </div>
                 </div>
@@ -1322,9 +1325,9 @@ export function ConfigPanel() {
                   />
                 )}
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="multiLegOrder"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -1337,16 +1340,16 @@ export function ConfigPanel() {
             {nodeType === 'basketOrder' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Basket Name</Label>
+                  <Label className={FIELD_LABEL}>Basket Name</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Morning Portfolio"
                     value={(nodeData.basketName as string) || ''}
                     onChange={(e) => handleDataChange('basketName', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Orders (SYMBOL,EXCHANGE,ACTION,QTY)</Label>
+                  <Label className={FIELD_LABEL}>Orders (SYMBOL,EXCHANGE,ACTION,QTY)</Label>
                   <Textarea
                     className="min-h-[100px] text-xs font-mono"
                     placeholder="RELIANCE,NSE,BUY,10&#10;INFY,NSE,BUY,5&#10;SBIN,NSE,SELL,20"
@@ -1356,7 +1359,7 @@ export function ConfigPanel() {
                   />
                   {Array.isArray(basketOrders) && (
                     <div className="space-y-2 rounded-md border p-2">
-                      <p className="text-[10px] text-muted-foreground">
+                      <p className="text-xs text-text-2">
                         This imported per-order list is preserved read-only, including product and
                         price overrides. Converting to CSV keeps only symbol, exchange, action, and
                         quantity so the rows can be edited here.
@@ -1372,12 +1375,12 @@ export function ConfigPanel() {
                       </Button>
                     </div>
                   )}
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Supported exchanges: NSE, BSE, NFO, BFO, CDS, BCD, MCX, NCO
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Product</Label>
+                  <Label className={FIELD_LABEL}>Product</Label>
                   {/* One basket can mix segments, so the default is decided per
                       row rather than blanket: an NFO row goes NRML while an NSE
                       row goes MIS. Choosing a product here overrides all of
@@ -1388,7 +1391,7 @@ export function ConfigPanel() {
                       handleDataChange('product', v === BASKET_PRODUCT_AUTO ? undefined : v)
                     }
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1413,14 +1416,14 @@ export function ConfigPanel() {
                   onTriggerPriceChange={(value) => handleDataChange('triggerPrice', value)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="basketResult"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Use {`{{basketResult.results}}`} in other nodes
                   </p>
                 </div>
@@ -1431,9 +1434,9 @@ export function ConfigPanel() {
             {nodeType === 'splitOrder' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -1448,11 +1451,11 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('action', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Total Quantity</Label>
+                  <Label className={FIELD_LABEL}>Total Quantity</Label>
                   <Input
                     type="number"
                     min={1}
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.quantity as number) || 100}
                     onChange={(e) =>
                       handleDataChange('quantity', parseInt(e.target.value, 10) || 100)
@@ -1460,11 +1463,11 @@ export function ConfigPanel() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Split Size</Label>
+                  <Label className={FIELD_LABEL}>Split Size</Label>
                   <Input
                     type="number"
                     min={1}
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.splitSize as number) || 50}
                     onChange={(e) =>
                       handleDataChange('splitSize', parseInt(e.target.value, 10) || 50)
@@ -1487,18 +1490,18 @@ export function ConfigPanel() {
                   onTriggerPriceChange={(value) => handleDataChange('triggerPrice', value)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="splitResult"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Use {`{{splitResult.results}}`} in other nodes
                   </p>
                 </div>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-text-2">
                   Splits into{' '}
                   {Math.ceil(
                     ((nodeData.quantity as number) || 100) / ((nodeData.splitSize as number) || 50)
@@ -1511,37 +1514,37 @@ export function ConfigPanel() {
             {/* ===== CANCEL ORDER ===== */}
             {nodeType === 'cancelOrder' && (
               <div className="space-y-2">
-                <Label className="text-xs">Order ID</Label>
+                <Label className={FIELD_LABEL}>Order ID</Label>
                 <Input
-                  className="h-8"
+                  className={FIELD_INPUT}
                   placeholder="{{orderResult.orderid}}"
                   value={(nodeData.orderId as string) || ''}
                   onChange={(e) => handleDataChange('orderId', e.target.value)}
                 />
-                <p className="text-[10px] text-muted-foreground">Use variable from Place Order</p>
+                <p className="text-xs text-text-2">Use variable from Place Order</p>
               </div>
             )}
 
             {/* ===== CANCEL ALL / CLOSE POSITIONS ===== */}
             {nodeType === 'cancelAllOrders' && (
-              <div className="rounded-lg border bg-muted/30 p-3">
-                <p className="text-xs text-muted-foreground">
+              <div className="bg-raised rounded-md p-3">
+                <p className="text-xs text-text-2">
                   Cancels all open orders. No configuration needed.
                 </p>
               </div>
             )}
             {nodeType === 'closePositions' && (
               <>
-                <div className="rounded-lg border bg-muted/30 p-3">
-                  <p className="text-xs text-muted-foreground">
+                <div className="bg-raised rounded-md p-3">
+                  <p className="text-xs text-text-2">
                     Leave Symbol blank to square off every open position. Set it to close only that
                     position; Exchange and Product narrow it further.
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Blank = close all positions"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -1566,37 +1569,37 @@ export function ConfigPanel() {
             {nodeType === 'modifyOrder' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Order ID</Label>
+                  <Label className={FIELD_LABEL}>Order ID</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="{{orderResult.orderid}}"
                     value={(nodeData.orderId as string) || ''}
                     onChange={(e) => handleDataChange('orderId', e.target.value)}
                   />
                 </div>
-                <div className="rounded-lg border bg-muted/30 p-3">
-                  <p className="text-xs text-muted-foreground">
+                <div className="bg-raised rounded-md p-3">
+                  <p className="text-xs text-text-2">
                     Symbol, exchange, side and product are read from the live order, so anything
                     left blank here stays as it is.
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">New Price</Label>
+                  <Label className={FIELD_LABEL}>New Price</Label>
                   <Input
                     type="number"
                     step="0.05"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Leave empty to keep"
                     value={(nodeData.newPrice as number) ?? ''}
                     onChange={(e) => handleDataChange('newPrice', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">New Quantity</Label>
+                  <Label className={FIELD_LABEL}>New Quantity</Label>
                   <Input
                     type="number"
                     min={1}
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Leave empty to keep"
                     value={(nodeData.newQuantity as number) ?? ''}
                     onChange={(e) => handleDataChange('newQuantity', e.target.value)}
@@ -1609,9 +1612,9 @@ export function ConfigPanel() {
             {nodeType === 'getQuote' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -1622,14 +1625,14 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="quote"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">Use {`{{quote.data.ltp}}`}</p>
+                  <p className="text-xs text-text-2">Use {`{{quote.data.ltp}}`}</p>
                 </div>
               </>
             )}
@@ -1637,9 +1640,9 @@ export function ConfigPanel() {
             {nodeType === 'getDepth' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="SBIN"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -1650,16 +1653,14 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="depth"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Use {`{{depth.data.bids[0].price}}`}
-                  </p>
+                  <p className="text-xs text-text-2">Use {`{{depth.data.bids[0].price}}`}</p>
                 </div>
               </>
             )}
@@ -1668,28 +1669,24 @@ export function ConfigPanel() {
             {nodeType === 'getOrderStatus' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Order ID</Label>
+                  <Label className={FIELD_LABEL}>Order ID</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="{{orderResult.orderid}}"
                     value={(nodeData.orderId as string) || ''}
                     onChange={(e) => handleDataChange('orderId', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Use variable from Place Order node
-                  </p>
+                  <p className="text-xs text-text-2">Use variable from Place Order node</p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="orderStatus"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Use {`{{orderStatus.data.order_status}}`}
-                  </p>
+                  <p className="text-xs text-text-2">Use {`{{orderStatus.data.order_status}}`}</p>
                 </div>
               </>
             )}
@@ -1697,9 +1694,9 @@ export function ConfigPanel() {
             {nodeType === 'openPosition' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -1714,14 +1711,14 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('product', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="position"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">Use {`{{position.quantity}}`}</p>
+                  <p className="text-xs text-text-2">Use {`{{position.quantity}}`}</p>
                 </div>
               </>
             )}
@@ -1729,9 +1726,9 @@ export function ConfigPanel() {
             {nodeType === 'history' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="SBIN"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -1742,12 +1739,12 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Interval</Label>
+                  <Label className={FIELD_LABEL}>Interval</Label>
                   <Select
                     value={(nodeData.interval as string) || '1d'}
                     onValueChange={(v) => handleDataChange('interval', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1760,20 +1757,20 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Days</Label>
+                  <Label className={FIELD_LABEL}>Days</Label>
                   <Input
                     type="number"
                     min={1}
                     max={365}
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.days as number) || 30}
                     onChange={(e) => handleDataChange('days', parseInt(e.target.value, 10) || 30)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="ohlcv"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -1785,7 +1782,7 @@ export function ConfigPanel() {
             {nodeType === 'indicator' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Indicator</Label>
+                  <Label className={FIELD_LABEL}>Indicator</Label>
                   <Select
                     value={(nodeData.indicatorName as string) || 'rsi'}
                     onValueChange={(v) => {
@@ -1800,7 +1797,7 @@ export function ConfigPanel() {
                       )
                     }}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="max-h-72">
@@ -1813,14 +1810,14 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Nest on another indicator (optional)</Label>
+                  <Label className={FIELD_LABEL}>Nest on another indicator (optional)</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="{{rsi1.series}}"
                     value={(nodeData.sourceSeries as string) || ''}
                     onChange={(e) => handleDataChange('sourceSeries', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Set to compute this indicator over another Indicator node's output (e.g. SMA of
                     RSI) instead of fetching fresh history. Accepts a raw History array too -{' '}
                     {'{{h.data}}'} uses each row's close. Only single-series indicators (SMA, EMA,
@@ -1829,14 +1826,14 @@ export function ConfigPanel() {
                 </div>
                 {nodeData.sourceSeries ? (
                   <div className="space-y-2">
-                    <Label className="text-xs">Source Field (optional)</Label>
+                    <Label className={FIELD_LABEL}>Source Field (optional)</Label>
                     <Input
-                      className="h-8"
+                      className={FIELD_INPUT}
                       placeholder="blank = auto (value, out0, close)"
                       value={(nodeData.sourceField as string) || ''}
                       onChange={(e) => handleDataChange('sourceField', e.target.value)}
                     />
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-xs text-text-2">
                       Which field to read from each row, e.g. high, low, out1.
                     </p>
                   </div>
@@ -1844,9 +1841,9 @@ export function ConfigPanel() {
                 {!nodeData.sourceSeries && (
                   <>
                     <div className="space-y-2">
-                      <Label className="text-xs">Symbol</Label>
+                      <Label className={FIELD_LABEL}>Symbol</Label>
                       <Input
-                        className="h-8"
+                        className={FIELD_INPUT}
                         placeholder="RELIANCE"
                         value={(nodeData.symbol as string) || ''}
                         onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -1857,25 +1854,25 @@ export function ConfigPanel() {
                       onChange={(v) => handleDataChange('exchange', v)}
                     />
                     <div className="space-y-2">
-                      <Label className="text-xs">Interval</Label>
+                      <Label className={FIELD_LABEL}>Interval</Label>
                       <Input
-                        className="h-8"
+                        className={FIELD_INPUT}
                         placeholder="D, 5m, 1h, or a custom Historify interval"
                         value={(nodeData.interval as string) || 'D'}
                         onChange={(e) => handleDataChange('interval', e.target.value)}
                       />
-                      <p className="text-[10px] text-muted-foreground">
+                      <p className="text-xs text-text-2">
                         Any interval your connected broker supports (check the Intervals node) - not
                         a fixed list.
                       </p>
                     </div>
                     <div className="space-y-2">
-                      <Label className="text-xs">Source</Label>
+                      <Label className={FIELD_LABEL}>Source</Label>
                       <Select
                         value={(nodeData.source as string) || 'api'}
                         onValueChange={(v) => handleDataChange('source', v)}
                       >
-                        <SelectTrigger className="h-8">
+                        <SelectTrigger className={FIELD_SELECT}>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1887,11 +1884,11 @@ export function ConfigPanel() {
                       </Select>
                     </div>
                     <div className="space-y-2">
-                      <Label className="text-xs">Lookback Bars</Label>
+                      <Label className={FIELD_LABEL}>Lookback Bars</Label>
                       <Input
                         type="number"
                         min={5}
-                        className="h-8"
+                        className={FIELD_INPUT}
                         value={(nodeData.lookbackBars as number) || 100}
                         onChange={(e) =>
                           handleDataChange('lookbackBars', parseInt(e.target.value, 10) || 100)
@@ -1909,49 +1906,49 @@ export function ConfigPanel() {
                   onChange={(raw) => handleDataChange('params', raw)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Value N Bars Back</Label>
+                  <Label className={FIELD_LABEL}>Value N Bars Back</Label>
                   <Input
                     type="number"
                     min={0}
                     max={200}
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.offsetBars as number) ?? 0}
                     onChange={(e) =>
                       handleDataChange('offsetBars', parseInt(e.target.value, 10) || 0)
                     }
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     0 = latest closed bar. Read it via {'{{name.at_offset.value}}'} (or{' '}
                     {'{{name.at_offset.out0}}'} for multi-output indicators). Prefer this over
                     indexing {'{{name.series[N]}}'}, whose offsets shift with Tail Bars.
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Tail Bars</Label>
+                  <Label className={FIELD_LABEL}>Tail Bars</Label>
                   <Input
                     type="number"
                     min={1}
                     max={200}
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.tailBars as number) || 5}
                     onChange={(e) =>
                       handleDataChange('tailBars', parseInt(e.target.value, 10) || 5)
                     }
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Length of {'{{ind.series}}'} - a fixed-length recent-history array so{' '}
                     {'{{ind.series[N]}}'} can address a specific historical bar.
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="rsi1"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Access with {'{{name.latest.value}}'}, {'{{name.previous.value}}'}, or{' '}
                     {'{{name.series[N]}}'}. Multi-output indicators (MACD, BBands, ADX, ...) expose
                     out0, out1, ...
@@ -1963,27 +1960,27 @@ export function ConfigPanel() {
             {nodeType === 'strategyPnl' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Strategy</Label>
+                  <Label className={FIELD_LABEL}>Strategy</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="blank = this workflow's name"
                     value={(nodeData.strategy as string) || ''}
                     onChange={(e) => handleDataChange('strategy', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Order nodes tag their orders with the workflow name, so leaving this blank
                     reports this workflow's own P&amp;L.
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="spnl"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Exposes {'{{spnl.realized}}'}, {'{{spnl.unrealized}}'}, {'{{spnl.total}}'},{' '}
                     {'{{spnl.today_realized}}'}, {'{{spnl.open_quantity}}'}.
                   </p>
@@ -1994,9 +1991,9 @@ export function ConfigPanel() {
             {nodeType === 'priorPeriodOhlc' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="NIFTY"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -2007,12 +2004,12 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Period</Label>
+                  <Label className={FIELD_LABEL}>Period</Label>
                   <Select
                     value={(nodeData.period as string) || 'previous_day'}
                     onValueChange={(v) => handleDataChange('period', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2024,12 +2021,12 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Source</Label>
+                  <Label className={FIELD_LABEL}>Source</Label>
                   <Select
                     value={(nodeData.source as string) || 'api'}
                     onValueChange={(v) => handleDataChange('source', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2039,14 +2036,14 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="pdhpdl"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Exposes {'{{name.pdh}}'}, {'{{name.pdl}}'}, {'{{name.pdc}}'} (also
                     {' {{name.high}}'}/{'low'}/{'close'}/{'open'}).
                   </p>
@@ -2057,9 +2054,9 @@ export function ConfigPanel() {
             {nodeType === 'barOffset' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -2070,21 +2067,21 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Interval</Label>
+                  <Label className={FIELD_LABEL}>Interval</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="D, 5m, 1h, or a custom Historify interval"
                     value={(nodeData.interval as string) || 'D'}
                     onChange={(e) => handleDataChange('interval', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Source</Label>
+                  <Label className={FIELD_LABEL}>Source</Label>
                   <Select
                     value={(nodeData.source as string) || 'api'}
                     onValueChange={(v) => handleDataChange('source', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2094,24 +2091,24 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Bars Back</Label>
+                  <Label className={FIELD_LABEL}>Bars Back</Label>
                   <Input
                     type="number"
                     min={0}
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.offsetBars as number) ?? 0}
                     onChange={(e) =>
                       handleDataChange('offsetBars', parseInt(e.target.value, 10) || 0)
                     }
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     0 = last CLOSED bar, 1 = one bar before that, ...
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="bar1"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -2123,9 +2120,9 @@ export function ConfigPanel() {
             {nodeType === 'expiry' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="NIFTY"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -2137,12 +2134,12 @@ export function ConfigPanel() {
                   fallback="NFO"
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Instrument Type</Label>
+                  <Label className={FIELD_LABEL}>Instrument Type</Label>
                   <Select
                     value={(nodeData.instrumenttype as string) || 'options'}
                     onValueChange={(v) => handleDataChange('instrumenttype', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2150,19 +2147,19 @@ export function ConfigPanel() {
                       <SelectItem value="futures">Futures</SelectItem>
                     </SelectContent>
                   </Select>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Futures and options have different expiry calendars
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="expiries"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">Use {`{{expiries.data[0]}}`}</p>
+                  <p className="text-xs text-text-2">Use {`{{expiries.data[0]}}`}</p>
                 </div>
               </>
             )}
@@ -2170,9 +2167,9 @@ export function ConfigPanel() {
             {nodeType === 'multiQuotes' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbols (comma separated)</Label>
+                  <Label className={FIELD_LABEL}>Symbols (comma separated)</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE,INFY,TCS"
                     value={(nodeData.symbols as string) || ''}
                     onChange={(e) => handleDataChange('symbols', e.target.value)}
@@ -2183,16 +2180,14 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="quotes"
                     value={(nodeData.outputVariable as string) || 'quotes'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Use {`{{quotes.results[0].data.ltp}}`}
-                  </p>
+                  <p className="text-xs text-text-2">Use {`{{quotes.results[0].data.ltp}}`}</p>
                 </div>
               </>
             )}
@@ -2200,9 +2195,9 @@ export function ConfigPanel() {
             {nodeType === 'symbol' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="NIFTY30DEC25FUT"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -2214,16 +2209,14 @@ export function ConfigPanel() {
                   fallback="NFO"
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="symbolInfo"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Use {`{{symbolInfo.data.lotsize}}`}
-                  </p>
+                  <p className="text-xs text-text-2">Use {`{{symbolInfo.data.lotsize}}`}</p>
                 </div>
               </>
             )}
@@ -2231,9 +2224,9 @@ export function ConfigPanel() {
             {nodeType === 'optionSymbol' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Underlying</Label>
+                  <Label className={FIELD_LABEL}>Underlying</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="NIFTY"
                     value={(nodeData.underlying as string) || ''}
                     onChange={(e) => handleDataChange('underlying', e.target.value)}
@@ -2245,9 +2238,9 @@ export function ConfigPanel() {
                   fallback="NSE_INDEX"
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Expiry Date</Label>
+                  <Label className={FIELD_LABEL}>Expiry Date</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="30DEC25"
                     value={(nodeData.expiryDate as string) || ''}
                     onChange={(e) => handleDataChange('expiryDate', e.target.value)}
@@ -2265,7 +2258,7 @@ export function ConfigPanel() {
                     value={(nodeData.offset as string) || 'ATM'}
                     onValueChange={(v) => handleDataChange('offset', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2278,7 +2271,7 @@ export function ConfigPanel() {
                   </Select>
                 </TemplatableField>
                 <div className="space-y-2">
-                  <Label className="text-xs">Option Type</Label>
+                  <Label className={FIELD_LABEL}>Option Type</Label>
                   <div className="grid grid-cols-2 gap-2">
                     {['CE', 'PE'].map((t) => (
                       <button
@@ -2286,12 +2279,9 @@ export function ConfigPanel() {
                         type="button"
                         onClick={() => handleDataChange('optionType', t)}
                         className={cn(
-                          'rounded-lg border py-2 text-sm font-semibold',
-                          nodeData.optionType === t
-                            ? t === 'CE'
-                              ? 'bg-green-500/20 border-green-500 text-green-600'
-                              : 'bg-red-500/20 border-red-500 text-red-600'
-                            : 'border-border bg-muted'
+                          'rounded-md border text-sm font-semibold xl:text-xs',
+                          FIELD_BUTTON,
+                          nodeData.optionType === t ? CHOICE_ON : CHOICE_OFF
                         )}
                       >
                         {t === 'CE' ? 'Call' : 'Put'}
@@ -2300,9 +2290,9 @@ export function ConfigPanel() {
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="optionSym"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -2314,26 +2304,26 @@ export function ConfigPanel() {
             {nodeType === 'calendar' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Date</Label>
+                  <Label className={FIELD_LABEL}>Date</Label>
                   <Input
                     type="date"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.date as string) || ''}
                     onChange={(e) => handleDataChange('date', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Leave blank for the current trading session date.
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="cal"
                     value={(nodeData.outputVariable as string) || 'cal'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     {`{{cal.is_new_week}}`}, {`{{cal.is_new_month}}`}, {`{{cal.is_new_quarter}}`},{' '}
                     {`{{cal.is_trading_day}}`}
                   </p>
@@ -2342,61 +2332,61 @@ export function ConfigPanel() {
             )}
             {nodeType === 'intervals' && (
               <div className="space-y-2">
-                <Label className="text-xs">Output Variable</Label>
+                <Label className={FIELD_LABEL}>Output Variable</Label>
                 <Input
-                  className="h-8"
+                  className={FIELD_INPUT}
                   placeholder="intervals"
                   value={(nodeData.outputVariable as string) || 'intervals'}
                   onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                 />
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-text-2">
                   Timeframes this broker supports. Use {`{{intervals.data.minutes}}`}
                 </p>
               </div>
             )}
             {nodeType === 'orderBook' && (
               <div className="space-y-2">
-                <Label className="text-xs">Output Variable</Label>
+                <Label className={FIELD_LABEL}>Output Variable</Label>
                 <Input
-                  className="h-8"
+                  className={FIELD_INPUT}
                   placeholder="orders"
                   value={(nodeData.outputVariable as string) || 'orders'}
                   onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                 />
-                <p className="text-[10px] text-muted-foreground">Use {`{{orders.data.orders}}`}</p>
+                <p className="text-xs text-text-2">Use {`{{orders.data.orders}}`}</p>
               </div>
             )}
             {nodeType === 'tradeBook' && (
               <div className="space-y-2">
-                <Label className="text-xs">Output Variable</Label>
+                <Label className={FIELD_LABEL}>Output Variable</Label>
                 <Input
-                  className="h-8"
+                  className={FIELD_INPUT}
                   placeholder="trades"
                   value={(nodeData.outputVariable as string) || 'trades'}
                   onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                 />
-                <p className="text-[10px] text-muted-foreground">Use {`{{trades.data}}`}</p>
+                <p className="text-xs text-text-2">Use {`{{trades.data}}`}</p>
               </div>
             )}
             {nodeType === 'positionBook' && (
               <div className="space-y-2">
-                <Label className="text-xs">Output Variable</Label>
+                <Label className={FIELD_LABEL}>Output Variable</Label>
                 <Input
-                  className="h-8"
+                  className={FIELD_INPUT}
                   placeholder="positions"
                   value={(nodeData.outputVariable as string) || 'positions'}
                   onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                 />
-                <p className="text-[10px] text-muted-foreground">Use {`{{positions.data}}`}</p>
+                <p className="text-xs text-text-2">Use {`{{positions.data}}`}</p>
               </div>
             )}
 
             {nodeType === 'syntheticFuture' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Underlying</Label>
+                  <Label className={FIELD_LABEL}>Underlying</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="NIFTY"
                     value={(nodeData.underlying as string) || ''}
                     onChange={(e) => handleDataChange('underlying', e.target.value)}
@@ -2408,23 +2398,23 @@ export function ConfigPanel() {
                   fallback="NSE_INDEX"
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Expiry Date</Label>
+                  <Label className={FIELD_LABEL}>Expiry Date</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="25NOV25"
                     value={(nodeData.expiryDate as string) || ''}
                     onChange={(e) => handleDataChange('expiryDate', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="synthFuture"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Use {`{{synthFuture.synthetic_future_price}}`}
                   </p>
                 </div>
@@ -2434,9 +2424,9 @@ export function ConfigPanel() {
             {nodeType === 'optionChain' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Underlying</Label>
+                  <Label className={FIELD_LABEL}>Underlying</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="NIFTY"
                     value={(nodeData.underlying as string) || ''}
                     onChange={(e) => handleDataChange('underlying', e.target.value)}
@@ -2448,19 +2438,19 @@ export function ConfigPanel() {
                   fallback="NSE_INDEX"
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Expiry Date</Label>
+                  <Label className={FIELD_LABEL}>Expiry Date</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="30DEC25"
                     value={(nodeData.expiryDate as string) || ''}
                     onChange={(e) => handleDataChange('expiryDate', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Strike Count</Label>
+                  <Label className={FIELD_LABEL}>Strike Count</Label>
                   <Input
                     type="number"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="10 (empty=full)"
                     value={(nodeData.strikeCount as number) || ''}
                     onChange={(e) =>
@@ -2469,14 +2459,14 @@ export function ConfigPanel() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="chain"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">Use {`{{chain.atm_strike}}`}</p>
+                  <p className="text-xs text-text-2">Use {`{{chain.atm_strike}}`}</p>
                 </div>
               </>
             )}
@@ -2484,22 +2474,22 @@ export function ConfigPanel() {
             {nodeType === 'holidays' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Year</Label>
+                  <Label className={FIELD_LABEL}>Year</Label>
                   <Input
                     type="number"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder={String(new Date().getFullYear())}
                     value={(nodeData.year as number) || ''}
                     onChange={(e) =>
                       handleDataChange('year', parseInt(e.target.value, 10) || undefined)
                     }
                   />
-                  <p className="text-[10px] text-muted-foreground">Empty = current year</p>
+                  <p className="text-xs text-text-2">Empty = current year</p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="holidays"
                     value={(nodeData.outputVariable as string) || 'holidays'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -2511,19 +2501,19 @@ export function ConfigPanel() {
             {nodeType === 'timings' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Date</Label>
+                  <Label className={FIELD_LABEL}>Date</Label>
                   <Input
                     type="date"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.date as string) || ''}
                     onChange={(e) => handleDataChange('date', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">Empty = today</p>
+                  <p className="text-xs text-text-2">Empty = today</p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="timings"
                     value={(nodeData.outputVariable as string) || 'timings'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -2534,30 +2524,26 @@ export function ConfigPanel() {
 
             {nodeType === 'holdings' && (
               <div className="space-y-2">
-                <Label className="text-xs">Output Variable</Label>
+                <Label className={FIELD_LABEL}>Output Variable</Label>
                 <Input
-                  className="h-8"
+                  className={FIELD_INPUT}
                   placeholder="holdings"
                   value={(nodeData.outputVariable as string) || 'holdings'}
                   onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                 />
-                <p className="text-[10px] text-muted-foreground">
-                  Use {`{{holdings.data[0].symbol}}`}
-                </p>
+                <p className="text-xs text-text-2">Use {`{{holdings.data[0].symbol}}`}</p>
               </div>
             )}
             {nodeType === 'funds' && (
               <div className="space-y-2">
-                <Label className="text-xs">Output Variable</Label>
+                <Label className={FIELD_LABEL}>Output Variable</Label>
                 <Input
-                  className="h-8"
+                  className={FIELD_INPUT}
                   placeholder="funds"
                   value={(nodeData.outputVariable as string) || 'funds'}
                   onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                 />
-                <p className="text-[10px] text-muted-foreground">
-                  Use {`{{funds.data.availablecash}}`}
-                </p>
+                <p className="text-xs text-text-2">Use {`{{funds.data.availablecash}}`}</p>
               </div>
             )}
 
@@ -2568,9 +2554,9 @@ export function ConfigPanel() {
                   onChange={(raw) => handleDataChange('positionsJson', raw)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="marginResult"
                     value={(nodeData.outputVariable as string) || 'marginResult'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -2583,9 +2569,9 @@ export function ConfigPanel() {
             {nodeType === 'subscribeLtp' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -2596,14 +2582,14 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="ltp"
                     value={(nodeData.outputVariable as string) || 'ltp'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">Real-time: {`{{ltp}}`}</p>
+                  <p className="text-xs text-text-2">Real-time: {`{{ltp}}`}</p>
                 </div>
               </>
             )}
@@ -2611,9 +2597,9 @@ export function ConfigPanel() {
             {nodeType === 'subscribeQuote' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -2624,14 +2610,14 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="quote"
                     value={(nodeData.outputVariable as string) || 'quote'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Use {`{{quote.ltp}}`}, {`{{quote.open}}`}
                   </p>
                 </div>
@@ -2641,9 +2627,9 @@ export function ConfigPanel() {
             {nodeType === 'subscribeDepth' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -2654,16 +2640,14 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="depth"
                     value={(nodeData.outputVariable as string) || 'depth'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Use {`{{depth.bids[0].price}}`}
-                  </p>
+                  <p className="text-xs text-text-2">Use {`{{depth.bids[0].price}}`}</p>
                 </div>
               </>
             )}
@@ -2671,12 +2655,12 @@ export function ConfigPanel() {
             {nodeType === 'unsubscribe' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Stream Type</Label>
+                  <Label className={FIELD_LABEL}>Stream Type</Label>
                   <Select
                     value={(nodeData.streamType as string) || 'all'}
                     onValueChange={(v) => handleDataChange('streamType', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2688,9 +2672,9 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Empty = all symbols"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -2706,12 +2690,12 @@ export function ConfigPanel() {
             {/* ===== UTILITY NODES ===== */}
             {nodeType === 'delay' && (
               <div className="space-y-2">
-                <Label className="text-xs">Wait Duration</Label>
+                <Label className={FIELD_LABEL}>Wait Duration</Label>
                 <div className="flex gap-2">
                   <Input
                     type="number"
                     min={1}
-                    className="h-8 flex-1"
+                    className={cn(FIELD_INPUT, 'flex-1')}
                     value={(nodeData.delayValue as number) || 1}
                     onChange={(e) =>
                       handleDataChange('delayValue', parseInt(e.target.value, 10) || 1)
@@ -2721,7 +2705,7 @@ export function ConfigPanel() {
                     value={(nodeData.delayUnit as string) || 'seconds'}
                     onValueChange={(v) => handleDataChange('delayUnit', v)}
                   >
-                    <SelectTrigger className="h-8 w-28">
+                    <SelectTrigger className={cn(FIELD_SELECT, 'w-28')}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2737,21 +2721,19 @@ export function ConfigPanel() {
             {nodeType === 'waitUntil' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Target Time</Label>
+                  <Label className={FIELD_LABEL}>Target Time</Label>
                   <Input
                     type="time"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.targetTime as string) || '09:30'}
                     onChange={(e) => handleDataChange('targetTime', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Workflow pauses until this time
-                  </p>
+                  <p className="text-xs text-text-2">Workflow pauses until this time</p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Label</Label>
+                  <Label className={FIELD_LABEL}>Label</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Wait for Entry"
                     value={(nodeData.label as string) || ''}
                     onChange={(e) => handleDataChange('label', e.target.value)}
@@ -2763,12 +2745,12 @@ export function ConfigPanel() {
             {nodeType === 'log' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Log Level</Label>
+                  <Label className={FIELD_LABEL}>Log Level</Label>
                   <Select
                     value={(nodeData.level as string) || 'info'}
                     onValueChange={(v) => handleDataChange('level', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2781,7 +2763,7 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Message</Label>
+                  <Label className={FIELD_LABEL}>Message</Label>
                   <Textarea
                     className="min-h-[80px]"
                     placeholder="Log message with {{variables}}"
@@ -2795,7 +2777,7 @@ export function ConfigPanel() {
             {nodeType === 'telegramAlert' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Message</Label>
+                  <Label className={FIELD_LABEL}>Message</Label>
                   <Textarea
                     className="min-h-[80px]"
                     placeholder="Order placed for {{orderResult.symbol}}"
@@ -2803,8 +2785,8 @@ export function ConfigPanel() {
                     onChange={(e) => handleDataChange('message', e.target.value)}
                   />
                 </div>
-                <div className="rounded-lg border bg-muted/30 p-2">
-                  <p className="text-[10px] text-muted-foreground">
+                <div className="bg-raised rounded-md p-2">
+                  <p className="text-xs text-text-2">
                     Telegram delivery uses the account linked to the workflow owner's API key.
                   </p>
                 </div>
@@ -2814,16 +2796,16 @@ export function ConfigPanel() {
             {nodeType === 'whatsappAlert' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">To (optional)</Label>
+                  <Label className={FIELD_LABEL}>To (optional)</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="919876543210 - blank sends to yourself"
                     value={(nodeData.to as string) || ''}
                     onChange={(e) => handleDataChange('to', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Message</Label>
+                  <Label className={FIELD_LABEL}>Message</Label>
                   <Textarea
                     className="min-h-[80px]"
                     placeholder="Order placed for {{orderResult.symbol}}"
@@ -2831,14 +2813,39 @@ export function ConfigPanel() {
                     onChange={(e) => handleDataChange('message', e.target.value)}
                   />
                 </div>
-                <div className="rounded-lg border bg-muted/30 p-2">
-                  <p className="text-[10px] font-medium mb-1">Variables:</p>
-                  <p className="text-[9px] font-mono text-muted-foreground">
+                <div className="bg-raised rounded-md p-2">
+                  <p className="text-xs font-medium mb-1">Variables:</p>
+                  <p className="text-xs font-mono text-text-2">
                     {`{{orderResult.orderid}}`}, {`{{quote.ltp}}`}, {`{{timestamp}}`}
                   </p>
                 </div>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-text-2">
                   Requires the WhatsApp bot to be paired from the /whatsapp page first.
+                </p>
+              </>
+            )}
+
+            {(nodeType === 'slackAlert' || nodeType === 'discordAlert') && (
+              <>
+                <div className="space-y-2">
+                  <Label className={FIELD_LABEL}>Message</Label>
+                  <Textarea
+                    className="min-h-[80px]"
+                    placeholder="Order placed for {{orderResult.symbol}}"
+                    value={(nodeData.message as string) || ''}
+                    onChange={(e) => handleDataChange('message', e.target.value)}
+                  />
+                </div>
+                <div className="bg-raised rounded-md p-2">
+                  <p className="text-xs font-medium mb-1">Variables:</p>
+                  <p className="text-xs font-mono text-text-2">
+                    {`{{orderResult.orderid}}`}, {`{{quote.ltp}}`}, {`{{timestamp}}`}
+                  </p>
+                </div>
+                <p className="text-xs text-text-2">
+                  {nodeType === 'slackAlert'
+                    ? 'Posts to the webhook saved on the Slack page. Slack must be turned on from the Alerts page. Messages over 4000 characters are shortened.'
+                    : 'Posts to the webhook saved on the Discord page. Discord must be turned on from the Alerts page. Messages over 2000 characters are shortened.'}
                 </p>
               </>
             )}
@@ -2846,24 +2853,24 @@ export function ConfigPanel() {
             {nodeType === 'variable' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Variable Name</Label>
+                  <Label className={FIELD_LABEL}>Variable Name</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="myLTP"
                     value={(nodeData.variableName as string) || ''}
                     onChange={(e) => handleDataChange('variableName', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-text-2">
                     Use: {`{{${(nodeData.variableName as string) || 'varName'}}}`}
                   </p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Operation</Label>
+                  <Label className={FIELD_LABEL}>Operation</Label>
                   <Select
                     value={(nodeData.operation as string) || 'set'}
                     onValueChange={(v) => handleDataChange('operation', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2879,7 +2886,7 @@ export function ConfigPanel() {
                   nodeData.operation as string
                 ) && (
                   <div className="space-y-2">
-                    <Label className="text-xs">
+                    <Label className={FIELD_LABEL}>
                       {nodeData.operation === 'parse_json' ? 'JSON String' : 'Value'}
                     </Label>
                     {nodeData.operation === 'parse_json' ? (
@@ -2891,7 +2898,7 @@ export function ConfigPanel() {
                       />
                     ) : (
                       <Input
-                        className="h-8"
+                        className={FIELD_INPUT}
                         placeholder="Value or {{variable}}"
                         value={String(nodeData.value || '')}
                         onChange={(e) => handleDataChange('value', e.target.value)}
@@ -2901,9 +2908,9 @@ export function ConfigPanel() {
                 )}
                 {['get', 'stringify'].includes(nodeData.operation as string) && (
                   <div className="space-y-2">
-                    <Label className="text-xs">Source Variable</Label>
+                    <Label className={FIELD_LABEL}>Source Variable</Label>
                     <Input
-                      className="h-8"
+                      className={FIELD_INPUT}
                       placeholder="quoteData"
                       value={(nodeData.sourceVariable as string) || ''}
                       onChange={(e) => handleDataChange('sourceVariable', e.target.value)}
@@ -2912,9 +2919,9 @@ export function ConfigPanel() {
                 )}
                 {nodeData.operation === 'get' && (
                   <div className="space-y-2">
-                    <Label className="text-xs">JSON Path</Label>
+                    <Label className={FIELD_LABEL}>JSON Path</Label>
                     <Input
-                      className="h-8"
+                      className={FIELD_INPUT}
                       placeholder="data.ltp"
                       value={(nodeData.jsonPath as string) || ''}
                       onChange={(e) => handleDataChange('jsonPath', e.target.value)}
@@ -2927,21 +2934,19 @@ export function ConfigPanel() {
             {nodeType === 'mathExpression' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Expression</Label>
+                  <Label className={FIELD_LABEL}>Expression</Label>
                   <Textarea
                     className="min-h-[80px] font-mono"
                     placeholder="({{ltp}} * {{lotSize}}) + {{brokerage}}"
                     value={(nodeData.expression as string) || ''}
                     onChange={(e) => handleDataChange('expression', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Supports: +, -, *, /, %, ** (power)
-                  </p>
+                  <p className="text-xs text-text-2">Supports: +, -, *, /, %, ** (power)</p>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="result"
                     value={(nodeData.outputVariable as string) || 'result'}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
@@ -2953,7 +2958,7 @@ export function ConfigPanel() {
             {nodeType === 'httpRequest' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Method</Label>
+                  <Label className={FIELD_LABEL}>Method</Label>
                   <div className="grid grid-cols-5 gap-1">
                     {HTTP_METHODS.map((m) => (
                       <button
@@ -2961,10 +2966,9 @@ export function ConfigPanel() {
                         type="button"
                         onClick={() => handleDataChange('method', m.value)}
                         className={cn(
-                          'rounded-md border py-1.5 text-[10px] font-bold',
-                          nodeData.method === m.value
-                            ? 'bg-primary text-primary-foreground'
-                            : 'border-border bg-muted'
+                          'rounded-md border text-xs font-bold',
+                          FIELD_BUTTON,
+                          nodeData.method === m.value ? CHOICE_ON : CHOICE_OFF
                         )}
                       >
                         {m.label}
@@ -2973,16 +2977,16 @@ export function ConfigPanel() {
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">URL</Label>
+                  <Label className={FIELD_LABEL}>URL</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="https://api.example.com"
                     value={(nodeData.url as string) || ''}
                     onChange={(e) => handleDataChange('url', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Headers (JSON)</Label>
+                  <Label className={FIELD_LABEL}>Headers (JSON)</Label>
                   <Textarea
                     className="min-h-[60px] font-mono text-xs"
                     placeholder='{"Authorization": "Bearer {{token}}"}'
@@ -2992,7 +2996,7 @@ export function ConfigPanel() {
                 </div>
                 {['POST', 'PUT', 'PATCH'].includes((nodeData.method as string) || 'GET') && (
                   <div className="space-y-2">
-                    <Label className="text-xs">Body (JSON)</Label>
+                    <Label className={FIELD_LABEL}>Body (JSON)</Label>
                     <Textarea
                       className="min-h-[80px] font-mono text-xs"
                       placeholder='{"symbol": "{{webhook.symbol}}"}'
@@ -3002,12 +3006,12 @@ export function ConfigPanel() {
                   </div>
                 )}
                 <div className="space-y-2">
-                  <Label className="text-xs">Timeout (ms)</Label>
+                  <Label className={FIELD_LABEL}>Timeout (ms)</Label>
                   <Input
                     type="number"
                     min={1000}
                     max={60000}
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.timeout as number) || 30000}
                     onChange={(e) =>
                       handleDataChange('timeout', parseInt(e.target.value, 10) || 30000)
@@ -3015,14 +3019,14 @@ export function ConfigPanel() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Output Variable</Label>
+                  <Label className={FIELD_LABEL}>Output Variable</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="apiResponse"
                     value={(nodeData.outputVariable as string) || ''}
                     onChange={(e) => handleDataChange('outputVariable', e.target.value)}
                   />
-                  <p className="text-[10px] text-muted-foreground">Use {`{{apiResponse.data}}`}</p>
+                  <p className="text-xs text-text-2">Use {`{{apiResponse.data}}`}</p>
                 </div>
               </>
             )}
@@ -3031,27 +3035,27 @@ export function ConfigPanel() {
             {nodeType === 'timeWindow' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Start Time</Label>
+                  <Label className={FIELD_LABEL}>Start Time</Label>
                   <Input
                     type="time"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.startTime as string) || '09:15'}
                     onChange={(e) => handleDataChange('startTime', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">End Time</Label>
+                  <Label className={FIELD_LABEL}>End Time</Label>
                   <Input
                     type="time"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.endTime as string) || '15:30'}
                     onChange={(e) => handleDataChange('endTime', e.target.value)}
                   />
                 </div>
-                <div className="flex items-center justify-between rounded-lg border p-3">
+                <div className="border-line flex items-center justify-between rounded-md border p-3">
                   <div>
-                    <Label className="text-xs">Invert Condition</Label>
-                    <p className="text-[10px] text-muted-foreground">Trigger outside window</p>
+                    <Label>Invert Condition</Label>
+                    <p className="text-xs text-text-2">Trigger outside window</p>
                   </div>
                   <Switch
                     checked={(nodeData.invertCondition as boolean) || false}
@@ -3064,7 +3068,7 @@ export function ConfigPanel() {
             {nodeType === 'timeCondition' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Condition Type</Label>
+                  <Label className={FIELD_LABEL}>Condition Type</Label>
                   <div className="grid grid-cols-3 gap-2">
                     {CONDITION_TYPES.map((t) => (
                       <button
@@ -3072,14 +3076,9 @@ export function ConfigPanel() {
                         type="button"
                         onClick={() => handleDataChange('conditionType', t.value)}
                         className={cn(
-                          'rounded-lg border py-2 text-sm font-semibold',
-                          nodeData.conditionType === t.value
-                            ? t.value === 'entry'
-                              ? 'bg-green-500/20 border-green-500 text-green-600'
-                              : t.value === 'exit'
-                                ? 'bg-red-500/20 border-red-500 text-red-600'
-                                : 'bg-primary text-primary-foreground'
-                            : 'border-border bg-muted'
+                          'rounded-md border text-sm font-semibold xl:text-xs',
+                          FIELD_BUTTON,
+                          nodeData.conditionType === t.value ? CHOICE_ON : CHOICE_OFF
                         )}
                       >
                         {t.label}
@@ -3088,12 +3087,12 @@ export function ConfigPanel() {
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Operator</Label>
+                  <Label className={FIELD_LABEL}>Operator</Label>
                   <Select
                     value={(nodeData.operator as string) || '>='}
                     onValueChange={(v) => handleDataChange('operator', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3106,18 +3105,18 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Target Time</Label>
+                  <Label className={FIELD_LABEL}>Target Time</Label>
                   <Input
                     type="time"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.targetTime as string) || '09:30'}
                     onChange={(e) => handleDataChange('targetTime', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Label</Label>
+                  <Label className={FIELD_LABEL}>Label</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Market Open Entry"
                     value={(nodeData.label as string) || ''}
                     onChange={(e) => handleDataChange('label', e.target.value)}
@@ -3129,9 +3128,9 @@ export function ConfigPanel() {
             {nodeType === 'priceCondition' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -3142,12 +3141,12 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('exchange', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Field</Label>
+                  <Label className={FIELD_LABEL}>Field</Label>
                   <Select
                     value={(nodeData.field as string) || 'ltp'}
                     onValueChange={(v) => handleDataChange('field', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3161,12 +3160,12 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Operator</Label>
+                  <Label className={FIELD_LABEL}>Operator</Label>
                   <Select
                     value={(nodeData.operator as string) || '>'}
                     onValueChange={(v) => handleDataChange('operator', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3180,11 +3179,11 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Value</Label>
+                  <Label className={FIELD_LABEL}>Value</Label>
                   <Input
                     type="number"
                     step="0.05"
-                    className="h-8"
+                    className={FIELD_INPUT}
                     value={(nodeData.value as number) || ''}
                     onChange={(e) => handleDataChange('value', parseFloat(e.target.value) || 0)}
                   />
@@ -3195,21 +3194,21 @@ export function ConfigPanel() {
             {nodeType === 'varCondition' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Left Value</Label>
+                  <Label className={FIELD_LABEL}>Left Value</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="{{rsi1.latest.value}}"
                     value={(nodeData.leftValue as string) || ''}
                     onChange={(e) => handleDataChange('leftValue', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Operator</Label>
+                  <Label className={FIELD_LABEL}>Operator</Label>
                   <Select
                     value={(nodeData.operator as string) || '>'}
                     onValueChange={(v) => handleDataChange('operator', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3223,15 +3222,15 @@ export function ConfigPanel() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Right Value</Label>
+                  <Label className={FIELD_LABEL}>Right Value</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="30 or {{pdhpdl.pdh}}"
                     value={(nodeData.rightValue as string) || ''}
                     onChange={(e) => handleDataChange('rightValue', e.target.value)}
                   />
                 </div>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-xs text-text-2">
                   Compares any two values after {'{{...}}'} interpolation - an indicator output, a
                   prior-period level, a workflow variable, or a literal number.
                 </p>
@@ -3241,9 +3240,9 @@ export function ConfigPanel() {
             {nodeType === 'positionCheck' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Symbol</Label>
+                  <Label className={FIELD_LABEL}>Symbol</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="RELIANCE"
                     value={(nodeData.symbol as string) || ''}
                     onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -3258,12 +3257,12 @@ export function ConfigPanel() {
                   onChange={(v) => handleDataChange('product', v)}
                 />
                 <div className="space-y-2">
-                  <Label className="text-xs">Condition</Label>
+                  <Label className={FIELD_LABEL}>Condition</Label>
                   <Select
                     value={(nodeData.condition as string) || 'exists'}
                     onValueChange={(v) => handleDataChange('condition', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3280,10 +3279,10 @@ export function ConfigPanel() {
                   nodeData.condition as string
                 ) && (
                   <div className="space-y-2">
-                    <Label className="text-xs">Threshold</Label>
+                    <Label className={FIELD_LABEL}>Threshold</Label>
                     <Input
                       type="number"
-                      className="h-8"
+                      className={FIELD_INPUT}
                       value={(nodeData.threshold as number) || ''}
                       onChange={(e) =>
                         handleDataChange('threshold', parseFloat(e.target.value) || 0)
@@ -3296,30 +3295,30 @@ export function ConfigPanel() {
 
             {nodeType === 'fundCheck' && (
               <div className="space-y-2">
-                <Label className="text-xs">Minimum Available Funds</Label>
+                <Label className={FIELD_LABEL}>Minimum Available Funds</Label>
                 <Input
                   type="number"
                   min={0}
-                  className="h-8"
+                  className={FIELD_INPUT}
                   placeholder="10000"
                   value={(nodeData.minAvailable as number) || ''}
                   onChange={(e) =>
                     handleDataChange('minAvailable', parseFloat(e.target.value) || 0)
                   }
                 />
-                <p className="text-[10px] text-muted-foreground">Checks if margin is above this</p>
+                <p className="text-xs text-text-2">Checks if margin is above this</p>
               </div>
             )}
 
             {nodeType === 'andGate' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Number of Inputs</Label>
+                  <Label className={FIELD_LABEL}>Number of Inputs</Label>
                   <Select
                     value={String((nodeData.inputCount as number) || 2)}
                     onValueChange={(v) => handleDataChange('inputCount', parseInt(v, 10))}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3330,9 +3329,9 @@ export function ConfigPanel() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="rounded-lg bg-muted/50 p-3 text-xs">
+                <div className="bg-raised rounded-md p-3 text-xs">
                   <p className="font-medium mb-1">AND Gate</p>
-                  <p className="text-muted-foreground">Yes only if ALL conditions true</p>
+                  <p className="text-text-2">Yes only if ALL conditions true</p>
                 </div>
               </>
             )}
@@ -3340,12 +3339,12 @@ export function ConfigPanel() {
             {nodeType === 'orGate' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Number of Inputs</Label>
+                  <Label className={FIELD_LABEL}>Number of Inputs</Label>
                   <Select
                     value={String((nodeData.inputCount as number) || 2)}
                     onValueChange={(v) => handleDataChange('inputCount', parseInt(v, 10))}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3356,17 +3355,17 @@ export function ConfigPanel() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="rounded-lg bg-muted/50 p-3 text-xs">
+                <div className="bg-raised rounded-md p-3 text-xs">
                   <p className="font-medium mb-1">OR Gate</p>
-                  <p className="text-muted-foreground">Yes if ANY condition true</p>
+                  <p className="text-text-2">Yes if ANY condition true</p>
                 </div>
               </>
             )}
 
             {nodeType === 'notGate' && (
-              <div className="rounded-lg bg-muted/50 p-3 text-xs">
+              <div className="bg-raised rounded-md p-3 text-xs">
                 <p className="font-medium mb-1">NOT Gate</p>
-                <p className="text-muted-foreground">
+                <p className="text-text-2">
                   Inverts the condition. True becomes False, False becomes True.
                 </p>
               </div>
@@ -3375,21 +3374,21 @@ export function ConfigPanel() {
             {nodeType === 'group' && (
               <>
                 <div className="space-y-2">
-                  <Label className="text-xs">Group Name</Label>
+                  <Label className={FIELD_LABEL}>Group Name</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Entry Logic"
                     value={(nodeData.label as string) || ''}
                     onChange={(e) => handleDataChange('label', e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Color</Label>
+                  <Label className={FIELD_LABEL}>Color</Label>
                   <Select
                     value={(nodeData.color as string) || 'default'}
                     onValueChange={(v) => handleDataChange('color', v)}
                   >
-                    <SelectTrigger className="h-8">
+                    <SelectTrigger className={FIELD_SELECT}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3409,23 +3408,21 @@ export function ConfigPanel() {
             {!NODE_TITLES[nodeType] && (
               <>
                 {nodeInfo && (
-                  <div className="rounded-lg border bg-muted/30 p-3">
+                  <div className="bg-raised rounded-md p-3">
                     <div className="flex items-start gap-2">
-                      <Info className="h-4 w-4 text-muted-foreground mt-0.5" />
+                      <Info className="h-4 w-4 text-text-2 mt-0.5" />
                       <div>
                         <p className="text-xs font-medium">{nodeInfo.label}</p>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          {nodeInfo.description}
-                        </p>
+                        <p className="text-xs text-text-2 mt-0.5">{nodeInfo.description}</p>
                       </div>
                     </div>
                   </div>
                 )}
                 <Separator />
                 <div className="space-y-2">
-                  <Label className="text-xs">Node Label</Label>
+                  <Label className={FIELD_LABEL}>Node Label</Label>
                   <Input
-                    className="h-8"
+                    className={FIELD_INPUT}
                     placeholder="Enter label..."
                     value={(nodeData.label as string) || ''}
                     onChange={(e) => handleDataChange('label', e.target.value)}
@@ -3436,8 +3433,8 @@ export function ConfigPanel() {
 
             <Separator />
             <div className="space-y-2">
-              <Label className="text-xs text-muted-foreground">Node ID</Label>
-              <code className="block text-[10px] bg-muted px-2 py-1 rounded font-mono">
+              <Label className={FIELD_LABEL}>Node ID</Label>
+              <code className="bg-raised block rounded-sm px-2 py-1 font-mono text-xs">
                 {selectedNode.id}
               </code>
             </div>

@@ -1,0 +1,25 @@
+{
+ "suite": "login-performance",
+ "recorded": "2026-12-09",
+ "machine": "windows-88a1605f1a",
+ "python": "3.14.0",
+ "commit": "ab2dffd4d",
+ "reason": "First baseline of the login suites on the reference machine: 29 of 42 login cases pass, 13 known failures; login-performance sign-in, key and session costs.",
+ "cases": {
+  "password-sign-in-cost": true,
+  "wrong-api-key-cost": true,
+  "api-key-hit-cost": true,
+  "session-check-cost": true
+ },
+ "measurements": {
+  "api-key-hit-cost.ping_ms.p50": 1.9906,
+  "api-key-hit-cost.ping_ms.p95": 4.9983,
+  "outside_connections_refused": 0.0,
+  "password-sign-in-cost.sign_in_ms.p50": 57.6498,
+  "password-sign-in-cost.sign_in_ms.p95": 112.0402,
+  "session-check-cost.session_status_ms.p50": 2.5119,
+  "session-check-cost.session_status_ms.p95": 4.2031,
+  "wrong-api-key-cost.wrong_key_ms_1_rows.p50": 62.5414,
+  "wrong-api-key-cost.wrong_key_ms_1_rows.p95": 78.617
+ }
+}

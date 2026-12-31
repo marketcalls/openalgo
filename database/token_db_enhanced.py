@@ -51,8 +51,8 @@ def extract_underlying_from_symbol(symbol: str, exchange: str) -> str | None:
         [BaseSymbol][DDMMMYY][Strike][CE/PE]  e.g. NIFTY28MAR2420800CE  → NIFTY
         [BaseSymbol][DDMMMYY]FUT              e.g. BTC28FEB25FUT         → BTC
       Underlying = leading alpha characters before the first digit.
-    - CRYPTO perpetuals: BTCUSDT / ETHUSDT
-      Underlying = strip trailing USDT or USD quote-currency suffix.
+    - CRYPTO perpetuals: BTCUSDFUT / ETHUSDFUT
+      Underlying = strip the FUT marker, then the USDT or USD quote-currency suffix.
 
     Args:
         symbol: OpenAlgo formatted symbol
@@ -71,9 +71,12 @@ def extract_underlying_from_symbol(symbol: str, exchange: str) -> str | None:
         m = _CRYPTO_UNDERLYING_PATTERN.match(upper)
         if m:
             return m.group(1)
-        # Perpetual canonical: BTCUSD.P / BTC_INR.P — strip .P then quote-currency suffix
-        if upper.endswith(".P"):
-            upper = upper[:-2]
+        # Perpetual: BTCUSDFUT, or the TradingView form BTCUSD.P. Strip the
+        # marker, then the quote-currency suffix.
+        for perpetual_marker in ("FUT", ".P"):
+            if upper.endswith(perpetual_marker):
+                upper = upper[: -len(perpetual_marker)]
+                break
         for suffix in ("USDT", "USD", "_INR", "INR"):
             if upper.endswith(suffix) and len(upper) > len(suffix):
                 return upper[: -len(suffix)]
@@ -1080,6 +1083,10 @@ def get_symbol_info_dbquery(symbol: str, exchange: str) -> SymbolData | None:
                 lotsize=sym_token.lotsize,
                 instrumenttype=sym_token.instrumenttype,
                 tick_size=sym_token.tick_size,
+                # As the cached path carries it. Left out, a crypto contract
+                # looked up before the cache loads reads as a multiplier of 1,
+                # and its value, P&L and charges come out 1000 times too large.
+                contract_value=getattr(sym_token, "contract_value", None),
             )
         else:
             return None

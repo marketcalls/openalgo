@@ -34,7 +34,6 @@
  * Rewording them here would lose the part that says what to do.
  */
 
-import { Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   clearSettings,
@@ -47,10 +46,12 @@ import {
   startStrategy,
   strategyPositions,
 } from '@/api/openscriptRunner'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { type InputDeclaration, inputsOf, settingsFromForm } from '@/lib/trading/backtestInputs'
 import { deploymentsOf, matches } from '@/lib/trading/deployments'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { compileSource, kindOf, listScripts, readScript } from '@/lib/trading/openscriptFiles'
 import { type PositionSummary, summaryOf } from '@/lib/trading/strategyPosition'
 import { quantityNote, quantityOf } from '@/lib/trading/strategyQuantity'
@@ -59,8 +60,19 @@ import { useThemeStore } from '@/stores/themeStore'
 import { ConfirmStop } from './ConfirmStop'
 import { InstrumentPicker } from './InstrumentPicker'
 import { PANEL_HEADER, PanelShell } from './panelShell'
+import {
+  FIELD_SM,
+  HELP,
+  MICRO,
+  NOTE,
+  panelButton,
+  RULE,
+  TITLE,
+  TITLED_WHEN_DISABLED,
+} from './panels/panelStyles'
 import { StrategyBooks } from './StrategyBooks'
 import { StrategyInputs } from './StrategyInputs'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 interface Props {
   /** The chart, for filling new settings from what the trader is looking at. */
@@ -131,15 +143,11 @@ function Holding({
   isLive: boolean
 }) {
   if (summary === undefined) {
-    return <div className="text-[10px] text-muted-foreground">Reading what it holds...</div>
+    return <div className={NOTE}>Reading what it holds...</div>
   }
   if (summary === null) {
     // Said rather than left blank. A silent row is read as flat.
-    return (
-      <div className="text-[10px] text-muted-foreground">
-        What this is holding could not be read just now.
-      </div>
-    )
+    return <div className={NOTE}>What this is holding could not be read just now.</div>
   }
 
   const { positions, profit, profitIsPlatforms } = summary
@@ -147,13 +155,13 @@ function Holding({
   return (
     <div className="flex flex-col gap-0.5">
       {positions.length === 0 ? (
-        <div className="flex items-baseline gap-1.5 text-[10px]">
-          <span className="text-muted-foreground">Flat</span>
+        <div className="flex items-baseline gap-1.5 text-xs">
+          <span className="text-text-2">Flat</span>
           {profit !== null && profit !== 0 && (
             <span
               className={cn(
                 'ml-auto font-mono tabular-nums',
-                profit >= 0 ? 'text-emerald-500' : 'text-destructive'
+                profit >= 0 ? 'text-profit' : 'text-loss'
               )}
             >
               {money(profit)}
@@ -171,19 +179,19 @@ function Holding({
           return (
             <div
               key={`${one.symbol}-${one.exchange}`}
-              className="flex items-baseline gap-1.5 font-mono text-[10px] tabular-nums"
+              className="flex items-baseline gap-1.5 font-mono text-xs tabular-nums"
             >
-              <span className={one.side === 'short' ? 'text-destructive' : 'text-emerald-500'}>
+              {/* Long and short are sides, so they wear the buy and sell
+                  colours; profit and loss are kept for the figure. */}
+              <span className={one.side === 'short' ? 'text-sell' : 'text-buy'}>
                 {one.side === 'short' ? 'SHORT' : 'LONG'} {one.quantity}
               </span>
-              <span className="truncate text-muted-foreground">{one.symbol}</span>
+              <span className="truncate text-text-2">{one.symbol}</span>
               {one.averagePrice !== null && (
-                <span className="text-muted-foreground">@{one.averagePrice.toFixed(2)}</span>
+                <span className="text-text-3">@{one.averagePrice.toFixed(2)}</span>
               )}
               {profit !== null && (
-                <span
-                  className={cn('ml-auto', profit >= 0 ? 'text-emerald-500' : 'text-destructive')}
-                >
+                <span className={cn('ml-auto', profit >= 0 ? 'text-profit' : 'text-loss')}>
                   {money(profit)}
                 </span>
               )}
@@ -193,16 +201,14 @@ function Holding({
       )}
 
       {profitIsPlatforms && positions.length === 0 && profit !== null && profit !== 0 && (
-        <span className="text-[9px] leading-tight text-muted-foreground">
-          Taken on positions this strategy has already closed today.
-        </span>
+        <span className={NOTE}>Taken on positions this strategy has already closed today.</span>
       )}
 
       {/* **Said when it is not live, not when it is.** A figure that is moving
           needs no label; one that has stopped looks exactly the same and is the
           one a trader would act on believing it current. */}
       {positions.length > 0 && !isLive && (
-        <span className="text-[9px] leading-tight text-muted-foreground">
+        <span className={NOTE}>
           Not marked to a live price just now: this is what the platform last said, and it moves
           again when prices arrive.
         </span>
@@ -263,9 +269,9 @@ function DeploymentForm({
         note="A box left empty uses the script's own default. A running strategy reads these when it starts, so stop it and start it again to apply a change."
       />
 
-      {sizeNote && <p className="text-[10px] leading-relaxed text-muted-foreground">{sizeNote}</p>}
+      {sizeNote && <p className={HELP}>{sizeNote}</p>}
 
-      <p className="text-[10px] leading-relaxed text-muted-foreground">
+      <p className={NOTE}>
         The instrument and the interval are part of what this deployment is. Changing either one
         makes a second deployment rather than moving this one, so the strategy you are already
         running is left exactly where it is.
@@ -274,26 +280,18 @@ function DeploymentForm({
       <div className="flex gap-1.5">
         <button
           type="button"
-          className="h-7 flex-1 rounded border border-border text-[11px] hover:bg-accent disabled:opacity-50"
+          className={panelButton('default', 'sm', cn('flex-1', TITLED_WHEN_DISABLED))}
           disabled={busy || !ready}
           title={ready ? undefined : 'An instrument, an exchange and an interval are needed'}
           onClick={onSave}
         >
           {saveLabel}
         </button>
-        <button
-          type="button"
-          className="h-7 rounded border border-border px-2 text-[11px] hover:bg-accent"
-          onClick={onCancel}
-        >
+        <button type="button" className={panelButton('outline')} onClick={onCancel}>
           Cancel
         </button>
         {onRemove && (
-          <button
-            type="button"
-            className="h-7 rounded border border-border px-2 text-[11px] text-muted-foreground hover:border-destructive/50 hover:text-destructive"
-            onClick={onRemove}
-          >
+          <button type="button" className={panelButton('danger-outline')} onClick={onRemove}>
             Remove
           </button>
         )}
@@ -597,15 +595,12 @@ export function StrategiesPanel({ getChartContext }: Props) {
       defaultWidth={400}
       minWidth={320}
     >
-      <div className={PANEL_HEADER}>
-        <span className="text-xs font-medium">Strategies</span>
+      <div className={cn(PANEL_HEADER, RULE, 'gap-2 px-3')}>
+        <span className={TITLE}>Strategies</span>
         <span
-          className={cn(
-            'ml-auto shrink-0 rounded px-1.5 py-px text-[10px] font-medium uppercase tracking-wide',
-            isLive
-              ? 'bg-destructive/15 text-destructive'
-              : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-          )}
+          // The same plate the toolbar's account controls wear, so the mode
+          // reads as one thing wherever it is shown.
+          className={cn(MODE_PLATE, 'ml-auto h-5 px-1.5')}
           title={
             isLive
               ? 'Orders from a running strategy go to your broker'
@@ -614,13 +609,13 @@ export function StrategiesPanel({ getChartContext }: Props) {
         >
           {isLive ? 'Live' : 'Analyzer'}
         </span>
-        <span className="shrink-0 text-[11px] text-muted-foreground">{running.length} running</span>
+        <span className="shrink-0 text-xs text-text-3">{running.length} running</span>
       </div>
 
-      <div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5">
+      <div className={cn('flex items-center gap-2 border-b px-3 py-2', RULE)}>
         <button
           type="button"
-          className="h-7 rounded border border-border bg-accent/40 px-2 text-[11px] hover:bg-accent disabled:opacity-50"
+          className={panelButton('secondary', 'sm', TITLED_WHEN_DISABLED)}
           disabled={strategies.length === 0}
           title={
             strategies.length === 0
@@ -631,28 +626,30 @@ export function StrategiesPanel({ getChartContext }: Props) {
         >
           {editing === NEW ? 'Cancel' : 'Deploy a strategy'}
         </button>
-        <span className="text-[10px] text-muted-foreground">
+        <span className={NOTE}>
           {deployments.length === 1 ? '1 deployment' : `${deployments.length} deployments`}
         </span>
       </div>
 
       {editing === NEW && draft && (
-        <div className="flex flex-col gap-1.5 border-b border-border bg-muted/40 p-2">
-          <label className="text-[10px] font-medium text-muted-foreground" htmlFor="deploy-script">
+        <div className={cn('flex flex-col gap-2 border-b bg-surface px-3 py-3', RULE)}>
+          <label className={MICRO} htmlFor="deploy-script">
             Strategy
           </label>
-          <select
-            id="deploy-script"
-            className="h-7 rounded border border-border bg-background px-1.5 text-[11px]"
-            value={draft.file}
-            onChange={(e) => openEditor(NEW, e.target.value)}
-          >
-            {strategies.map((one) => (
-              <option key={one} value={one}>
-                {one}
-              </option>
-            ))}
-          </select>
+          <SelectFrame>
+            <select
+              id="deploy-script"
+              className={cn(FIELD_SM, FRAMED_SELECT, 'font-mono')}
+              value={draft.file}
+              onChange={(e) => openEditor(NEW, e.target.value)}
+            >
+              {strategies.map((one) => (
+                <option key={one} value={one}>
+                  {one}
+                </option>
+              ))}
+            </select>
+          </SelectFrame>
           <DeploymentForm
             draft={draft}
             setDraft={setDraft}
@@ -674,263 +671,296 @@ export function StrategiesPanel({ getChartContext }: Props) {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-        {unreachable && (
-          <p className="rounded border border-amber-500/40 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
-            The runner cannot be reached, so this list may be out of date. Anything already running
-            on the server is still running.
-          </p>
-        )}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {/* The notes sit in from the panel's edge. The deployments below run to
+            it, flat on the panel's ground with a hairline between each, so the
+            list reads as rows rather than as a stack of cards. */}
+        <div className="flex flex-col gap-2 px-3 pt-3 empty:hidden">
+          {unreachable && (
+            <p className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs leading-4 text-warning">
+              The runner cannot be reached, so this list may be out of date. Anything already
+              running on the server is still running.
+            </p>
+          )}
 
-        {problem && (
-          <p className="rounded border border-destructive/40 px-2 py-1.5 text-[11px] text-destructive">
-            {problem}
-          </p>
-        )}
+          {problem && (
+            <p className="rounded-md border border-loss/40 bg-loss-soft px-3 py-2 text-xs leading-4 text-loss">
+              {problem}
+            </p>
+          )}
 
-        {deployments.length > 6 && (
-          <input
-            type="search"
-            className="h-7 rounded border border-border bg-background px-2 text-[11px]"
-            placeholder="Search by strategy or instrument"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        )}
+          {deployments.length > 6 && (
+            <input
+              type="search"
+              className={FIELD_SM}
+              aria-label="Search by strategy or instrument"
+              placeholder="Search by strategy or instrument"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          )}
 
-        {strategies.length === 0 && (
-          <p className="text-[11px] text-muted-foreground">
-            No strategies saved. A study plots and places no orders, so only a script that declares
-            itself a strategy can be run.
-          </p>
-        )}
+          {strategies.length === 0 && (
+            <p className={HELP}>
+              No strategies saved. A study plots and places no orders, so only a script that
+              declares itself a strategy can be run.
+            </p>
+          )}
 
-        {strategies.length > 0 && deployments.length === 0 && (
-          <p className="text-[11px] text-muted-foreground">
-            Nothing deployed yet. Deploy a strategy on an instrument to run it. The same strategy
-            can be deployed on as many instruments and timeframes as you like, and each one runs,
-            holds and reports on its own.
-          </p>
-        )}
+          {strategies.length > 0 && deployments.length === 0 && (
+            <p className={HELP}>
+              Nothing deployed yet. Deploy a strategy on an instrument to run it. The same strategy
+              can be deployed on as many instruments and timeframes as you like, and each one runs,
+              holds and reports on its own.
+            </p>
+          )}
+        </div>
 
-        {deployments
-          .filter((one) => matches(one, search))
-          .map((one) => {
-            const file = one.id
-            const run = one.run
-            const held = one.settings
-            const where = run ?? held
-            const holding = holdings[one.id]
-            const isEditing = editing === one.id
+        <div className="flex flex-col">
+          {deployments
+            .filter((one) => matches(one, search))
+            .map((one) => {
+              const file = one.id
+              const run = one.run
+              const held = one.settings
+              const where = run ?? held
+              const holding = holdings[one.id]
+              const isEditing = editing === one.id
 
-            return (
-              <div key={one.id} className="flex flex-col gap-1.5 rounded border border-border p-2">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={cn(
-                      'h-1.5 w-1.5 shrink-0 rounded-full',
-                      run ? 'bg-emerald-500' : 'bg-muted-foreground/40'
-                    )}
-                    aria-hidden
-                  />
-                  <span className="truncate text-xs font-medium" title={one.file}>
-                    {one.file}
-                  </span>
-                  <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                    {run ? `running ${since(run.started_at)}` : 'stopped'}
-                  </span>
-                </div>
-
-                <div className="font-mono text-[10px] text-muted-foreground">
-                  {run
-                    ? `${run.symbol} ${run.exchange} ${run.interval} ${run.product} · pid ${run.pid}`
-                    : held
-                      ? `${held.symbol} ${held.exchange} ${held.interval} ${held.product}`
-                      : 'No instrument set. Set one before this can start.'}
-                </div>
-
-                {run && (
-                  <Holding
-                    summary={holding}
-                    live={Object.fromEntries(
-                      Object.entries(marked)
-                        .filter(([key]) => key.startsWith(`${file}|`))
-                        .map(([key, value]) => [key.slice(file.length + 1), value])
-                    )}
-                    isLive={pricesAreLive}
-                  />
-                )}
-
-                {isEditing && draft && (
-                  <div className="flex flex-col gap-1.5 rounded bg-muted/40 p-1.5">
-                    <DeploymentForm
-                      draft={draft}
-                      setDraft={setDraft}
-                      declarations={declarations}
-                      typed={typed}
-                      setTyped={setTyped}
-                      sizeNote={sizeNote}
-                      onSave={() =>
-                        void act(one.id, async () => {
-                          // The same reader the backtest panel uses, so a value
-                          // this accepts is one that panel accepted: a strategy
-                          // must not trade live on a number its own backtest
-                          // would have refused.
-                          await saveSettings({
-                            ...draft,
-                            inputs: settingsFromForm(declarations, typed),
-                          })
-                          setEditing(null)
-                        })
-                      }
-                      onCancel={() => setEditing(null)}
-                      onRemove={
-                        held
-                          ? () =>
-                              void act(one.id, async () => {
-                                await clearSettings(one.id)
-                                setEditing(null)
-                              })
-                          : null
-                      }
-                      busy={busy === one.id}
-                      saveLabel="Save"
+              return (
+                <div key={one.id} className="flex flex-col gap-2 border-b border-grid px-3 py-3">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        run ? 'bg-profit' : 'bg-text-3'
+                      )}
+                      aria-hidden
                     />
+                    <span
+                      className="truncate font-mono text-xs font-medium text-foreground"
+                      title={one.file}
+                    >
+                      {one.file}
+                    </span>
+                    <span className="ml-auto shrink-0 text-xs text-text-3">
+                      {run ? `running ${since(run.started_at)}` : 'stopped'}
+                    </span>
                   </div>
-                )}
 
-                <div className="flex gap-1.5">
-                  {run ? (
-                    <>
-                      <button
-                        type="button"
-                        className="h-7 flex-1 rounded border border-border text-[11px] hover:bg-accent disabled:opacity-50"
-                        disabled={busy === file}
-                        title="End this strategy and leave its position exactly where it is"
-                        onClick={() => void act(file, () => pauseStrategy(file))}
-                      >
-                        {busy === file ? 'Working' : 'Pause'}
-                      </button>
-                      <button
-                        type="button"
-                        className="h-7 flex-1 rounded border border-border text-[11px] hover:border-destructive/50 hover:text-destructive disabled:opacity-50"
-                        disabled={busy === file}
-                        title="Close what this strategy is holding, then end it"
-                        onClick={() => setConfirming(one.id)}
-                      >
-                        Stop
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="h-7 flex-1 rounded border border-border bg-accent/40 text-[11px] hover:bg-accent disabled:opacity-50"
-                      disabled={busy === file || !held}
-                      title={held ? undefined : 'Set an instrument first'}
-                      onClick={() => void act(file, () => startStrategy(file))}
-                    >
-                      {busy === file ? 'Starting' : isLive ? 'Start live' : 'Start in sandbox'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="h-7 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                    onClick={() => (isEditing ? setEditing(null) : openEditor(file))}
-                  >
-                    Settings
-                  </button>
-                  <button
-                    type="button"
-                    className="h-7 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                    aria-expanded={opened === file}
-                    onClick={() => setOpened((held) => (held === file ? null : file))}
-                  >
-                    {opened === file ? 'Hide' : 'Activity'}
-                  </button>
-                  {held && (
-                    <button
-                      type="button"
-                      aria-label={`Remove ${one.file} on ${where?.symbol ?? ''}`}
-                      className="h-7 rounded border border-border px-2 text-[11px] text-muted-foreground hover:border-destructive/50 hover:text-destructive disabled:opacity-40"
-                      disabled={Boolean(run)}
-                      title={
-                        run
-                          ? 'Pause or stop this strategy before removing it'
-                          : 'Remove this deployment'
-                      }
-                      onClick={() => setRemoving(one.id)}
-                    >
-                      <Trash2 className="h-3 w-3" aria-hidden />
-                    </button>
-                  )}
-                </div>
+                  {/* Everything under the name lines up with the name, past the dot. */}
+                  <div className="flex flex-col gap-2 pl-3.5">
+                    <div className="font-mono text-xs text-text-2">
+                      {run
+                        ? `${run.symbol} ${run.exchange} ${run.interval} ${run.product} · pid ${run.pid}`
+                        : held
+                          ? `${held.symbol} ${held.exchange} ${held.interval} ${held.product}`
+                          : 'No instrument set. Set one before this can start.'}
+                    </div>
 
-                {removing === one.id && (
-                  <div className="flex flex-col gap-1.5 rounded border border-border p-2">
-                    <p className="text-[11px] leading-relaxed">
-                      Remove {one.file} on{' '}
-                      {[where?.symbol, where?.exchange, where?.interval].filter(Boolean).join(' ')}?
-                    </p>
-                    <p className="text-[10px] leading-relaxed text-muted-foreground">
-                      This removes the deployment and its schedule. The strategy itself is not
-                      deleted: it stays in the editor and can be deployed again. Anything it has
-                      already traded stays in your books.
-                    </p>
+                    {run && (
+                      <Holding
+                        summary={holding}
+                        live={Object.fromEntries(
+                          Object.entries(marked)
+                            .filter(([key]) => key.startsWith(`${file}|`))
+                            .map(([key, value]) => [key.slice(file.length + 1), value])
+                        )}
+                        isLive={pricesAreLive}
+                      />
+                    )}
+
+                    {isEditing && draft && (
+                      <div className="flex flex-col gap-2 rounded-md bg-raised p-2">
+                        <DeploymentForm
+                          draft={draft}
+                          setDraft={setDraft}
+                          declarations={declarations}
+                          typed={typed}
+                          setTyped={setTyped}
+                          sizeNote={sizeNote}
+                          onSave={() =>
+                            void act(one.id, async () => {
+                              // The same reader the backtest panel uses, so a value
+                              // this accepts is one that panel accepted: a strategy
+                              // must not trade live on a number its own backtest
+                              // would have refused.
+                              await saveSettings({
+                                ...draft,
+                                inputs: settingsFromForm(declarations, typed),
+                              })
+                              setEditing(null)
+                            })
+                          }
+                          onCancel={() => setEditing(null)}
+                          onRemove={
+                            held
+                              ? () =>
+                                  void act(one.id, async () => {
+                                    await clearSettings(one.id)
+                                    setEditing(null)
+                                  })
+                              : null
+                          }
+                          busy={busy === one.id}
+                          saveLabel="Save"
+                        />
+                      </div>
+                    )}
+
                     <div className="flex gap-1.5">
+                      {run ? (
+                        <>
+                          <button
+                            type="button"
+                            className={panelButton(
+                              'secondary',
+                              'sm',
+                              cn('flex-1', TITLED_WHEN_DISABLED)
+                            )}
+                            disabled={busy === file}
+                            title="End this strategy and leave its position exactly where it is"
+                            onClick={() => void act(file, () => pauseStrategy(file))}
+                          >
+                            {busy === file ? 'Working' : 'Pause'}
+                          </button>
+                          <button
+                            type="button"
+                            className={panelButton(
+                              'danger-outline',
+                              'sm',
+                              cn('flex-1', TITLED_WHEN_DISABLED)
+                            )}
+                            disabled={busy === file}
+                            title="Close what this strategy is holding, then end it"
+                            onClick={() => setConfirming(one.id)}
+                          >
+                            Stop
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className={panelButton(
+                            'secondary',
+                            'sm',
+                            cn('flex-1', TITLED_WHEN_DISABLED)
+                          )}
+                          disabled={busy === file || !held}
+                          title={held ? undefined : 'Set an instrument first'}
+                          onClick={() => void act(file, () => startStrategy(file))}
+                        >
+                          {busy === file ? 'Starting' : isLive ? 'Start live' : 'Start in sandbox'}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="h-7 flex-1 rounded border border-destructive/60 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                        disabled={busy === file}
-                        onClick={() =>
+                        className={panelButton('outline')}
+                        onClick={() => (isEditing ? setEditing(null) : openEditor(file))}
+                      >
+                        Settings
+                      </button>
+                      <button
+                        type="button"
+                        className={panelButton('outline')}
+                        aria-expanded={opened === file}
+                        onClick={() => setOpened((held) => (held === file ? null : file))}
+                      >
+                        {opened === file ? 'Hide' : 'Activity'}
+                      </button>
+                      {held && (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${one.file} on ${where?.symbol ?? ''}`}
+                          className={panelButton(
+                            'outline',
+                            'sm',
+                            cn('w-7 px-0 text-text-2 hover:text-loss', TITLED_WHEN_DISABLED)
+                          )}
+                          disabled={Boolean(run)}
+                          title={
+                            run
+                              ? 'Pause or stop this strategy before removing it'
+                              : 'Remove this deployment'
+                          }
+                          onClick={() => setRemoving(one.id)}
+                        >
+                          <ChromeIcon id="trash" size={14} className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {removing === one.id && (
+                      <div className="flex flex-col gap-2 rounded-md border border-line bg-raised p-3">
+                        <p className="text-xs leading-4 text-foreground">
+                          Remove {one.file} on{' '}
+                          {[where?.symbol, where?.exchange, where?.interval]
+                            .filter(Boolean)
+                            .join(' ')}
+                          ?
+                        </p>
+                        <p className={HELP}>
+                          This removes the deployment and its schedule. The strategy itself is not
+                          deleted: it stays in the editor and can be deployed again. Anything it has
+                          already traded stays in your books.
+                        </p>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            className={panelButton('destructive', 'sm', 'flex-1')}
+                            disabled={busy === file}
+                            onClick={() =>
+                              void act(file, async () => {
+                                await clearSettings(file)
+                                setRemoving(null)
+                              })
+                            }
+                          >
+                            {busy === file ? 'Removing' : 'Remove'}
+                          </button>
+                          <button
+                            type="button"
+                            className={panelButton('outline')}
+                            onClick={() => setRemoving(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {confirming === one.id && (
+                      <ConfirmStop
+                        file={one.file}
+                        where={[where?.symbol, where?.exchange, where?.interval]
+                          .filter(Boolean)
+                          .join(' ')}
+                        holding={holding}
+                        busy={busy === file}
+                        onCancel={() => setConfirming(null)}
+                        onPause={() =>
                           void act(file, async () => {
-                            await clearSettings(file)
-                            setRemoving(null)
+                            await pauseStrategy(file)
+                            setConfirming(null)
                           })
                         }
-                      >
-                        {busy === file ? 'Removing' : 'Remove'}
-                      </button>
-                      <button
-                        type="button"
-                        className="h-7 rounded border border-border px-2 text-[11px] hover:bg-accent"
-                        onClick={() => setRemoving(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
+                        onStop={() =>
+                          void act(file, async () => {
+                            await closeStrategy(file)
+                            setConfirming(null)
+                          })
+                        }
+                      />
+                    )}
+
+                    {opened === one.id && <StrategyBooks deployment={one.id} revision={revision} />}
                   </div>
-                )}
+                </div>
+              )
+            })}
+        </div>
 
-                {confirming === one.id && (
-                  <ConfirmStop
-                    file={one.file}
-                    where={[where?.symbol, where?.exchange, where?.interval]
-                      .filter(Boolean)
-                      .join(' ')}
-                    holding={holding}
-                    busy={busy === file}
-                    onCancel={() => setConfirming(null)}
-                    onPause={() =>
-                      void act(file, async () => {
-                        await pauseStrategy(file)
-                        setConfirming(null)
-                      })
-                    }
-                    onStop={() =>
-                      void act(file, async () => {
-                        await closeStrategy(file)
-                        setConfirming(null)
-                      })
-                    }
-                  />
-                )}
-
-                {opened === one.id && <StrategyBooks deployment={one.id} revision={revision} />}
-              </div>
-            )
-          })}
-
-        <p className="mt-auto text-[10px] leading-relaxed text-muted-foreground">
+        <p className={cn(NOTE, 'mt-auto p-3')}>
           Pause ends a strategy and leaves its position for you to manage. Stop closes what it is
           holding first, which spends a spread and cannot be taken back, so it asks before it does.
           A run is a process on the server and outlives this page: closing the browser stops

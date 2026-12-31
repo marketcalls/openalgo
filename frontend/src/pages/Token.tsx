@@ -1,14 +1,20 @@
 import { Check, ChevronDown, History, Info, Search, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Spinner } from '@/components/ui/page-loader'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { MICRO, RULE } from '@/lib/classes'
+import { readJsonReply } from '@/lib/jsonReply'
+import { cn } from '@/lib/utils'
 
 interface SearchResult {
   symbol: string
@@ -82,7 +88,44 @@ function formatHistoryLabel(e: SearchHistoryEntry): string {
 
 // EXCHANGES and FNO_EXCHANGES are now dynamic — provided by useSupportedExchanges() hook
 
+/**
+ * The page reaches the status strip, so the two lower panels and the hairline
+ * between them run to the bottom of the space the frame leaves (--frame-h).
+ */
+const BODY_HEIGHT = 'md:min-h-[calc(100dvh-var(--frame-h))]'
+
+/** One panel's title band. */
+function PanelHeader({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'flex min-h-10 items-center justify-between gap-2 border-b border-line px-3 xl:px-4',
+        RULE
+      )}
+    >
+      <h2 className="flex items-center gap-2 text-sm leading-5 font-semibold text-foreground">
+        {children}
+      </h2>
+      {action}
+    </div>
+  )
+}
+
+/** One tips row: what to type on the left, the example in mono on the right. */
+function TipRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <li className="flex min-h-7 items-baseline justify-between gap-4 border-b border-grid py-1 text-xs leading-4 last:border-0">
+      <span className="shrink-0 text-text-2">{label}</span>
+      <span className="text-right font-mono text-foreground">{children}</span>
+    </li>
+  )
+}
+
 export default function Token() {
+  // Below 768 the form is one column: Search Symbol is drawn beside Exchange
+  // from 768 and under every field on a phone, and it is mounted where it is
+  // drawn so Tab follows the screen.
+  const phone = useMediaQuery(PHONE_QUERY)
   const { allExchanges, fnoExchanges, isCrypto } = useSupportedExchanges()
   const navigate = useNavigate()
   const [symbol, setSymbol] = useState('')
@@ -104,7 +147,6 @@ export default function Token() {
 
   // Refs for click-outside handling and request tracking
   const inputWrapperRef = useRef<HTMLDivElement>(null)
-  const fnoRequestIdRef = useRef(0)
 
   // FNO filter section is enabled only when a SINGLE exchange is selected and
   // it's an F&O exchange. Multi-exchange selections suppress these filters
@@ -143,8 +185,9 @@ export default function Token() {
       return
     }
 
-    // Increment request ID to invalidate stale responses
-    const requestId = ++fnoRequestIdRef.current
+    // Dropped when the exchange changes, including to one without F&O, so a
+    // late reply never fills the lists for an exchange no longer selected.
+    let cancelled = false
     setIsFnoLoading(true)
 
     const fetchData = async () => {
@@ -159,11 +202,11 @@ export default function Token() {
           fetch(`/search/api/expiries?exchange=${exchange}`, { credentials: 'include' }),
         ])
 
-        // Ignore if this is a stale request
-        if (requestId !== fnoRequestIdRef.current) return
+        if (cancelled) return
 
         if (underlyingsRes.ok) {
           const data = await underlyingsRes.json()
+          if (cancelled) return
           if (data.status === 'success' && Array.isArray(data.underlyings)) {
             setUnderlyings(data.underlyings)
           }
@@ -171,41 +214,50 @@ export default function Token() {
 
         if (expiriesRes.ok) {
           const data = await expiriesRes.json()
+          if (cancelled) return
           if (data.status === 'success' && Array.isArray(data.expiries)) {
             setExpiries(data.expiries)
           }
         }
       } catch (_error) {
       } finally {
-        if (requestId === fnoRequestIdRef.current) {
-          setIsFnoLoading(false)
-        }
+        if (!cancelled) setIsFnoLoading(false)
       }
     }
 
     fetchData()
+    return () => {
+      cancelled = true
+      setIsFnoLoading(false)
+    }
   }, [exchange, isFnoExchange, resetFnoFilters])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
     if (!isFnoExchange || !underlying) return
 
+    // Dropped when the underlying changes, so the expiries of the one picked
+    // before can never replace those of the one picked now.
+    let cancelled = false
     const fetchExpiriesForUnderlying = async () => {
       try {
         const response = await fetch(
           `/search/api/expiries?exchange=${exchange}&underlying=${underlying}`,
           { credentials: 'include' }
         )
-        if (response.ok) {
-          const data = await response.json()
-          if (data.status === 'success' && Array.isArray(data.expiries)) {
-            setExpiries(data.expiries)
-          }
+        if (cancelled || !response.ok) return
+        const data = await response.json()
+        if (cancelled) return
+        if (data.status === 'success' && Array.isArray(data.expiries)) {
+          setExpiries(data.expiries)
         }
       } catch (_error) {}
     }
 
     fetchExpiriesForUnderlying()
+    return () => {
+      cancelled = true
+    }
   }, [underlying, exchange, isFnoExchange])
 
   // Debounced search for autocomplete
@@ -236,8 +288,10 @@ export default function Token() {
         const response = await fetch(`/search/api/search?${params}`, {
           credentials: 'include',
         })
-        const data = await response.json()
-        setSearchResults((data.results || []).slice(0, 10))
+        const data = await readJsonReply(response)
+        // A refused search shows no suggestions rather than a list built from
+        // the error body.
+        setSearchResults(data.status === 'error' ? [] : (data.results || []).slice(0, 10))
         setShowResults(true)
       } catch (_error) {
         setSearchResults([])
@@ -249,15 +303,20 @@ export default function Token() {
   )
 
   // Debounced input handler — fires ONLY when the user types in the Symbol
-  // box. Exchange and FNO filter changes do not trigger the dropdown.
+  // box. Exchange and FNO filter changes do not trigger the dropdown. The
+  // search is read as an effect event, so a filter change (which gives it a new
+  // identity) no longer restarts the timer and fires a search on its own.
+  const searchFromInput = useEffectEvent((query: string, exch: string) => {
+    performAutocompleteSearch(query, exch)
+  })
   useEffect(() => {
     const timer = setTimeout(() => {
       if (symbol.length >= 2) {
-        performAutocompleteSearch(symbol, exchange)
+        searchFromInput(symbol, exchange)
       }
     }, 300)
     return () => clearTimeout(timer)
-  }, [symbol, exchange, performAutocompleteSearch])
+  }, [symbol, exchange])
 
   // Click-outside handler to close dropdown
   useEffect(() => {
@@ -270,15 +329,19 @@ export default function Token() {
     return () => document.removeEventListener('click', handleClickOutside)
   }, [])
 
-  const persistToHistory = useCallback((entry: SearchHistoryEntry) => {
-    setHistory((prev) => {
+  // Both history writers run from a click or a submit, so the list on screen is
+  // the one to change, and saving stays out of the state updater, which React
+  // may run twice.
+  const persistToHistory = useCallback(
+    (entry: SearchHistoryEntry) => {
       const key = historyKey(entry)
-      const filtered = prev.filter((e) => historyKey(e) !== key)
+      const filtered = history.filter((e) => historyKey(e) !== key)
       const next = [entry, ...filtered].slice(0, HISTORY_MAX)
+      setHistory(next)
       saveHistory(next)
-      return next
-    })
-  }, [])
+    },
+    [history]
+  )
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -347,11 +410,9 @@ export default function Token() {
   }
 
   const removeHistoryEntry = (key: string) => {
-    setHistory((prev) => {
-      const next = prev.filter((e) => historyKey(e) !== key)
-      saveHistory(next)
-      return next
-    })
+    const next = history.filter((e) => historyKey(e) !== key)
+    setHistory(next)
+    saveHistory(next)
   }
 
   const clearHistory = () => {
@@ -367,328 +428,389 @@ export default function Token() {
 
   const showStrikeRange = instrumentTypes.includes('CE') || instrumentTypes.includes('PE')
 
+  const exchangeLabel =
+    exchanges.length === 0
+      ? 'Select Exchange(s)'
+      : exchanges.length === 1
+        ? (allExchanges.find((ex) => ex.value === exchanges[0])?.label ?? exchanges[0])
+        : `${exchanges.length} exchanges selected`
+
+  // The popover from 768 and the bottom sheet below it open the same list.
+  const exchangeList = (
+    <>
+      <div className="flex min-h-8 items-center justify-between px-2 text-xs text-text-3 max-md:min-h-11 max-md:text-sm">
+        <span>Pick one or more</span>
+        {exchanges.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setExchanges([])}
+            className="rounded-sm px-1 text-text-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
+      <div className="space-y-px">
+        {allExchanges.map((ex) => {
+          const checked = exchanges.includes(ex.value)
+          return (
+            <label
+              key={ex.value}
+              className={cn(
+                'flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm hover:bg-raised max-md:h-11',
+                checked && 'bg-pressed hover:bg-pressed'
+              )}
+            >
+              <Checkbox checked={checked} onCheckedChange={() => toggleExchange(ex.value)} />
+              <span className="flex-1 font-mono">{ex.label}</span>
+              {checked ? <Check className="size-3.5 text-foreground" /> : null}
+            </label>
+          )
+        })}
+      </div>
+    </>
+  )
+
+  const exchangeTrigger = (className: string) => (
+    <Button
+      type="button"
+      variant="outline"
+      className={cn(
+        'w-full justify-between border-edge bg-raised px-[9px] font-normal hover:bg-raised data-[state=open]:border-brand data-[state=open]:bg-raised',
+        symbolError && 'border-loss',
+        className
+      )}
+    >
+      <span
+        className={cn(
+          'truncate text-left',
+          exchanges.length === 0 && 'text-text-3',
+          exchanges.length === 1 && 'font-mono'
+        )}
+      >
+        {exchangeLabel}
+      </span>
+      <ChevronDown className="size-4 shrink-0 text-text-3" />
+    </Button>
+  )
+
+  // In the query row from 768, last under the fields on a phone.
+  const submitButton = (
+    <div className="flex items-end md:col-start-2 md:row-start-2 lg:col-start-3 lg:row-start-1">
+      <Button type="submit" className="w-full max-md:h-11 md:w-auto">
+        <Search />
+        Search Symbol
+      </Button>
+    </div>
+  )
+
   return (
-    <div className="max-w-4xl mx-auto py-8 px-4">
-      {/* Header */}
-      <div className="text-center mb-8">
-        <h1 className="text-4xl lg:text-5xl font-bold mb-4">Symbol Search</h1>
-        <p className="text-lg text-muted-foreground">
+    <div data-page-flush className={cn('flex min-w-0 flex-col', BODY_HEIGHT)}>
+      {/* The top bar carries the title; the heading stays for the page outline. */}
+      <h1 className="sr-only">Symbol Search</h1>
+      <div
+        className={cn('flex min-h-10 items-center border-b border-line px-3 py-2 xl:px-4', RULE)}
+      >
+        <p className="text-sm leading-5 text-text-2">
           Search for symbols across different exchanges to get detailed information
         </p>
       </div>
 
       {/* Search Form */}
-      <Card className="mb-6">
-        <CardContent className="p-6 lg:p-8">
-          <form onSubmit={handleSubmit} className="space-y-6">
-            {/* Symbol Search */}
-            <div className="space-y-2">
-              <div className="flex justify-between">
-                <Label htmlFor="symbol">Symbol, Name, or Token</Label>
-                <span
-                  className={`text-xs ${symbolError ? 'text-red-500' : exchanges.length > 0 ? 'text-green-600' : 'text-muted-foreground'}`}
-                >
-                  {symbolError ||
-                    (exchanges.length > 0
-                      ? '(Optional — browse selected exchange)'
-                      : '(Or pick an exchange)')}
-                </span>
-              </div>
-              <div className="relative" ref={inputWrapperRef}>
-                <Input
-                  id="symbol"
-                  type="text"
-                  placeholder={
-                    isCrypto ? 'e.g., BTC, BTCUSDFUT, ETH' : 'e.g., nifty, RELIANCE, 2885'
-                  }
-                  value={symbol}
-                  onChange={(e) => {
-                    setSymbol(e.target.value)
-                    setSymbolError('')
-                  }}
-                  onFocus={() => {
-                    // Re-open the dropdown only if there's already a typed
-                    // query and matching results — never on filter state alone.
-                    if (symbol.length >= 2 && searchResults.length > 0) {
-                      setShowResults(true)
-                    }
-                  }}
-                  autoComplete="off"
-                />
-                {isLoading && (
-                  <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary"></div>
-                  </div>
-                )}
-
-                {/* Autocomplete Results */}
-                {showResults && searchResults.length > 0 && (
-                  <div className="absolute z-50 w-full mt-1 bg-background border rounded-lg shadow-lg max-h-96 overflow-y-auto">
-                    {searchResults.map((result, index) => (
-                      <div
-                        key={index}
-                        className="p-3 border-b last:border-b-0 hover:bg-muted cursor-pointer"
-                        onClick={() => handleResultClick(result)}
-                      >
-                        <div className="flex justify-between items-start gap-3">
-                          <div className="flex-1 min-w-0">
-                            <div className="font-semibold truncate">{result.symbol}</div>
-                            <div className="text-sm text-muted-foreground truncate">
-                              {result.name}
-                              {result.expiry && ` | ${result.expiry}`}
-                              {result.strike && result.strike > 0 && ` | Strike: ${result.strike}`}
-                            </div>
-                            <div className="text-xs text-muted-foreground font-mono">
-                              Token: {result.token}
-                            </div>
-                          </div>
-                          <span className="shrink-0 bg-primary text-primary-foreground px-3 py-1 rounded-full text-xs font-semibold">
-                            {result.exchange}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {showResults && searchResults.length === 0 && symbol.length >= 2 && !isLoading && (
-                  <div className="absolute z-50 w-full mt-1 bg-background border rounded-lg shadow-lg p-8 text-center">
-                    <Search className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
-                    <div className="font-medium">No results found</div>
-                    <div className="text-sm text-muted-foreground mt-1">
-                      Try a different search term
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Exchange multi-select */}
-            <div className="space-y-2">
-              <Label>Exchange</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full justify-between font-normal"
-                  >
-                    <span className="truncate text-left">
-                      {exchanges.length === 0
-                        ? 'Select Exchange(s)'
-                        : exchanges.length === 1
-                          ? (allExchanges.find((ex) => ex.value === exchanges[0])?.label ??
-                            exchanges[0])
-                          : `${exchanges.length} exchanges selected`}
-                    </span>
-                    <ChevronDown className="h-4 w-4 opacity-60 shrink-0" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-72 p-2 max-h-80 overflow-auto" align="start">
-                  <div className="flex items-center justify-between px-2 py-1 text-xs text-muted-foreground">
-                    <span>Pick one or more</span>
-                    {exchanges.length > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => setExchanges([])}
-                        className="hover:text-foreground"
-                      >
-                        Clear
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="space-y-1">
-                    {allExchanges.map((ex) => {
-                      const checked = exchanges.includes(ex.value)
-                      return (
-                        <label
-                          key={ex.value}
-                          className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer text-sm"
-                        >
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={() => toggleExchange(ex.value)}
-                          />
-                          <span className="flex-1">{ex.label}</span>
-                          {checked ? <Check className="h-3.5 w-3.5 text-primary" /> : null}
-                        </label>
-                      )
-                    })}
-                  </div>
-                </PopoverContent>
-              </Popover>
-              {exchanges.length > 1 ? (
-                <div className="flex flex-wrap gap-1 pt-1">
-                  {exchanges.map((ex) => (
-                    <span
-                      key={ex}
-                      className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
-                    >
-                      {ex}
-                      <button
-                        type="button"
-                        onClick={() => toggleExchange(ex)}
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label={`Remove ${ex}`}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              {exchanges.length > 1 ? (
-                <p className="text-xs text-muted-foreground">
-                  F&O filters (underlying, expiry) are hidden when more than one exchange is
-                  selected — pick one F&O exchange to use them.
-                </p>
-              ) : null}
-            </div>
-
-            {/* F&O Filters */}
-            {isFnoExchange && (
-              <div className="space-y-4">
-                <div className="relative">
-                  <div className="absolute inset-0 flex items-center">
-                    <span className="w-full border-t" />
-                  </div>
-                  <div className="relative flex justify-center text-xs uppercase">
-                    <span className="bg-background px-2 text-muted-foreground flex items-center gap-2">
-                      F&O Filters
-                      {isFnoLoading && (
-                        <span className="animate-spin rounded-full h-3 w-3 border-b-2 border-primary"></span>
-                      )}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Row 1: Underlying and Instrument Type */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>Underlying</Label>
-                    <select
-                      value={underlying}
-                      onChange={(e) => setUnderlying(e.target.value)}
-                      className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-                    >
-                      <option value="">All Underlyings</option>
-                      {(underlyings || []).map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label>Instrument Type</Label>
-                    <div className="flex flex-wrap gap-3 h-10 items-center">
-                      {[
-                        { value: 'FUT', label: 'Futures' },
-                        { value: 'CE', label: 'Calls' },
-                        { value: 'PE', label: 'Puts' },
-                      ].map((opt) => (
-                        <label
-                          key={opt.value}
-                          className="flex items-center gap-1.5 text-sm cursor-pointer"
-                        >
-                          <Checkbox
-                            checked={instrumentTypes.includes(opt.value)}
-                            onCheckedChange={() => toggleInstrumentType(opt.value)}
-                          />
-                          {opt.label}
-                        </label>
-                      ))}
-                      {instrumentTypes.length === 0 ? (
-                        <span className="text-xs text-muted-foreground">(All)</span>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Row 2: Expiry */}
-                <div className="space-y-2">
-                  <Label>Expiry Date</Label>
-                  <select
-                    value={expiry}
-                    onChange={(e) => setExpiry(e.target.value)}
-                    className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-                  >
-                    <option value="">All Expiries</option>
-                    {(expiries || []).map((e) => (
-                      <option key={e} value={e}>
-                        {e}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Row 3: Strike Range (for options only) */}
-                {showStrikeRange && (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label>Min Strike</Label>
-                      <Input
-                        type="number"
-                        placeholder="e.g., 24000"
-                        value={strikeMin}
-                        onChange={(e) => setStrikeMin(e.target.value)}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Max Strike</Label>
-                      <Input
-                        type="number"
-                        placeholder="e.g., 26000"
-                        value={strikeMax}
-                        onChange={(e) => setStrikeMax(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                )}
+      <form
+        onSubmit={handleSubmit}
+        className={cn(
+          'grid grid-cols-1 gap-x-3 gap-y-3 border-b border-line p-3 md:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_minmax(0,280px)_auto] xl:p-4',
+          RULE
+        )}
+      >
+        {/* Symbol Search */}
+        <div className="min-w-0 space-y-1.5 md:col-span-2 lg:col-span-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <Label htmlFor="symbol" className="shrink-0">
+              Symbol, Name, or Token
+            </Label>
+            <span
+              className={cn(
+                'min-w-0 text-right text-xs leading-4',
+                symbolError ? 'text-loss' : exchanges.length > 0 ? 'text-profit' : 'text-text-3'
+              )}
+            >
+              {symbolError ||
+                (exchanges.length > 0
+                  ? '(Optional — browse selected exchange)'
+                  : '(Or pick an exchange)')}
+            </span>
+          </div>
+          <div className="relative" ref={inputWrapperRef}>
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
+            <Input
+              id="symbol"
+              type="text"
+              placeholder={isCrypto ? 'e.g., BTC, BTCUSDFUT, ETH' : 'e.g., nifty, RELIANCE, 2885'}
+              value={symbol}
+              onChange={(e) => {
+                setSymbol(e.target.value)
+                setSymbolError('')
+              }}
+              onFocus={() => {
+                // Re-open the dropdown only if there's already a typed
+                // query and matching results — never on filter state alone.
+                if (symbol.length >= 2 && searchResults.length > 0) {
+                  setShowResults(true)
+                }
+              }}
+              autoComplete="off"
+              className="pr-8 pl-8 max-md:h-11 max-md:pl-9"
+            />
+            {isLoading && (
+              <div className="absolute top-1/2 right-2.5 -translate-y-1/2 text-text-2">
+                <Spinner />
               </div>
             )}
 
-            {/* Search Button */}
-            <Button type="submit" className="w-full" size="lg">
-              <Search className="mr-2 h-5 w-5" />
-              Search Symbol
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-
-      {/* Recent Searches */}
-      {history.length > 0 ? (
-        <Card className="mb-6">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <History className="h-4 w-4" />
-                Recent Searches
+            {/* Autocomplete Results */}
+            {showResults && searchResults.length > 0 && (
+              <div className="absolute z-50 mt-1 max-h-96 w-full overflow-y-auto rounded-md border border-line bg-popover p-1 shadow-overlay">
+                {searchResults.map((result) => (
+                  <div
+                    key={`${result.exchange}:${result.symbol}:${result.token}`}
+                    className="cursor-pointer rounded-sm px-2.5 py-2 hover:bg-raised max-md:py-2.5"
+                    onClick={() => handleResultClick(result)}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-mono text-sm leading-5 font-medium [overflow-wrap:anywhere]">
+                          {result.symbol}
+                        </div>
+                        <div className="flex min-w-0 items-baseline gap-x-3 text-xs leading-4">
+                          <span className="min-w-0 text-text-2 [overflow-wrap:anywhere]">
+                            {result.name}
+                            {result.expiry && ` | ${result.expiry}`}
+                            {result.strike && result.strike > 0 && ` | Strike: ${result.strike}`}
+                          </span>
+                          <span className="shrink-0 font-mono text-text-3">
+                            Token: {result.token}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-sm border border-line px-1.5 py-px font-mono text-xs text-text-2">
+                        {result.exchange}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={clearHistory}
-                className="text-muted-foreground hover:text-foreground h-7 px-2"
+            )}
+
+            {showResults && searchResults.length === 0 && symbol.length >= 2 && !isLoading && (
+              <div className="absolute z-50 mt-1 w-full rounded-md border border-line bg-popover p-6 text-center shadow-overlay">
+                <Search className="mx-auto mb-2 size-6 text-text-3" />
+                <div className="text-sm leading-5 font-medium">No results found</div>
+                <div className="mt-1 text-xs leading-4 text-text-2">
+                  Try a different search term
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Exchange multi-select */}
+        <div className="flex min-w-0 flex-col gap-1.5 md:col-start-1 md:row-start-2 lg:col-start-2 lg:row-start-1">
+          <Label>Exchange</Label>
+          <div className="max-md:hidden">
+            <Popover>
+              <PopoverTrigger asChild>{exchangeTrigger('')}</PopoverTrigger>
+              <PopoverContent className="max-h-80 w-72 overflow-auto p-1" align="start">
+                {exchangeList}
+              </PopoverContent>
+            </Popover>
+          </div>
+          <div className="md:hidden">
+            <Sheet>
+              <SheetTrigger asChild>{exchangeTrigger('h-11 text-base')}</SheetTrigger>
+              <SheetContent
+                side="bottom"
+                className="max-h-[85dvh] gap-0 pb-[env(safe-area-inset-bottom)]"
               >
-                <Trash2 className="h-3.5 w-3.5 mr-1" /> Clear
-              </Button>
+                <SheetHeader className="pr-14">
+                  <SheetTitle>Exchange</SheetTitle>
+                </SheetHeader>
+                <div className="overflow-y-auto px-2 pb-4">{exchangeList}</div>
+              </SheetContent>
+            </Sheet>
+          </div>
+        </div>
+
+        {!phone && submitButton}
+
+        {exchanges.length > 1 ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 md:col-span-2 lg:col-span-3">
+            <div className="flex flex-wrap gap-1.5">
+              {exchanges.map((ex) => (
+                <span
+                  key={ex}
+                  className="inline-flex h-6 items-center gap-1 rounded-sm border border-line bg-raised pl-1.5 font-mono text-xs text-foreground max-md:h-auto max-md:pl-2.5"
+                >
+                  {ex}
+                  <button
+                    type="button"
+                    onClick={() => toggleExchange(ex)}
+                    className="inline-flex size-6 items-center justify-center rounded-sm text-text-3 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:size-11"
+                    aria-label={`Remove ${ex}`}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
             </div>
-            <div className="flex flex-wrap gap-2">
+            <p className="text-xs leading-4 text-text-2">
+              F&O filters (underlying, expiry) are hidden when more than one exchange is selected —
+              pick one F&O exchange to use them.
+            </p>
+          </div>
+        ) : null}
+
+        {/* F&O Filters */}
+        {isFnoExchange && (
+          <div className="min-w-0 space-y-2 md:col-span-2 lg:col-span-3">
+            <div className="flex items-center gap-3">
+              <span className={cn(MICRO, 'flex shrink-0 items-center gap-2')}>
+                F&O Filters
+                {isFnoLoading && <Spinner size={12} className="text-text-2" />}
+              </span>
+              <span className={cn('h-px flex-1 border-t border-line', RULE)} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-3 gap-y-3 md:flex md:flex-wrap md:items-end">
+              <div className="col-span-2 space-y-1.5 md:w-50">
+                <Label>Underlying</Label>
+                <NativeSelect
+                  value={underlying}
+                  onChange={(e) => setUnderlying(e.target.value)}
+                  className="font-mono md:h-8"
+                >
+                  <option value="">All Underlyings</option>
+                  {(underlyings || []).map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+
+              <div className="col-span-2 space-y-1.5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <Label>Instrument Type</Label>
+                  {instrumentTypes.length === 0 ? (
+                    <span className="text-xs text-text-3">(All)</span>
+                  ) : null}
+                </div>
+                <div
+                  className={cn(
+                    'flex h-8 items-center gap-4 max-md:h-auto max-md:flex-col max-md:items-stretch max-md:gap-0 max-md:rounded-md max-md:border max-md:border-line',
+                    RULE
+                  )}
+                >
+                  {[
+                    { value: 'FUT', label: 'Futures' },
+                    { value: 'CE', label: 'Calls' },
+                    { value: 'PE', label: 'Puts' },
+                  ].map((opt) => (
+                    <label
+                      key={opt.value}
+                      className="flex cursor-pointer items-center gap-2 text-sm max-md:h-11 max-md:border-b max-md:border-grid max-md:px-3 max-md:text-base max-md:last:border-0"
+                    >
+                      <Checkbox
+                        checked={instrumentTypes.includes(opt.value)}
+                        onCheckedChange={() => toggleInstrumentType(opt.value)}
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="col-span-2 space-y-1.5 md:w-50">
+                <Label>Expiry Date</Label>
+                <NativeSelect
+                  value={expiry}
+                  onChange={(e) => setExpiry(e.target.value)}
+                  className="font-mono md:h-8"
+                >
+                  <option value="">All Expiries</option>
+                  {(expiries || []).map((e) => (
+                    <option key={e} value={e}>
+                      {e}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+
+              {/* Strike Range (for options only) */}
+              {showStrikeRange && (
+                <>
+                  <div className="space-y-1.5 md:w-35">
+                    <Label>Min Strike</Label>
+                    <Input
+                      type="number"
+                      placeholder="e.g., 24000"
+                      value={strikeMin}
+                      onChange={(e) => setStrikeMin(e.target.value)}
+                      className="text-right font-mono max-md:h-11"
+                    />
+                  </div>
+                  <div className="space-y-1.5 md:w-35">
+                    <Label>Max Strike</Label>
+                    <Input
+                      type="number"
+                      placeholder="e.g., 26000"
+                      value={strikeMax}
+                      onChange={(e) => setStrikeMax(e.target.value)}
+                      className="text-right font-mono max-md:h-11"
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {phone && submitButton}
+      </form>
+
+      <div className="grid flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)]">
+        {/* Recent Searches */}
+        {history.length > 0 ? (
+          <section className={cn('flex min-w-0 flex-col border-b border-line lg:border-b-0', RULE)}>
+            <PanelHeader
+              action={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearHistory}
+                  className="max-md:h-11"
+                >
+                  <Trash2 className="size-3.5" /> Clear
+                </Button>
+              }
+            >
+              <History className="size-4 text-text-2" />
+              Recent Searches
+            </PanelHeader>
+            <div className="flex flex-wrap content-start gap-2 p-3 xl:p-4">
               {history.map((entry) => {
                 const key = historyKey(entry)
                 return (
                   <div
                     key={key}
-                    className="inline-flex items-center gap-1 rounded-full bg-muted hover:bg-muted/70 transition-colors text-xs"
+                    className="inline-flex min-h-7 max-w-full items-stretch rounded-sm border border-line bg-raised text-xs transition-colors hover:bg-pressed"
                   >
                     <button
                       type="button"
                       onClick={() => applyHistoryEntry(entry)}
-                      className="px-3 py-1 font-mono"
+                      className="min-w-0 rounded-l-sm py-1 pr-1 pl-2.5 text-left font-mono text-foreground [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11 max-md:pl-3"
                       title="Click to re-run this search"
                     >
                       {formatHistoryLabel(entry)}
@@ -696,93 +818,75 @@ export default function Token() {
                     <button
                       type="button"
                       onClick={() => removeHistoryEntry(key)}
-                      className="pr-2 text-muted-foreground hover:text-foreground"
+                      className="inline-flex w-6 shrink-0 items-center justify-center rounded-r-sm text-text-3 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11 max-md:w-11"
                       title="Remove from history"
                       aria-label="Remove from history"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="size-3.5" />
                     </button>
                   </div>
                 )
               })}
             </div>
-          </CardContent>
-        </Card>
-      ) : null}
+          </section>
+        ) : null}
 
-      {/* Search Tips */}
-      <Alert>
-        <Info className="h-4 w-4" />
-        <AlertTitle>Search Tips</AlertTitle>
-        <AlertDescription className="space-y-3 mt-2">
-          {isCrypto ? (
-            <>
-              <div>
-                <div className="font-semibold mb-1">Crypto Search:</div>
-                <ul className="ml-2 space-y-0.5 text-sm">
-                  <li>
-                    Perpetual Futures:{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">BTCUSDFUT</code>,{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">ETHUSDFUT</code>
-                  </li>
-                  <li>
-                    Spot: <code className="bg-muted px-2 py-0.5 rounded">BTCINR</code>,{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">ETHINR</code>
-                  </li>
-                  <li>
-                    Options: <code className="bg-muted px-2 py-0.5 rounded">BTC 80000 CE</code>,{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">ETH 2000 PE</code>
-                  </li>
-                </ul>
-              </div>
-              <div className="text-xs text-muted-foreground mt-2">
-                <strong>Tip:</strong> Use F&O filters to narrow by underlying, expiry, and strike
-                price
-              </div>
-            </>
-          ) : (
-            <>
-              <div>
-                <div className="font-semibold mb-1">Stock Search:</div>
-                <ul className="ml-2 space-y-0.5 text-sm">
-                  <li>
-                    By symbol: <code className="bg-muted px-2 py-0.5 rounded">RELIANCE</code>,{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">INFY</code>
-                  </li>
-                  <li>
-                    By company name:{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">Reliance Industries</code>
-                  </li>
-                  <li>
-                    By token number: <code className="bg-muted px-2 py-0.5 rounded">2885</code>
-                  </li>
-                </ul>
-              </div>
-              <div>
-                <div className="font-semibold mb-1">Futures & Options:</div>
-                <ul className="ml-2 space-y-0.5 text-sm">
-                  <li>
-                    Futures: <code className="bg-muted px-2 py-0.5 rounded">nifty oct fut</code>,{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">banknifty dec fut</code>
-                  </li>
-                  <li>
-                    Call Options:{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">nifty 25000 ce</code>
-                  </li>
-                  <li>
-                    Put Options:{' '}
-                    <code className="bg-muted px-2 py-0.5 rounded">nifty 24000 pe</code>
-                  </li>
-                </ul>
-              </div>
-              <div className="text-xs text-muted-foreground mt-2">
-                <strong>Tip:</strong> Select the appropriate exchange (NFO for F&O, NSE for stocks)
-                for accurate results
-              </div>
-            </>
+        {/* Search Tips, announced as an alert. */}
+        <section
+          role="alert"
+          className={cn(
+            'min-w-0 border-line lg:border-l',
+            RULE,
+            history.length === 0 && 'lg:col-start-2'
           )}
-        </AlertDescription>
-      </Alert>
+        >
+          <PanelHeader>
+            <Info className="size-4 text-text-2" />
+            Search Tips
+          </PanelHeader>
+          <div className="space-y-4 p-3 xl:p-4">
+            {isCrypto ? (
+              <>
+                <div>
+                  <div className="mb-1 text-sm leading-5 font-semibold">Crypto Search:</div>
+                  <ul>
+                    <TipRow label="Perpetual Futures:">BTCUSDFUT, ETHUSDFUT</TipRow>
+                    <TipRow label="Spot:">BTCINR, ETHINR</TipRow>
+                    <TipRow label="Options:">BTC 80000 CE, ETH 2000 PE</TipRow>
+                  </ul>
+                </div>
+                <div className="text-xs leading-4 text-text-2">
+                  <strong className="font-semibold text-foreground">Tip:</strong> Use F&O filters to
+                  narrow by underlying, expiry, and strike price
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <div className="mb-1 text-sm leading-5 font-semibold">Stock Search:</div>
+                  <ul>
+                    <TipRow label="By symbol:">RELIANCE, INFY</TipRow>
+                    <TipRow label="By company name:">Reliance Industries</TipRow>
+                    <TipRow label="By token number:">2885</TipRow>
+                  </ul>
+                </div>
+                <div>
+                  <div className="mb-1 text-sm leading-5 font-semibold">Futures & Options:</div>
+                  <ul>
+                    <TipRow label="Futures:">nifty oct fut, banknifty dec fut</TipRow>
+                    <TipRow label="Call Options:">nifty 25000 ce</TipRow>
+                    <TipRow label="Put Options:">nifty 24000 pe</TipRow>
+                  </ul>
+                </div>
+                <div className="text-xs leading-4 text-text-2">
+                  <strong className="font-semibold text-foreground">Tip:</strong> Select the
+                  appropriate exchange (NFO for F&O, NSE for stocks) for accurate results
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      </div>
     </div>
   )
 }

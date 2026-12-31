@@ -7,7 +7,7 @@ The OpenScript compiler is TypeScript and runs in the browser; production
 carries no JavaScript runtime and this server has no compiler (see the module
 docstring of ``blueprints/openscript.py``). So the agent can store a script's
 source and nothing more. That is a state the platform already has a meaning for:
-a source with no compiled program beside it opens in the /trading editor, which
+a source with no compiled program beside it opens in the /charts editor, which
 compiles and plots it, and nothing on the server will run it until the trader
 saves it from that editor with a clean console. Every result here says so,
 because "saved" must not be read as "compiled" or "deployed".
@@ -16,7 +16,7 @@ One write path
 --------------
 
 The file work is ``services.openscript_store.write_script``, the same function
-the /trading save route calls: one name rule, one size limit, one per-file lock
+the /charts save route calls: one name rule, one size limit, one per-file lock
 and an atomic replace with a backup. That function removes the compiled program
 of a script it replaces, so the agent asks it never to replace one that has a
 program: that program is what a deployed strategy starts from, and saving source
@@ -36,12 +36,12 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from zoneinfo import ZoneInfo
 
 from services import openscript_store
-from services.agent.prompts import wrap_tool_result
 from services.agent.tools.base import (
     SERVICE_BUSY_MESSAGE,
     OpenAlgoToolkit,
     _HubTimeout,
     call_service,
+    refuse_reordering,
     strip_code_fence,
 )
 from utils import real_threading
@@ -59,11 +59,25 @@ MAX_LISTED_FILES = 200
 
 #: The extension every stored script carries.
 EXTENSION = ".oscript"
+SAVE_TOOL = "save_openscript"
+
+
+def written_source(source: str) -> str:
+    """The text a save writes for ``source``: a fence wrapped around all of it removed,
+    since that is the model's markdown habit, not the script."""
+    return strip_code_fence(source) if source.lstrip().startswith("```") else source
+
+
+def script_name(filename: str) -> str:
+    """The file name a save writes for ``filename``, before the name rule is checked."""
+    name = filename.strip()
+    return name if name.lower().endswith(EXTENSION) else name + EXTENSION
+
 
 #: What the trader does next, stated in every successful save.
 NEXT_STEP = (
     "Saved as source only. Nothing has compiled it yet, so it may still have errors, and it "
-    "cannot run as a strategy until it is compiled. The trader opens /trading and picks {file} "
+    "cannot run as a strategy until it is compiled. The trader opens /charts and picks {file} "
     "in the OpenScript editor: it compiles there, plots on the chart and lists any errors in the "
     "console. Saving it from that editor once the console is clean stores the compiled program "
     "a strategy needs before it can be backtested or deployed."
@@ -96,7 +110,7 @@ def _write(filename: str, source: bytes, replace: bool) -> openscript_store.Save
 
 
 class OpenScriptToolkit(OpenAlgoToolkit):
-    """Save an OpenScript source for the /trading editor, and list stored scripts."""
+    """Save an OpenScript source for the /charts editor, and list stored scripts."""
 
     def __init__(self, context: ToolContext) -> None:
         """Register the two tools with agno.
@@ -108,7 +122,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
             context,
             name="openscript_gen",
             tools=[self.list_openscripts, self.save_openscript],
-            requires_confirmation_tools=["save_openscript"],
+            requires_confirmation_tools=[SAVE_TOOL],
         )
 
     # -- tools ---------------------------------------------------------------
@@ -160,7 +174,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
                 "truncated": len(entries) > MAX_LISTED_FILES,
                 "scripts": scripts,
                 "note": (
-                    "A script with compiled=false opens in the /trading OpenScript editor but "
+                    "A script with compiled=false opens in the /charts OpenScript editor but "
                     "cannot run as a strategy until it is saved from there with a clean console."
                 ),
             },
@@ -171,7 +185,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
 
         Show the operator the full source before calling this. It is stored as
         source only: nothing compiles it here, so tell the operator to open it
-        in the OpenScript editor on /trading, where it compiles, plots and lists
+        in the OpenScript editor on /charts, where it compiles, plots and lists
         any errors, and that saving it there with a clean console is what lets
         it run as a strategy. Never say it compiled or is running.
 
@@ -179,10 +193,10 @@ class OpenScriptToolkit(OpenAlgoToolkit):
         list_openscripts first and choose a new name. Pass replace=true only
         when the operator asked you to change that script, and tell them first
         that it will be replaced (the previous source is kept as a .bak file).
-        A script that has been compiled in /trading (compiled=true in
+        A script that has been compiled in /charts (compiled=true in
         list_openscripts) is never replaced, even with replace=true: it may be
         deployed and running, so save under a new name or tell the operator to
-        edit it in the /trading OpenScript editor.
+        edit it in the /charts OpenScript editor.
 
         Args:
             filename: The script's file name, for example ``ema_cross`` or
@@ -199,7 +213,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
         Returns:
             JSON with ``saved``, ``file``, ``bytes``, ``lines``, ``replaced``,
             ``compiled`` (always false) and ``next_step``, what the trader does
-            in /trading.
+            in /charts.
         """
         tool = "save_openscript"
         name = self._require_filename(filename)
@@ -281,9 +295,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
             self.invalid_argument(
                 "filename", "it is empty.", "Pass a short name such as 'ema_cross'."
             )
-        name = filename.strip()
-        if not name.lower().endswith(EXTENSION):
-            name += EXTENSION
+        name = script_name(filename)
         if not openscript_store.SAFE_NAME.match(name):
             self.invalid_argument(
                 "filename",
@@ -306,11 +318,11 @@ class OpenScriptToolkit(OpenAlgoToolkit):
         if conflict.compiled:
             self.invalid_argument(
                 "filename",
-                f"{name} has been compiled and saved from the /trading editor, so it may be "
+                f"{name} has been compiled and saved from the /charts editor, so it may be "
                 "deployed and running as a strategy, and saving source over it would stop it "
                 "from starting next time. replace=true does not override this.",
                 "Save under a new name, or tell the operator to make this change in the "
-                "OpenScript editor on /trading.",
+                "OpenScript editor on /charts.",
             )
         self.invalid_argument(
             "filename",
@@ -334,7 +346,8 @@ class OpenScriptToolkit(OpenAlgoToolkit):
             The text to write.
 
         Raises:
-            RetryAgentRun: When it is not a string, is empty, or is too large.
+            RetryAgentRun: When it is not a string, is empty, is too large, or
+                holds a character that reorders how it reads.
         """
         if not isinstance(source, str):
             self.invalid_argument(
@@ -342,7 +355,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
                 f"it is a {type(source).__name__}, not a string.",
                 "Pass the complete OpenScript source as one string.",
             )
-        text = strip_code_fence(source) if source.lstrip().startswith("```") else source
+        text = written_source(source)
         if not text.strip():
             self.invalid_argument("source", "it is empty.", "Pass the complete OpenScript source.")
         size = len(text.encode("utf-8"))
@@ -352,6 +365,7 @@ class OpenScriptToolkit(OpenAlgoToolkit):
                 f"it is {size} bytes and the limit is {openscript_store.MAX_SOURCE_BYTES}.",
                 "Write a shorter script.",
             )
+        refuse_reordering("source", text)
         return text
 
     # -- helpers -------------------------------------------------------------
@@ -366,4 +380,4 @@ class OpenScriptToolkit(OpenAlgoToolkit):
         Returns:
             A ``<tool_result>`` block wrapping the capped JSON.
         """
-        return wrap_tool_result(tool, self.to_json(payload))
+        return self.wrap_result(tool, payload)

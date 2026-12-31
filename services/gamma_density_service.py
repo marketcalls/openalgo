@@ -4,7 +4,8 @@ Gamma Density Service
 Computes the "Gamma Density" view (inspired by Vtrender's Gamma Density chart):
 
   * Density (Γ×OI)   - per-strike dealer gamma exposure = option gamma × open
-                       interest, summed across CE and PE legs. The orange curve.
+                       interest in the units the price is quoted in, summed
+                       across CE and PE legs. The orange curve.
   * Convexity Zone   - a Gaussian centred on spot whose width is the 1σ expected
                        move (from ATM IV). The green bell. Marks where price is
                        statistically expected to gravitate / accelerate.
@@ -24,15 +25,20 @@ Functions:
 """
 
 import math
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
+from services.oi_units import units_per_oi
 from services.option_chain_service import get_option_chain
 from services.option_greeks_service import (
     DEFAULT_INTEREST_RATES,
     _resolve_forward_price,
+    at_or_above_no_arbitrage_bound,
+    black76_implied_volatility,
     calculate_time_to_expiry,
+    get_exchange_expiry_time,
     get_underlying_exchange,
+    iv_too_high_for_time_left,
 )
 from utils.logging import get_logger
 
@@ -68,47 +74,52 @@ _MONTH_MAP = {
 }
 
 
-def _expiry_datetime(expiry_date: str, exchange: str) -> datetime:
+def _expiry_datetime(expiry_date: str, exchange: str, underlying: str) -> datetime:
     """
-    Build an expiry datetime from a DDMMMYY string and exchange.
-
-    Uses the same default expiry times as option_greeks_service.parse_option_symbol:
-    NFO/BFO 15:30, CDS 12:30, MCX 23:30.
+    Build an expiry datetime from a DDMMMYY string, exchange and underlying.
 
     Args:
         expiry_date: Expiry in DDMMMYY format (e.g. 30JAN26)
         exchange: Options exchange (NFO, BFO, CDS, MCX, ...)
+        underlying: Underlying symbol
 
     Returns:
-        Naive datetime at the exchange close (interpreted as IST downstream)
+        Naive datetime at the expiry cut-off (interpreted as IST downstream)
     """
     day = int(expiry_date[:2])
     month = _MONTH_MAP[expiry_date[2:5].upper()]
     year = 2000 + int(expiry_date[5:7])
-
-    ex = exchange.upper()
-    if ex == "MCX":
-        hour, minute = 23, 30
-    elif ex == "CDS":
-        hour, minute = 12, 30
-    else:  # NFO, BFO, crypto, equity
-        hour, minute = 15, 30
+    hour, minute = get_exchange_expiry_time(
+        exchange.upper(), base_symbol=underlying.upper(), expiry_date=date(year, month, day)
+    )
 
     return datetime(year, month, day, hour, minute)
 
 
-def _safe_iv(black76, price: float, F: float, K: float, r: float, t: float, flag: str) -> float | None:
-    """Black-76 implied volatility (decimal), or None if it cannot be inverted."""
+# The volatility of a leg whose IV is not reported (at or above the no-arbitrage
+# bound, or more than the time left can carry): it is worth its intrinsic value,
+# so its gamma is 0, as in the option chain and the Greeks API.
+NOT_REPORTED_IV = 0.0
+
+
+def _safe_iv(price: float, F: float, K: float, r: float, t: float, flag: str) -> float | None:
+    """
+    Black-76 implied volatility (decimal); NOT_REPORTED_IV when it is not
+    reported; None if it cannot be inverted (the strike then takes the ATM IV).
+    """
     if not price or price <= 0 or F <= 0 or K <= 0 or t <= 0:
         return None
+    if at_or_above_no_arbitrage_bound(price, F, K, r, t, flag):
+        return NOT_REPORTED_IV
     try:
-        # black76.implied_volatility(price, F, K, r, t, flag) -> decimal
-        iv = black76.implied_volatility(price, F, K, r, t, flag)
-        if iv is None or not math.isfinite(iv) or iv <= 0 or iv > 5:
-            return None
-        return iv
+        iv = black76_implied_volatility(price, F, K, r, t, flag)
     except Exception:
         return None
+    if iv is None or not math.isfinite(iv) or iv <= 0:
+        return None
+    if iv_too_high_for_time_left(iv, t):
+        return NOT_REPORTED_IV
+    return iv
 
 
 def _safe_gamma(black76, flag: str, F: float, K: float, t: float, r: float, sigma: float) -> float:
@@ -190,7 +201,7 @@ def calculate_gamma_density(
             )
 
         # 2. Time to expiry
-        expiry_dt = _expiry_datetime(expiry_date, exchange)
+        expiry_dt = _expiry_datetime(expiry_date, exchange, underlying)
         t_years, dte_days = calculate_time_to_expiry(expiry_dt)
         t_intraday = min(t_years, _INTRADAY_T_YEARS) if t_years > 0 else _INTRADAY_T_YEARS
 
@@ -210,6 +221,22 @@ def calculate_gamma_density(
             api_key,
         )
         F = forward or spot_price
+        lot_size = next(
+            (
+                leg["lotsize"]
+                for item in full_chain
+                for leg in (item.get("ce"), item.get("pe"))
+                if leg and leg.get("lotsize")
+            ),
+            1,
+        )
+        per_contract = units_per_oi(
+            exchange,
+            lot_size,
+            underlying=base_for_forward,
+            expiry=expiry_dt.date(),
+            if_unit_unknown=1,
+        )
 
         # 3. Pass one: per-strike IV (CE / PE) + ATM IV
         strikes: list[dict[str, Any]] = []
@@ -227,10 +254,10 @@ def calculate_gamma_density(
             ce_ltp = ce.get("ltp", 0) or 0
             pe_ltp = pe.get("ltp", 0) or 0
 
-            ce_iv = _safe_iv(black76, ce_ltp, F, K, r, t_years, "c")
-            pe_iv = _safe_iv(black76, pe_ltp, F, K, r, t_years, "p")
+            ce_iv = _safe_iv(ce_ltp, F, K, r, t_years, "c")
+            pe_iv = _safe_iv(pe_ltp, F, K, r, t_years, "p")
 
-            side_ivs = [v for v in (ce_iv, pe_iv) if v is not None]
+            side_ivs = [v for v in (ce_iv, pe_iv) if v]
             strike_iv = sum(side_ivs) / len(side_ivs) if side_ivs else None
             if strike_iv is not None:
                 valid_ivs.append(strike_iv)
@@ -268,16 +295,16 @@ def calculate_gamma_density(
 
         for s in strikes:
             K = s["strike"]
-            ce_sigma = s["ce_iv"] or atm_iv
-            pe_sigma = s["pe_iv"] or atm_iv
+            ce_sigma = atm_iv if s["ce_iv"] is None else s["ce_iv"]
+            pe_sigma = atm_iv if s["pe_iv"] is None else s["pe_iv"]
 
             ce_g_exp = _safe_gamma(black76, "c", F, K, t_years, r, ce_sigma)
             pe_g_exp = _safe_gamma(black76, "p", F, K, t_years, r, pe_sigma)
             ce_g_intra = _safe_gamma(black76, "c", F, K, t_intraday, r, ce_sigma)
             pe_g_intra = _safe_gamma(black76, "p", F, K, t_intraday, r, pe_sigma)
 
-            density_expiry = ce_g_exp * s["ce_oi"] + pe_g_exp * s["pe_oi"]
-            density_intraday = ce_g_intra * s["ce_oi"] + pe_g_intra * s["pe_oi"]
+            density_expiry = (ce_g_exp * s["ce_oi"] + pe_g_exp * s["pe_oi"]) * per_contract
+            density_intraday = (ce_g_intra * s["ce_oi"] + pe_g_intra * s["pe_oi"]) * per_contract
 
             if density_expiry > max_expiry:
                 max_expiry = density_expiry

@@ -1,4 +1,5 @@
 import { Navigate, Outlet } from 'react-router'
+import { AgentEvents } from '@/components/agent/AgentEvents'
 import { SocketProvider } from '@/components/socket/SocketProvider'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -19,6 +20,7 @@ export function FullWidthLayout() {
 
   return (
     <SocketProvider>
+      <AgentEvents />
       <div className="h-screen bg-background flex flex-col overflow-hidden">
         <Outlet />
       </div>

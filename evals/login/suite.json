@@ -1,0 +1,22 @@
+{
+  "suites": [
+    {
+      "name": "login",
+      "area": "login",
+      "tier": "hermetic",
+      "entry": "evals.login.suite:run",
+      "timeout_s": 900,
+      "cases": "cases.json",
+      "why": "Sign-in, sessions, the second factor, API keys, broker login and device sign-in hold through the real routes: no replay, no skipped step, no session or key that outlives its end."
+    },
+    {
+      "name": "login-performance",
+      "area": "login",
+      "tier": "hermetic",
+      "entry": "evals.login.suite:run_performance",
+      "timeout_s": 600,
+      "cases": "performance.json",
+      "why": "A sign-in, an API key check and a session check stay cheap enough that a busy trader or a burst of bad keys cannot slow the platform."
+    }
+  ]
+}

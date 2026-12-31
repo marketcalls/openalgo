@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import type { ForwardSource } from '@/types/option-chain'
 import {
   black76Greeks,
   black76Price,
@@ -432,7 +436,94 @@ describe('legGreeks fallbacks', () => {
     // leg is worth ~0 and has ~0 delta; keying the fallback off the option type
     // alone would wrongly report a full-delta position.
     const g = legGreeks('c', F, 26000, t, 0, 25000)
-    expect(g).toEqual({ iv: 0, delta: 0, gamma: 0, theta: 0, vega: 0 })
+    expect(g).toEqual({ iv: null, delta: 0, gamma: 0, theta: 0, vega: 0 })
+  })
+
+  it('gives a leg at the no-arbitrage bound no IV and the Greeks of its intrinsic value', () => {
+    const intrinsicOnly = (delta: number) => ({ iv: null, delta, gamma: 0, theta: 0, vega: 0 })
+    expect(legGreeks('c', F, 24000, t, 0, F)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 20000, t, 0, F)).toEqual(intrinsicOnly(1))
+    expect(legGreeks('p', F, 21000, t, 0, 21000)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('p', F, 26000, t, 0, 26000)).toEqual(intrinsicOnly(-1))
+  })
+})
+
+/**
+ * Expected values from Black-76 written with math.erfc in Python, and its
+ * volatility found by bisection over sigma * sqrt(t): not from this module.
+ */
+describe('implied volatility above 500 percent', () => {
+  const F = 24000
+  const twoDays = 2 / 365
+  const oneSecond = 1 / (365 * 86400)
+
+  it('solves a call two days out at 600 percent and prices its Greeks there', () => {
+    const g = legGreeks('c', F, 26400, twoDays, 0, 3328.4919055857445)
+    expectClose(g?.iv ?? Number.NaN, 600, 1e-7, 'iv')
+    expectClose(g?.delta ?? Number.NaN, 0.502982075865889, 1e-7, 'delta')
+    expectClose(g?.gamma ?? Number.NaN, 3.742543654292068e-5, 1e-7, 'gamma')
+    expectClose(g?.theta ?? Number.NaN, -1063.087468704114, 1e-7, 'theta')
+    expectClose(g?.vega ?? Number.NaN, 7.087249791360761, 1e-7, 'vega')
+  })
+
+  it('solves a put at 750 percent with a 6.5 percent rate', () => {
+    const sigma = impliedVolatility(3556.6056051286873, 'p', F, 21000, twoDays, 0.065)
+    expectClose(sigma ?? Number.NaN, 7.5, 1e-7, 'sigma')
+  })
+
+  it('solves a stale price one second before the cut-off to its own volatility', () => {
+    expectClose(
+      impliedVolatility(10, 'c', F, 24000, oneSecond, 0) ?? Number.NaN,
+      5.865189057812988,
+      1e-7,
+      'at the money'
+    )
+    expectClose(
+      impliedVolatility(10, 'c', F, 24100, oneSecond, 0) ?? Number.NaN,
+      24.91030045156195,
+      1e-7,
+      'out of the money'
+    )
+  })
+
+  const intrinsicOnly = (delta: number) => ({ iv: null, delta, gamma: 0, theta: 0, vega: 0 })
+
+  it('reports no IV for a leg that needs more than 500 percent with under a day left', () => {
+    expect(legGreeks('c', F, 24000, oneSecond, 0, 10)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 24100, oneSecond, 0, 10)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 24000, oneSecond, 0, 300)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', 24100, 24000, oneSecond, 0, 140)).toEqual(intrinsicOnly(1))
+  })
+
+  it('keeps the full delta of a deep in-the-money leg five minutes out', () => {
+    // 1002 is 2 points over intrinsic and solves to 618 percent (calls) and 593 (puts).
+    const fiveMinutes = 300 / (365 * 86400)
+    expect(legGreeks('c', F, 23000, fiveMinutes, 0, 1002)).toEqual(intrinsicOnly(1))
+    expect(legGreeks('p', F, 25000, fiveMinutes, 0, 1002)).toEqual(intrinsicOnly(-1))
+  })
+
+  it('draws the line at a day: 600 percent a minute inside it has no IV, a minute outside it does', () => {
+    expect(legGreeks('c', F, 24000, (86400 - 60) / (365 * 86400), 0, 2993.606214322437)).toEqual(
+      intrinsicOnly(0)
+    )
+    const outside = legGreeks('c', F, 24000, (86400 + 60) / (365 * 86400), 0, 2995.6687874000218)
+    expectClose(outside?.iv ?? Number.NaN, 600, 1e-7, 'iv a minute outside a day')
+  })
+
+  it('draws the line at 500 percent inside the day', () => {
+    const oneHour = 3600 / (365 * 86400)
+    expectClose(
+      legGreeks('c', F, 24000, oneHour, 0, 460.29890233814695)?.iv ?? Number.NaN,
+      450,
+      1e-7,
+      'iv at 450 percent an hour out'
+    )
+    expect(legGreeks('c', F, 24000, oneHour, 0, 562.5607912082596)).toEqual(intrinsicOnly(0))
+  })
+
+  it('finds no volatility for a call at its forward or a put at its strike', () => {
+    expect(impliedVolatility(F, 'c', F, 24000, twoDays, 0)).toBeNull()
+    expect(impliedVolatility(21000, 'p', F, 21000, twoDays, 0)).toBeNull()
   })
 })
 
@@ -460,16 +551,179 @@ describe('priceForGreeks', () => {
   })
 })
 
+/**
+ * The cases the server's `services/parity_forward.py` answers in
+ * `test/test_parity_forward.py`. Each forward is written out by hand from
+ * put-call parity, so the page and the server cannot drift apart.
+ */
+interface ParityVector {
+  name: string
+  atm_strike: number
+  underlying_ltp: number
+  years_to_expiry: number
+  /** [strike, call price, put price], 0 for an unpriced leg */
+  pairs: [number, number, number][]
+  /** null when the ATM pair has no price and the underlying is the forward */
+  forward: number | null
+  source: ForwardSource
+}
+
+const PARITY_VECTORS = (
+  JSON.parse(
+    readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../../test/fixtures/parity_forward/vectors.json'
+      ),
+      'utf-8'
+    )
+  ) as { vectors: ParityVector[] }
+).vectors
+
 describe('forwardFromParity', () => {
   it('recovers the forward from the ATM legs', () => {
     // A NIFTY future 80 points over spot: parity must find it, not the spot LTP.
-    expect(forwardFromParity(24000, 350, 270, 23950)).toBeCloseTo(24080, 10)
+    const legs = [{ strike: 24000, cePrice: 350, pePrice: 270 }]
+    expect(forwardFromParity(legs, 24000, 23950, 7 / 365)).toEqual({
+      price: 24080,
+      source: 'atm_pair',
+    })
   })
 
   it('falls back to the underlying LTP when an ATM leg is unpriced', () => {
-    expect(forwardFromParity(24000, 0, 270, 23950)).toBe(23950)
-    expect(forwardFromParity(24000, 350, 0, 23950)).toBe(23950)
-    expect(forwardFromParity(undefined, 350, 270, 23950)).toBe(23950)
+    const underlying = { price: 23950, source: 'underlying' }
+    const week = 7 / 365
+    expect(
+      forwardFromParity([{ strike: 24000, cePrice: 0, pePrice: 270 }], 24000, 23950, week)
+    ).toEqual(underlying)
+    expect(
+      forwardFromParity([{ strike: 24000, cePrice: 350, pePrice: 0 }], 24000, 23950, week)
+    ).toEqual(underlying)
+    expect(
+      forwardFromParity([{ strike: 24000, cePrice: 350, pePrice: 270 }], undefined, 23950, week)
+    ).toEqual(underlying)
+    expect(forwardFromParity([], 24000, 23950, week)).toEqual(underlying)
+  })
+
+  it('reads every shared case', () => {
+    expect(PARITY_VECTORS).toHaveLength(44)
+    expect([...new Set(PARITY_VECTORS.map((vector) => vector.source))].sort()).toEqual([
+      'atm_pair',
+      'atm_pair_unconfirmed',
+      'strikes_around_atm',
+      'underlying',
+    ])
+  })
+
+  it.each(PARITY_VECTORS)('$name', (vector) => {
+    const legs = vector.pairs.map(([strike, cePrice, pePrice]) => ({ strike, cePrice, pePrice }))
+
+    const forward = forwardFromParity(
+      legs,
+      vector.atm_strike,
+      vector.underlying_ltp,
+      vector.years_to_expiry
+    )
+
+    expect(forward.price).toBeCloseTo(vector.forward ?? vector.underlying_ltp, 8)
+    expect(forward.source).toBe(vector.source)
+  })
+
+  it.each([
+    // 2% of 20000 is 400 points either side, and half a year of carry at 10%
+    // is 1000 more above the underlying, none below it.
+    [0, 20390, 'atm_pair'],
+    [0, 19610, 'atm_pair'],
+    [0, 20410, 'atm_pair_unconfirmed'],
+    [0, 19590, 'atm_pair_unconfirmed'],
+    [0.5, 21390, 'atm_pair'],
+    [0.5, 21410, 'atm_pair_unconfirmed'],
+    [0.5, 19610, 'atm_pair'],
+    [0.5, 19590, 'atm_pair_unconfirmed'],
+    [0.5, 18610, 'atm_pair_unconfirmed'],
+    // A time left below zero allows no carry, and takes nothing off the 2%.
+    [-1, 20390, 'atm_pair'],
+    [-1, 19610, 'atm_pair'],
+  ])('lets the underlying vouch for 2% either side and for carry above it only: %s years, %s', (years, price, source) => {
+    const legs = [{ strike: 20000, cePrice: price - 20000 + 2000, pePrice: 2000 }]
+
+    expect(forwardFromParity(legs, 20000, 20000, years)).toEqual({ price, source })
+  })
+
+  it.each([
+    // The ATM put has no price. The lower strike says 20000, and 2% of that is 400 points.
+    [20000, 20390, { price: 20195, source: 'strikes_around_atm' }],
+    [20000, 20410, { price: 20000, source: 'underlying' }],
+  ])('lets strikes within 2% of each other stand in for an unpriced ATM pair: %s and %s', (lower, upper, expected) => {
+    const legs = [
+      { strike: 19900, cePrice: lower - 19900 + 300, pePrice: 300 },
+      { strike: 20000, cePrice: 250, pePrice: 0 },
+      { strike: 20100, cePrice: upper - 20100 + 300, pePrice: 300 },
+    ]
+
+    expect(forwardFromParity(legs, 20000, 20000, 0)).toEqual(expected)
+  })
+
+  it.each([
+    // Two strikes that agree may both be old, so they are held to the
+    // underlying as an ATM pair is: 2% of 20000 either side, carry above it only.
+    [0, 20390, true],
+    [0, 19610, true],
+    [0, 20410, false],
+    [0, 19590, false],
+    [0.5, 21390, true],
+    [0.5, 21410, false],
+    [0.5, 19610, true],
+    [0.5, 19590, false],
+    [-1, 20390, true],
+    [-1, 19610, true],
+  ])('holds strikes standing in for an unpriced ATM pair to the underlying: %s years, both on %s', (years, bothSay, standsIn) => {
+    const legs = [
+      { strike: 19900, cePrice: bothSay - 19900 + 1000, pePrice: 1000 },
+      { strike: 20000, cePrice: 250, pePrice: 0 },
+      { strike: 20100, cePrice: bothSay - 20100 + 1000, pePrice: 1000 },
+    ]
+
+    expect(forwardFromParity(legs, 20000, 20000, years)).toEqual(
+      standsIn
+        ? { price: bothSay, source: 'strikes_around_atm' }
+        : { price: 20000, source: 'underlying' }
+    )
+  })
+
+  it('measures the allowance from the underlying, not from the ATM strike', () => {
+    // 19750 is 1.25% under the ATM strike of 20000 and 2.7% under an underlying of 20300.
+    const lonePair = [{ strike: 20000, cePrice: 1750, pePrice: 2000 }]
+    const unpricedAtm = [
+      { strike: 19900, cePrice: 850, pePrice: 1000 },
+      { strike: 20000, cePrice: 250, pePrice: 0 },
+      { strike: 20100, cePrice: 650, pePrice: 1000 },
+    ]
+
+    expect(forwardFromParity(lonePair, 20000, 20300, 0)).toEqual({
+      price: 19750,
+      source: 'atm_pair_unconfirmed',
+    })
+    expect(forwardFromParity(unpricedAtm, 20000, 20300, 0)).toEqual({
+      price: 20300,
+      source: 'underlying',
+    })
+  })
+
+  it.each([
+    // Two strikes vote against an ATM pair on 21000. The lower says 20000, and
+    // 2% of that is 400 points: a second within it makes a majority of the
+    // three priced pairs, one outside it does not.
+    [20390, 20195, 'strikes_around_atm'],
+    [20410, 21000, 'atm_pair_unconfirmed'],
+  ])('outvotes the ATM pair only with strikes within 2% of each other: %s', (second, price, source) => {
+    const legs = [
+      { strike: 19900, cePrice: 400, pePrice: 300 },
+      { strike: 20000, cePrice: 3000, pePrice: 2000 },
+      { strike: 20100, cePrice: second - 20100 + 300, pePrice: 300 },
+    ]
+
+    expect(forwardFromParity(legs, 20000, 20000, 0)).toEqual({ price, source })
   })
 })
 

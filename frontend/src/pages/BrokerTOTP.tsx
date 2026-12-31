@@ -1,13 +1,25 @@
-import { AlertTriangle, ArrowLeft, ExternalLink, Loader2, Shield } from 'lucide-react'
+import { ArrowLeft, CircleAlert, ExternalLink, Shield, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
+import { syncBrokerSession } from '@/components/auth/AuthSync'
 import { BrokerAuthSignOut } from '@/components/auth/BrokerAuthSignOut'
+import { MarkTile, PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import {
+  ACTION,
+  CAPTION,
+  FIELD,
+  FIELD_STACK,
+  FORM_STACK,
+  LEAD,
+} from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
+import { readJsonReply } from '@/lib/jsonReply'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -259,6 +271,22 @@ const brokerFields: Record<string, BrokerConfig> = {
     ],
     callbackUrl: '/shoonya/callback',
   },
+  sahi: {
+    fields: [
+      {
+        name: 'totp',
+        label: 'TOTP code',
+        type: 'text',
+        placeholder: 'Enter 6-digit TOTP',
+        maxLength: 6,
+        pattern: '[0-9]{6}',
+        inputMode: 'numeric',
+        hint: 'For a TOTP key, the code your authenticator app shows. Leave it blank for a Regular key you approved in the Sahi API Dashboard today.',
+        optional: true,
+      },
+    ],
+    callbackUrl: '/sahi/callback',
+  },
   tradejini: {
     fields: [
       {
@@ -322,11 +350,16 @@ const brokerNames: Record<string, string> = {
   motilal: 'Motilal Oswal',
   mstock: 'MStock',
   nubra: 'Nubra (Nuvama)',
+  sahi: 'Sahi',
   samco: 'Samco',
   shoonya: 'Shoonya',
   tradejini: 'Tradejini',
   zebu: 'Zebu',
 }
+
+/** A link in the footer line: 44 tall on touch widths. */
+const FOOTER_LINK =
+  'inline-flex h-11 items-center gap-1 rounded-sm text-text-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:h-auto'
 
 export default function BrokerTOTP() {
   const { broker } = useParams<{ broker: string }>()
@@ -400,10 +433,21 @@ export default function BrokerTOTP() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      // A sign-in succeeded only when the server says so: a reply can come back
+      // with status 200 and an error in its body, and a failed status is never
+      // a success whatever the body says.
+      const data = await readJsonReply(response)
 
-      if (data.status === 'success' || response.ok) {
+      if (data.status === 'success') {
         login(formData.userid || formData.mobile || '', broker || '')
+        // No page reload follows, so load the API key, capabilities and app
+        // mode now; without the key every order ticket stays disabled.
+        if (!(await syncBrokerSession())) {
+          setError(
+            'Signed in, but OpenAlgo could not load the session, so orders stay disabled. Reload the page to finish.'
+          )
+          return
+        }
         showToast.success('Authentication successful')
         navigate('/dashboard')
       } else {
@@ -432,50 +476,50 @@ export default function BrokerTOTP() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center py-8 px-4">
-      <div className="container max-w-md">
-        <Card className="shadow-xl">
-          <CardHeader className="text-center relative">
+    <SignInFrame>
+      <SignInSplit
+        head={
+          <div className="flex flex-col gap-4 lg:gap-6">
             <Button
               variant="ghost"
-              size="sm"
-              className="absolute left-4 top-4"
+              className="-ml-2.5 h-11 w-fit text-text-2 lg:h-8"
               onClick={() => navigate('/broker')}
             >
-              <ArrowLeft className="h-4 w-4 mr-2" />
+              <ArrowLeft />
               Back
             </Button>
-            <div className="flex justify-center mb-4 pt-6">
-              <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center">
-                <Shield className="h-8 w-8 text-primary" />
+            <div className="flex flex-col gap-3 lg:gap-4">
+              {/* The tile sits before the title on a phone and above it from 1024. */}
+              <div className="flex items-center gap-3 lg:flex-col lg:items-start lg:gap-6">
+                <MarkTile icon={Shield} />
+                <PlateTitle as="div">{brokerName} Login</PlateTitle>
               </div>
+              <p className={LEAD}>Enter your credentials to authenticate with {brokerName}</p>
             </div>
-            <CardTitle className="text-2xl">{brokerName} Login</CardTitle>
-            <CardDescription>
-              Enter your credentials to authenticate with {brokerName}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
+          </div>
+        }
+        panel={
+          <div className="flex flex-col gap-6">
             {/* Warning Alert if present */}
             {config.warning && (
-              <Alert variant="warning" className="mb-4">
-                <AlertTriangle className="h-4 w-4" />
+              <Alert variant="warning">
+                <TriangleAlert />
                 <AlertDescription>{config.warning}</AlertDescription>
               </Alert>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className={FORM_STACK}>
               {config.fields.map((field) => (
-                <div key={field.name} className="space-y-2">
+                <div key={field.name} className={FIELD_STACK}>
                   <Label htmlFor={field.name}>
                     {field.label}
                     {field.optional && (
-                      <span className="text-muted-foreground ml-1">(optional)</span>
+                      <span className="ml-1 font-normal text-text-3">(optional)</span>
                     )}
                   </Label>
                   <div className="relative">
                     {field.prefix && (
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">
+                      <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-sm text-text-2">
                         {field.prefix}
                       </span>
                     )}
@@ -497,59 +541,65 @@ export default function BrokerTOTP() {
                             ? 'one-time-code'
                             : 'off'
                       }
-                      className={field.prefix ? 'pl-12' : ''}
+                      className={cn(
+                        FIELD,
+                        field.prefix && 'pl-12',
+                        // Codes and phone numbers are figures: mono, so each digit sits in its column.
+                        (field.inputMode === 'numeric' || field.inputMode === 'tel') &&
+                          'font-mono placeholder:font-sans'
+                      )}
                     />
                   </div>
-                  {field.hint && <p className="text-xs text-muted-foreground">{field.hint}</p>}
+                  {field.hint && <p className={CAPTION}>{field.hint}</p>}
                 </div>
               ))}
 
               {error && (
                 <Alert variant="destructive">
+                  <CircleAlert />
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               )}
 
-              <Button type="submit" className="w-full" disabled={isLoading}>
+              <Button type="submit" className={cn(ACTION, 'w-full')} disabled={isLoading}>
                 {isLoading ? (
                   <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Spinner />
                     Authenticating...
                   </>
                 ) : (
                   <>
-                    <Shield className="mr-2 h-4 w-4" />
+                    <Shield />
                     Authenticate
                   </>
                 )}
               </Button>
             </form>
 
-            <div className="mt-6 space-y-3 text-center text-sm text-muted-foreground">
-              <p>Your credentials are securely transmitted and encrypted.</p>
-              <div className="flex items-center justify-center gap-4">
-                <Link
-                  to="/broker"
-                  className="text-primary hover:underline inline-flex items-center gap-1"
-                >
-                  <ArrowLeft className="h-3 w-3" />
+            <div className="flex flex-col gap-3 text-sm leading-5">
+              <p className="text-xs leading-4 text-text-3">
+                Your credentials are securely transmitted and encrypted.
+              </p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-0">
+                <Link to="/broker" className={FOOTER_LINK}>
+                  <ArrowLeft aria-hidden="true" className="size-3.5" />
                   Back to Broker Selection
                 </Link>
                 <a
                   href="https://docs.openalgo.in"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-primary hover:underline inline-flex items-center gap-1"
+                  className={FOOTER_LINK}
                 >
                   Documentation
-                  <ExternalLink className="h-3 w-3" />
+                  <ExternalLink aria-hidden="true" className="size-3.5" />
                 </a>
-                <BrokerAuthSignOut />
+                <BrokerAuthSignOut className="h-11 md:h-auto" />
               </div>
             </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+          </div>
+        }
+      />
+    </SignInFrame>
   )
 }

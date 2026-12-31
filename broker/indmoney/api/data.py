@@ -610,13 +610,24 @@ class BrokerData:
                 key in quote for key in ["ltp", "live_price", "day_open", "day_high", "day_low"]
             ):
                 succeeded += 1
+                # The full quote embeds the 5-level book (market_depth); its
+                # first level is the best bid/ask. Prices and quantities come as
+                # strings, quantities with Indian digit grouping ("3,120").
+                # Without this the option chain showed 0 bid/ask on every strike.
+                book = self._extract_market_depth(quote.get("market_depth"), scrip_code)
+                levels = book.get("depth") or []
+                best = levels[0] if levels and isinstance(levels[0], dict) else {}
+                best_buy = best.get("buy") or {}
+                best_sell = best.get("sell") or {}
                 results.append(
                     {
                         "symbol": original["symbol"],
                         "exchange": original["exchange"],
                         "data": {
-                            "bid": 0,  # Will be 0 unless we fetch depth
-                            "ask": 0,
+                            "bid": self._clean_number(best_buy.get("price", 0)),
+                            "ask": self._clean_number(best_sell.get("price", 0)),
+                            "bid_qty": self._clean_number(best_buy.get("quantity", 0)),
+                            "ask_qty": self._clean_number(best_sell.get("quantity", 0)),
                             "open": self._clean_number(quote.get("day_open", 0)),
                             "high": self._clean_number(quote.get("day_high", 0)),
                             "low": self._clean_number(quote.get("day_low", 0)),
@@ -1084,7 +1095,9 @@ class BrokerData:
         chunks = []
 
         current = start
-        while current < end:
+        # Inclusive of the end date: `<` returned no chunk for a one-day
+        # request and dropped a trailing single-day chunk.
+        while current <= end:
             chunk_end = min(current + timedelta(days=max_days - 1), end)
             chunks.append((current.strftime("%Y-%m-%d"), chunk_end.strftime("%Y-%m-%d")))
             current = chunk_end + timedelta(days=1)

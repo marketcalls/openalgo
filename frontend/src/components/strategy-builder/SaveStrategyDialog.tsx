@@ -1,6 +1,7 @@
 import { Briefcase, FlaskConical } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Watchlist } from '@/api/strategy-portfolio'
+import { Notice } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -12,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { MICRO_LABEL, PHONE_SHEET, SHEET_BUTTON } from './tags'
 
 export interface SaveStrategyDialogProps {
   open: boolean
@@ -37,14 +39,14 @@ const WATCHLIST_OPTIONS: Array<{
     label: 'MyTrades',
     description: 'Live or intended-live positions',
     icon: Briefcase,
-    color: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/40',
+    color: 'border-brand bg-brand-soft',
   },
   {
     value: 'simulation',
     label: 'Simulation',
-    description: 'Paper / what-if scenarios',
+    description: 'What-if scenarios',
     icon: FlaskConical,
-    color: 'bg-violet-500/10 text-violet-700 dark:text-violet-400 border-violet-500/40',
+    color: 'border-brand bg-brand-soft',
   },
 ]
 
@@ -61,13 +63,22 @@ export function SaveStrategyDialog({
   const [watchlist, setWatchlist] = useState<Watchlist>(defaultWatchlist)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
+  // Opening the dialog (or new defaults while it is open) starts the form from
+  // the defaults. Done during render rather than in an effect, so the dialog
+  // never shows the previous name for a frame.
+  const [seen, setSeen] = useState({ open, defaultName, defaultWatchlist })
+  if (
+    seen.open !== open ||
+    seen.defaultName !== defaultName ||
+    seen.defaultWatchlist !== defaultWatchlist
+  ) {
+    setSeen({ open, defaultName, defaultWatchlist })
     if (open) {
       setName(defaultName)
       setWatchlist(defaultWatchlist)
       setError(null)
     }
-  }, [open, defaultName, defaultWatchlist])
+  }
 
   const submit = async () => {
     const trimmed = name.trim()
@@ -85,7 +96,7 @@ export function SaveStrategyDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className={cn('max-w-md', PHONE_SHEET)}>
         <DialogHeader>
           <DialogTitle>{isUpdate ? 'Update Strategy' : 'Save Strategy'}</DialogTitle>
           <DialogDescription>
@@ -95,12 +106,12 @@ export function SaveStrategyDialog({
 
         <div className="space-y-4">
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">Strategy Name</label>
+            <label className={MICRO_LABEL}>Strategy Name</label>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. NIFTY Bull Call Spread"
-              className="h-10"
+              className="h-11 md:h-9"
               autoFocus
               onKeyDown={(e) => {
                 if (e.key === 'Enter') submit()
@@ -109,9 +120,7 @@ export function SaveStrategyDialog({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-muted-foreground">
-              Save to watchlist
-            </label>
+            <label className={MICRO_LABEL}>Save to watchlist</label>
             <div className="grid grid-cols-2 gap-2">
               {WATCHLIST_OPTIONS.map((opt) => {
                 const Icon = opt.icon
@@ -122,17 +131,13 @@ export function SaveStrategyDialog({
                     type="button"
                     onClick={() => setWatchlist(opt.value)}
                     className={cn(
-                      'flex flex-col items-start gap-1 rounded-lg border-2 p-3 text-left transition-all',
-                      selected
-                        ? opt.color
-                        : 'border-border bg-card hover:border-muted-foreground/40'
+                      'flex flex-col items-start gap-1 rounded-md border p-3 text-left transition-colors',
+                      selected ? opt.color : 'border-line bg-surface hover:border-line-strong'
                     )}
                   >
-                    <Icon className="h-4 w-4" />
-                    <span className="text-sm font-semibold">{opt.label}</span>
-                    <span className="text-[10px] leading-tight text-muted-foreground">
-                      {opt.description}
-                    </span>
+                    <Icon className={cn('size-4', selected ? 'text-brand' : 'text-text-2')} />
+                    <span className="text-sm font-medium text-foreground">{opt.label}</span>
+                    <span className="text-xs leading-4 text-text-2">{opt.description}</span>
                   </button>
                 )
               })}
@@ -140,17 +145,22 @@ export function SaveStrategyDialog({
           </div>
 
           {error && (
-            <p className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-400">
-              {error}
-            </p>
+            <Notice tone="loss" className="py-2">
+              <p>{error}</p>
+            </Notice>
           )}
         </div>
 
-        <DialogFooter className="flex-row justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={busy}>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            className={SHEET_BUTTON}
+            onClick={() => onOpenChange(false)}
+            disabled={busy}
+          >
             Cancel
           </Button>
-          <Button size="sm" onClick={submit} disabled={busy}>
+          <Button className={SHEET_BUTTON} onClick={submit} disabled={busy}>
             {busy ? 'Saving…' : isUpdate ? 'Update' : 'Save'}
           </Button>
         </DialogFooter>

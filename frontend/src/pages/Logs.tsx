@@ -1,26 +1,40 @@
 import {
-  ArrowDown,
   ArrowLeft,
-  ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Download,
   FileText,
+  Funnel,
   RefreshCw,
   Search,
-  Zap,
 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { ActionTag, CELL, HEAD, LIST_ROWS, Missing } from '@/components/log-pages/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { EmptyState } from '@/components/ui/empty-state'
+import { FilterBar } from '@/components/ui/filter-bar'
 import { Input } from '@/components/ui/input'
 import { JsonEditor } from '@/components/ui/json-editor'
+import { KeyValueList } from '@/components/ui/key-value-list'
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { RULE } from '@/lib/classes'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 interface LogEntry {
@@ -38,6 +52,125 @@ interface LogsResponse {
   current_page: number
 }
 
+const MICRO =
+  'text-text-3 text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap uppercase font-stretch-[90%]'
+
+/** A request field as the request carried it, or undefined when it is absent. */
+function requestField(data: Record<string, unknown>, key: string): string | undefined {
+  return data[key] ? String(data[key]) : undefined
+}
+
+/** The fields a log row shows. A field the request did not carry, or a price of 0, is left out. */
+function rowFields(log: LogEntry) {
+  const data = log.request_data || {}
+  const price = requestField(data, 'price')
+  return {
+    action: requestField(data, 'action'),
+    exchange: requestField(data, 'exchange'),
+    symbol: requestField(data, 'symbol'),
+    quantity: requestField(data, 'quantity'),
+    price: price === '0' ? undefined : price,
+    product: requestField(data, 'product'),
+    pricetype: requestField(data, 'pricetype'),
+    orderid: requestField(data, 'orderid'),
+  }
+}
+
+/** The server's "2026-12-17 02:33:41 PM" split into its date and its time, both as sent. */
+function splitTimestamp(createdAt: string): { date?: string; time: string } {
+  const space = createdAt.indexOf(' ')
+  if (space < 0) return { time: createdAt }
+  return { date: createdAt.slice(0, space), time: createdAt.slice(space + 1) }
+}
+
+function Value({ children, className }: { children?: string; className?: string }) {
+  return children ? <span className={cn('font-mono', className)}>{children}</span> : <Missing />
+}
+
+function JsonPane({ label, json, height }: { label: string; json: string; height: number }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <h4 className={MICRO}>{label}</h4>
+      <div className="border-line bg-surface overflow-hidden rounded-md border" style={{ height }}>
+        <JsonEditor value={json} readOnly={true} lineWrapping={false} />
+      </div>
+    </div>
+  )
+}
+
+/** The request and the response of one call: side by side in the table, stacked in a list row. */
+function JsonPair({ log, sideBySide }: { log: LogEntry; sideBySide: boolean }) {
+  const requestJson = JSON.stringify(log.request_data || {}, null, 2)
+  const responseJson = JSON.stringify(log.response_data, null, 2)
+  const requestLines = requestJson.split('\n').length
+  const responseLines = responseJson.split('\n').length
+  // Allow up to 70vh height, minimum 120px
+  const maxHeight = typeof window !== 'undefined' ? window.innerHeight * 0.7 : 600
+  const paneHeight = (lines: number) => Math.min(Math.max(lines * 20 + 24, 120), maxHeight)
+  const shared = paneHeight(Math.max(requestLines, responseLines))
+
+  return (
+    <div className={cn('grid gap-3', sideBySide ? 'grid-cols-2' : 'grid-cols-1')}>
+      <JsonPane
+        label="Request Data"
+        json={requestJson}
+        height={sideBySide ? shared : paneHeight(requestLines)}
+      />
+      <JsonPane
+        label="Response Data"
+        json={responseJson}
+        height={sideBySide ? shared : paneHeight(responseLines)}
+      />
+    </div>
+  )
+}
+
+function PageBand({ actions }: { actions: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'border-line bg-surface flex flex-col gap-3 border-b px-3 py-3 md:min-h-12 md:flex-row md:items-center md:gap-4 md:py-2 xl:px-4',
+        RULE
+      )}
+    >
+      <h1 className="sr-only">Live Trading Logs</h1>
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <Button asChild variant="ghost" size="icon-sm" className="-ml-1 max-md:size-11">
+          <Link to="/logs" aria-label="Back to Logs">
+            <ArrowLeft />
+          </Link>
+        </Button>
+        <p className="text-text-2 min-w-0 text-sm leading-5 md:truncate">
+          View and search your real-time API trading logs
+        </p>
+      </div>
+      <div className="grid auto-cols-fr grid-flow-col gap-2 md:flex md:shrink-0 md:items-center">
+        {actions}
+      </div>
+    </div>
+  )
+}
+
+function TableHeadRow() {
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableHead className={cn(HEAD, 'w-8')}>
+        <span className="sr-only">View Request/Response Data</span>
+      </TableHead>
+      <TableHead className={cn(HEAD, 'w-42')}>Timestamp</TableHead>
+      <TableHead className={cn(HEAD, 'w-32')}>API Type</TableHead>
+      <TableHead className={cn(HEAD, 'hidden w-36 xl:table-cell')}>Source</TableHead>
+      <TableHead className={cn(HEAD, 'w-14')}>Action</TableHead>
+      <TableHead className={cn(HEAD, 'w-58')}>Symbol</TableHead>
+      <TableHead className={cn(HEAD, 'w-16 text-right')}>Quantity</TableHead>
+      <TableHead className={cn(HEAD, 'w-22 text-right')}>Price</TableHead>
+      <TableHead className={cn(HEAD, 'w-14')}>Product</TableHead>
+      <TableHead className={cn(HEAD, 'w-20')}>Price Type</TableHead>
+      <TableHead className={cn(HEAD, 'hidden w-32 xl:table-cell')}>Order ID</TableHead>
+    </TableRow>
+  )
+}
+
 export default function LogsPage() {
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [totalPages, setTotalPages] = useState(1)
@@ -52,6 +185,13 @@ export default function LogsPage() {
 
   // Expanded log entries
   const [expandedLogs, setExpandedLogs] = useState<Set<number>>(new Set())
+
+  const listRows = useMediaQuery(LIST_ROWS)
+  // Below 768 the dates move into the Filters sheet. The test setup answers every media query
+  // false, so tests see the inline dates.
+  const phone = useMediaQuery(PHONE_QUERY)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const dateFilterNote = useId()
 
   const fetchLogs = useCallback(
     async (page: number = 1) => {
@@ -96,6 +236,7 @@ export default function LogsPage() {
 
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    // react-doctor-disable-next-line react-doctor/prefer-use-effect-event -- fetchLogs changes exactly when a filter changes, and that change is what restarts this debounce
   }, [fetchLogs, isLoading])
 
   const handleRefresh = async () => {
@@ -130,23 +271,6 @@ export default function LogsPage() {
     })
   }
 
-  const getApiTypeBadgeColor = (apiType: string) => {
-    switch (apiType) {
-      case 'placeorder':
-        return 'bg-blue-500 hover:bg-blue-600'
-      case 'placesmartorder':
-        return 'bg-purple-500 hover:bg-purple-600'
-      case 'modifyorder':
-        return 'bg-yellow-500 hover:bg-yellow-600'
-      case 'cancelorder':
-        return 'bg-red-500 hover:bg-red-600'
-      case 'closeposition':
-        return 'bg-green-500 hover:bg-green-600'
-      default:
-        return 'bg-gray-500 hover:bg-gray-600'
-    }
-  }
-
   const renderPagination = () => {
     if (totalPages <= 1) return null
 
@@ -160,7 +284,7 @@ export default function LogsPage() {
     } else {
       pages.push(1)
       if (currentPage > 3) {
-        pages.push('...')
+        pages.push('gap-start')
       }
       for (
         let i = Math.max(2, currentPage - 1);
@@ -172,7 +296,7 @@ export default function LogsPage() {
         }
       }
       if (currentPage < totalPages - 2) {
-        pages.push('...')
+        pages.push('gap-end')
       }
       if (!pages.includes(totalPages)) {
         pages.push(totalPages)
@@ -180,291 +304,425 @@ export default function LogsPage() {
     }
 
     return (
-      <div className="flex items-center justify-center gap-1 mt-6">
+      <nav
+        aria-label="Pagination"
+        className={cn(
+          'border-line flex min-h-10 items-center justify-center gap-1 border-t px-3 py-1.5 max-md:py-2',
+          RULE
+        )}
+      >
         <Button
           variant="outline"
-          size="icon"
+          size="icon-sm"
+          className="max-md:h-11 max-md:w-9"
           onClick={() => fetchLogs(currentPage - 1)}
           disabled={currentPage <= 1}
           aria-label="Previous page"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft />
         </Button>
-        {pages.map((page, index) => (
+        {pages.map((page) => (
           <Button
-            key={index}
-            variant={page === currentPage ? 'default' : 'outline'}
+            // A page number, or one of the two gaps, each named for its side.
+            key={page}
+            variant={page === currentPage ? 'secondary' : 'ghost'}
             size="sm"
+            className={cn(
+              'min-w-7 px-1.5 font-mono max-md:h-11 max-md:min-w-9',
+              page === currentPage && 'text-foreground',
+              typeof page !== 'number' && 'disabled:opacity-100 text-text-3'
+            )}
+            aria-current={page === currentPage ? 'page' : undefined}
             onClick={() => typeof page === 'number' && fetchLogs(page)}
             disabled={typeof page !== 'number'}
           >
-            {page}
+            {typeof page === 'number' ? page : '...'}
           </Button>
         ))}
         <Button
           variant="outline"
-          size="icon"
+          size="icon-sm"
+          className="max-md:h-11 max-md:w-9"
           onClick={() => fetchLogs(currentPage + 1)}
           disabled={currentPage >= totalPages}
           aria-label="Next page"
         >
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight />
         </Button>
-      </div>
+      </nav>
     )
   }
 
-  if (isLoading) {
+  // The bands keep their place while the first page loads, with every control held off
+  // until the answer, so no filter changes before the first page is in.
+  const actions = (
+    <>
+      <Button
+        variant="outline"
+        className="max-md:h-11"
+        onClick={handleRefresh}
+        disabled={isLoading || isRefreshing}
+      >
+        <RefreshCw className={isRefreshing ? 'animate-spin' : ''} />
+        Refresh
+      </Button>
+      <Button className="max-md:h-11" onClick={handleExport} disabled={isLoading}>
+        <Download />
+        Export to CSV
+      </Button>
+    </>
+  )
+
+  const dateField = (label: string, value: string, onChange: (value: string) => void) => (
+    <label className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
+      <span className={MICRO}>{label}</span>
+      <Input
+        type="date"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={handleDateChange}
+        disabled={isLoading}
+        className="date-input-styled font-mono max-md:h-11 md:w-36"
+      />
+    </label>
+  )
+
+  const searchField = (
+    <div className="relative min-w-0 flex-1 md:w-80 md:flex-none">
+      <label htmlFor="logs-search" className="sr-only">
+        Search
+      </label>
+      <Search className="text-text-2 pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+      <Input
+        id="logs-search"
+        type="text"
+        placeholder="Search logs..."
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        disabled={isLoading}
+        className="pl-8 max-md:h-11"
+      />
+    </div>
+  )
+
+  const datesSet = Boolean(startDate || endDate)
+
+  const filters = phone ? (
+    <div className={cn('border-line flex items-center gap-2 border-b px-3 py-3', RULE)}>
+      {searchField}
+      <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <SheetTrigger asChild>
+          <Button
+            variant="outline"
+            size="icon-touch"
+            className="relative shrink-0"
+            aria-label="Filters"
+            aria-describedby={datesSet ? dateFilterNote : undefined}
+            disabled={isLoading}
+          >
+            <Funnel />
+            {datesSet && (
+              <span
+                aria-hidden="true"
+                className="bg-brand absolute top-2 right-2 size-1.5 rounded-full"
+              />
+            )}
+          </Button>
+        </SheetTrigger>
+        {/* The dot's words, kept out of the trigger's name "Filters". */}
+        {datesSet && (
+          <span id={dateFilterNote} className="sr-only">
+            Date filter set
+          </span>
+        )}
+        <SheetContent
+          side="bottom"
+          aria-describedby={undefined}
+          // Radix would start on the first date field, whose blur fetches. Start on Close
+          // instead, as the menu sheet does; the sheet keeps focus inside it and hands it
+          // back to Filters when it closes.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault()
+            const sheet = event.currentTarget as HTMLElement
+            ;(sheet.querySelector<HTMLElement>('[data-slot="sheet-close"]') ?? sheet).focus()
+          }}
+          className="gap-0 pb-6"
+        >
+          <SheetHeader className="min-h-14 justify-center px-4 py-3 pr-14">
+            <SheetTitle>Filters</SheetTitle>
+          </SheetHeader>
+          <div className="grid grid-cols-2 gap-3 px-4">
+            {dateField('Start Date', startDate, setStartDate)}
+            {dateField('End Date', endDate, setEndDate)}
+          </div>
+        </SheetContent>
+      </Sheet>
+    </div>
+  ) : (
+    <FilterBar>
+      <span className={MICRO}>Filters</span>
+      {dateField('Start Date', startDate, setStartDate)}
+      {dateField('End Date', endDate, setEndDate)}
+      {searchField}
+    </FilterBar>
+  )
+
+  const emptyState = (
+    <EmptyState icon={FileText} title="No logs found for the selected date range" />
+  )
+
+  const renderTable = () => (
+    <Table>
+      <TableHeader>
+        <TableHeadRow />
+      </TableHeader>
+      <TableBody>
+        {isLoading ? (
+          Array.from({ length: 12 }, (_, row) => (
+            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder rows with no content of their own
+            <TableRow key={row} className="hover:bg-transparent">
+              <TableCell className={cn(CELL, 'h-7')} />
+              <TableCell className={CELL}>
+                <Skeleton className="h-3 w-36" />
+              </TableCell>
+              <TableCell className={CELL}>
+                <Skeleton className="h-3 w-20" />
+              </TableCell>
+              <TableCell className={cn(CELL, 'hidden xl:table-cell')}>
+                <Skeleton className="h-3 w-20" />
+              </TableCell>
+              <TableCell className={CELL}>
+                <Skeleton className="h-3 w-8" />
+              </TableCell>
+              <TableCell className={CELL}>
+                <Skeleton className="h-3 w-32" />
+              </TableCell>
+              <TableCell className={CELL}>
+                <Skeleton className="ml-auto h-3 w-8" />
+              </TableCell>
+              <TableCell className={CELL}>
+                <Skeleton className="ml-auto h-3 w-12" />
+              </TableCell>
+              <TableCell className={CELL}>
+                <Skeleton className="h-3 w-8" />
+              </TableCell>
+              <TableCell className={CELL}>
+                <Skeleton className="h-3 w-12" />
+              </TableCell>
+              <TableCell className={cn(CELL, 'hidden xl:table-cell')}>
+                <Skeleton className="h-3 w-24" />
+              </TableCell>
+            </TableRow>
+          ))
+        ) : logs.length === 0 ? (
+          <TableRow className="hover:bg-transparent">
+            <TableCell colSpan={11} className="p-0">
+              {emptyState}
+            </TableCell>
+          </TableRow>
+        ) : (
+          logs.map((log) => {
+            const isExpanded = expandedLogs.has(log.id)
+            const fields = rowFields(log)
+            return (
+              <Fragment key={log.id}>
+                <TableRow data-state={isExpanded ? 'selected' : undefined}>
+                  <TableCell className={cn(CELL, 'py-0.5')}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="View Request/Response Data"
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleExpanded(log.id)}
+                        >
+                          {isExpanded ? <ChevronDown /> : <ChevronRight />}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>View Request/Response Data</TooltipContent>
+                    </Tooltip>
+                  </TableCell>
+                  <TableCell className={cn(CELL, 'text-text-2 font-mono')}>
+                    {log.created_at}
+                  </TableCell>
+                  <TableCell className={CELL}>
+                    <Badge variant="secondary" className="font-mono">
+                      {log.api_type}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className={cn(CELL, 'hidden xl:table-cell')}>
+                    <span className="block max-w-36 truncate" title={log.strategy}>
+                      {log.strategy}
+                    </span>
+                  </TableCell>
+                  <TableCell className={CELL}>
+                    <ActionTag action={fields.action} />
+                  </TableCell>
+                  <TableCell className={CELL}>
+                    {fields.symbol ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span className="font-mono font-medium">{fields.symbol}</span>
+                        {fields.exchange && (
+                          <Badge variant="secondary" className="font-mono">
+                            {fields.exchange}
+                          </Badge>
+                        )}
+                      </span>
+                    ) : (
+                      <Missing />
+                    )}
+                  </TableCell>
+                  <TableCell className={cn(CELL, 'text-right')}>
+                    <Value>{fields.quantity}</Value>
+                  </TableCell>
+                  <TableCell className={cn(CELL, 'text-right')}>
+                    <Value>{fields.price}</Value>
+                  </TableCell>
+                  <TableCell className={CELL}>
+                    <Value>{fields.product}</Value>
+                  </TableCell>
+                  <TableCell className={CELL}>
+                    <Value>{fields.pricetype}</Value>
+                  </TableCell>
+                  <TableCell className={cn(CELL, 'hidden xl:table-cell')}>
+                    {fields.orderid ? (
+                      <span className="block max-w-32 truncate font-mono" title={fields.orderid}>
+                        {fields.orderid}
+                      </span>
+                    ) : (
+                      <Missing />
+                    )}
+                  </TableCell>
+                </TableRow>
+                {isExpanded && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={11} className="p-3 whitespace-normal">
+                      {/* Source and Order ID leave the row below 1280, so they open with the call. */}
+                      <KeyValueList
+                        className="mb-3 xl:hidden"
+                        columns={2}
+                        density={28}
+                        items={[
+                          { label: 'Source', value: log.strategy, mono: false },
+                          { label: 'Order ID', value: fields.orderid },
+                        ]}
+                      />
+                      <JsonPair log={log} sideBySide={true} />
+                    </TableCell>
+                  </TableRow>
+                )}
+              </Fragment>
+            )
+          })
+        )}
+      </TableBody>
+    </Table>
+  )
+
+  const renderList = () => {
+    if (isLoading) {
+      return (
+        <ul aria-hidden="true">
+          {Array.from({ length: 6 }, (_, row) => (
+            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder rows with no content of their own
+            <li key={row} className="border-grid flex flex-col gap-2 border-b px-3 py-3">
+              <Skeleton className="h-4 w-48" />
+              <Skeleton className="h-3 w-40" />
+              <Skeleton className="h-3 w-64" />
+            </li>
+          ))}
+        </ul>
+      )
+    }
+    if (logs.length === 0) return emptyState
     return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
+      <ul>
+        {logs.map((log) => {
+          const isExpanded = expandedLogs.has(log.id)
+          const fields = rowFields(log)
+          const { date, time } = splitTimestamp(log.created_at)
+          return (
+            <li
+              key={log.id}
+              className={cn(
+                'border-grid border-b',
+                isExpanded && 'bg-pressed shadow-[inset_2px_0_0_0_var(--color-brand)]'
+              )}
+            >
+              <div className="relative flex flex-col gap-1.5 px-3 py-2.5 text-xs leading-4">
+                <div className="flex min-w-0 items-center gap-2">
+                  {fields.action && <ActionTag action={fields.action} />}
+                  <span className="truncate font-mono text-sm leading-5 font-medium">
+                    {fields.symbol ?? <Missing />}
+                  </span>
+                  {fields.exchange && (
+                    <Badge variant="secondary" className="font-mono">
+                      {fields.exchange}
+                    </Badge>
+                  )}
+                  <span className="text-text-2 ml-auto font-mono whitespace-nowrap">{time}</span>
+                  {/* The button's hit area stretches over the whole summary, so a tap anywhere opens the call. */}
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="-mr-1 after:absolute after:inset-0"
+                    aria-label="View Request/Response Data"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleExpanded(log.id)}
+                  >
+                    {isExpanded ? <ChevronDown /> : <ChevronRight />}
+                  </Button>
+                </div>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <Badge variant="secondary" className="font-mono">
+                    {log.api_type}
+                  </Badge>
+                  <span className="text-text-2 truncate">{log.strategy}</span>
+                  {date && <span className="text-text-3 font-mono">{date}</span>}
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  {(
+                    [
+                      ['Quantity', fields.quantity],
+                      ['Price', fields.price],
+                      ['Product', fields.product],
+                      ['Price Type', fields.pricetype],
+                    ] as const
+                  ).map(([label, value]) => (
+                    <span key={label} className="whitespace-nowrap">
+                      <span className="text-text-3">{label}</span>{' '}
+                      <Value className="text-foreground">{value}</Value>
+                    </span>
+                  ))}
+                </div>
+                {fields.orderid && (
+                  <div className="min-w-0 truncate">
+                    <span className="text-text-3">Order ID</span>{' '}
+                    <span className="font-mono">{fields.orderid}</span>
+                  </div>
+                )}
+              </div>
+              {isExpanded && (
+                <div className="px-3 pb-3">
+                  <JsonPair log={log} sideBySide={false} />
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     )
   }
 
   return (
-    <div className="py-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <Link to="/logs" className="text-muted-foreground hover:text-foreground">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <FileText className="h-6 w-6" />
-              Live Trading Logs
-            </h1>
-          </div>
-          <p className="text-muted-foreground">View and search your real-time API trading logs</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={handleRefresh} disabled={isRefreshing}>
-            <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
-          <Button onClick={handleExport}>
-            <Download className="h-4 w-4 mr-2" />
-            Export to CSV
-          </Button>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-lg">Filters</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Start Date</label>
-              <Input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                onBlur={handleDateChange}
-                className="date-input-styled"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">End Date</label>
-              <Input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                onBlur={handleDateChange}
-                className="date-input-styled"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Search</label>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-primary" />
-                <Input
-                  type="text"
-                  placeholder="Search logs..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-10"
-                />
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Logs */}
-      <div className="space-y-4">
-        {logs.length === 0 ? (
-          <Card>
-            <CardContent className="py-16 text-center text-muted-foreground">
-              <FileText className="h-12 w-12 mx-auto mb-4 opacity-50" />
-              <p>No logs found for the selected date range</p>
-            </CardContent>
-          </Card>
-        ) : (
-          logs.map((log) => {
-            const requestData = log.request_data || {}
-            const isExpanded = expandedLogs.has(log.id)
-
-            return (
-              <Card key={log.id} className="hover:shadow-md transition-shadow">
-                <CardContent className="p-6">
-                  {/* Header Badges */}
-                  <div className="flex flex-wrap gap-2 mb-4">
-                    <Badge className={getApiTypeBadgeColor(log.api_type)}>{log.api_type}</Badge>
-                    <Badge variant="outline" className="gap-1">
-                      <Zap className="h-3 w-3" />
-                      {log.strategy}
-                    </Badge>
-                    {requestData.action ? (
-                      <Badge
-                        variant={String(requestData.action) === 'BUY' ? 'default' : 'destructive'}
-                        className={`gap-1 ${
-                          String(requestData.action) === 'BUY'
-                            ? 'bg-green-500 hover:bg-green-600'
-                            : 'bg-red-500 hover:bg-red-600'
-                        }`}
-                      >
-                        {String(requestData.action) === 'BUY' ? (
-                          <ArrowUp className="h-3 w-3" />
-                        ) : (
-                          <ArrowDown className="h-3 w-3" />
-                        )}
-                        {String(requestData.action)}
-                      </Badge>
-                    ) : null}
-                    {requestData.exchange ? (
-                      <Badge variant="secondary">{String(requestData.exchange)}</Badge>
-                    ) : null}
-                    <Badge variant="outline" className="text-muted-foreground">
-                      {log.created_at}
-                    </Badge>
-                  </div>
-
-                  {/* Order Details */}
-                  {requestData.symbol ||
-                  requestData.quantity ||
-                  requestData.price ||
-                  requestData.product ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
-                      {requestData.symbol ? (
-                        <div className="bg-muted rounded-lg p-3">
-                          <p className="text-xs text-muted-foreground uppercase">Symbol</p>
-                          <p className="font-semibold">{String(requestData.symbol)}</p>
-                        </div>
-                      ) : null}
-                      {requestData.quantity ? (
-                        <div className="bg-muted rounded-lg p-3">
-                          <p className="text-xs text-muted-foreground uppercase">Quantity</p>
-                          <p className="font-semibold">{String(requestData.quantity)}</p>
-                        </div>
-                      ) : null}
-                      {requestData.price && String(requestData.price) !== '0' ? (
-                        <div className="bg-muted rounded-lg p-3">
-                          <p className="text-xs text-muted-foreground uppercase">Price</p>
-                          <p className="font-semibold">{String(requestData.price)}</p>
-                        </div>
-                      ) : null}
-                      {requestData.product ? (
-                        <div className="bg-muted rounded-lg p-3">
-                          <p className="text-xs text-muted-foreground uppercase">Product</p>
-                          <p className="font-semibold">{String(requestData.product)}</p>
-                        </div>
-                      ) : null}
-                      {requestData.pricetype ? (
-                        <div className="bg-muted rounded-lg p-3">
-                          <p className="text-xs text-muted-foreground uppercase">Price Type</p>
-                          <p className="font-semibold">{String(requestData.pricetype)}</p>
-                        </div>
-                      ) : null}
-                      {requestData.orderid ? (
-                        <div className="bg-muted rounded-lg p-3">
-                          <p className="text-xs text-muted-foreground uppercase">Order ID</p>
-                          <p className="font-semibold text-sm truncate">
-                            {String(requestData.orderid)}
-                          </p>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {/* Collapsible Request/Response */}
-                  <Collapsible open={isExpanded} onOpenChange={() => toggleExpanded(log.id)}>
-                    <CollapsibleTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        className="w-full justify-between bg-muted hover:bg-muted/80"
-                      >
-                        View Request/Response Data
-                        {isExpanded ? (
-                          <ChevronUp className="h-4 w-4" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4" />
-                        )}
-                      </Button>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="mt-4 space-y-4">
-                      {(() => {
-                        const requestJson = JSON.stringify(requestData, null, 2)
-                        const responseJson = JSON.stringify(log.response_data, null, 2)
-                        const requestLines = requestJson.split('\n').length
-                        const responseLines = responseJson.split('\n').length
-                        // Allow up to 70vh height, minimum 120px
-                        const maxHeight =
-                          typeof window !== 'undefined' ? window.innerHeight * 0.7 : 600
-                        const requestHeight = Math.min(
-                          Math.max(requestLines * 20 + 24, 120),
-                          maxHeight
-                        )
-                        const responseHeight = Math.min(
-                          Math.max(responseLines * 20 + 24, 120),
-                          maxHeight
-                        )
-
-                        return (
-                          <>
-                            <div className="bg-muted rounded-lg p-4">
-                              <h4 className="text-sm font-medium mb-2">Request Data</h4>
-                              <div
-                                className="rounded-lg border bg-card/50"
-                                style={{ height: requestHeight }}
-                              >
-                                <JsonEditor
-                                  value={requestJson}
-                                  readOnly={true}
-                                  lineWrapping={false}
-                                />
-                              </div>
-                            </div>
-                            <div className="bg-muted rounded-lg p-4">
-                              <h4 className="text-sm font-medium mb-2">Response Data</h4>
-                              <div
-                                className="rounded-lg border bg-card/50"
-                                style={{ height: responseHeight }}
-                              >
-                                <JsonEditor
-                                  value={responseJson}
-                                  readOnly={true}
-                                  lineWrapping={false}
-                                />
-                              </div>
-                            </div>
-                          </>
-                        )
-                      })()}
-                    </CollapsibleContent>
-                  </Collapsible>
-                </CardContent>
-              </Card>
-            )
-          })
-        )}
-      </div>
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <PageBand actions={actions} />
+      {filters}
+      <div aria-busy={isLoading || undefined}>{listRows ? renderList() : renderTable()}</div>
 
       {/* Pagination */}
-      {renderPagination()}
+      {!isLoading && renderPagination()}
     </div>
   )
 }

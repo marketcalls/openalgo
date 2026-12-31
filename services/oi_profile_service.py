@@ -20,6 +20,7 @@ import pytz
 from database.token_db_enhanced import fno_search_symbols
 from services.history_service import get_history
 from services.option_chain_service import get_option_chain
+from services.option_symbol_service import NO_SPOT_EXCHANGES, find_option_contract_futures
 from services.strategy_chart_service import (
     _cap_last_n_trading_dates,
     _resolve_trading_window,
@@ -74,9 +75,15 @@ def _find_futures_symbol(
     """
     Find the futures contract matching the underlying and expiry.
 
+    On an exchange with no spot that is the future the expiry's options are
+    written on, the same contract the option chain is priced against.
+
     Returns dict with 'symbol' and 'exchange' keys, or None.
     """
     try:
+        if exchange.upper() in NO_SPOT_EXCHANGES:
+            return find_option_contract_futures(underlying, exchange, expiry_date)
+
         # Convert DDMMMYY to DD-MMM-YY for database lookup
         expiry_formatted = f"{expiry_date[:2]}-{expiry_date[2:5]}-{expiry_date[5:]}".upper()
 

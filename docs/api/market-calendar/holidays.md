@@ -15,7 +15,7 @@ Custom Domain:  POST https://<your-custom-domain>/api/v1/market/holidays
 ```json
 {
   "apikey": "<your_app_apikey>",
-  "year": 2026
+  "year": 2027
 }
 ```
 
@@ -26,51 +26,47 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/holidays \
   -H 'Content-Type: application/json' \
   -d '{
   "apikey": "<your_app_apikey>",
-  "year": 2026
+  "year": 2027
 }'
 ```
 
 ## Sample API Response
 
+Three of the holidays of 2027. On 1 January MCX closes at 17:00 and nothing else
+closes, on 19 February only currency closes, and on 22 March MCX opens at 17:00.
+
 ```json
 {
   "status": "success",
-  "year": 2026,
+  "year": 2027,
   "timezone": "Asia/Kolkata",
   "data": [
     {
-      "date": "2026-01-26",
-      "description": "Republic Day",
+      "date": "2027-01-01",
+      "description": "New Year Day",
       "holiday_type": "TRADING_HOLIDAY",
-      "closed_exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX"],
-      "open_exchanges": []
-    },
-    {
-      "date": "2026-02-19",
-      "description": "Chhatrapati Shivaji Maharaj Jayanti",
-      "holiday_type": "SETTLEMENT_HOLIDAY",
       "closed_exchanges": [],
+      "open_exchanges": [
+        {"exchange": "MCX", "start_time": 1798774200000, "end_time": 1798803000000},
+        {"exchange": "NCO", "start_time": 1798774200000, "end_time": 1798803000000}
+      ]
+    },
+    {
+      "date": "2027-02-19",
+      "description": "Chhatrapati Shivaji Maharaj Jayanti",
+      "holiday_type": "TRADING_HOLIDAY",
+      "closed_exchanges": ["CDS", "BCD"],
       "open_exchanges": []
     },
     {
-      "date": "2026-03-10",
+      "date": "2027-03-22",
       "description": "Holi",
       "holiday_type": "TRADING_HOLIDAY",
       "closed_exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD"],
       "open_exchanges": [
-        {
-          "exchange": "MCX",
-          "start_time": 1741624200000,
-          "end_time": 1741677900000
-        }
+        {"exchange": "MCX", "start_time": 1805715000000, "end_time": 1805739900000},
+        {"exchange": "NCO", "start_time": 1805715000000, "end_time": 1805739900000}
       ]
-    },
-    {
-      "date": "2026-08-15",
-      "description": "Independence Day",
-      "holiday_type": "TRADING_HOLIDAY",
-      "closed_exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX"],
-      "open_exchanges": []
     }
   ]
 }
@@ -114,7 +110,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/holidays \
 
 | Type | Description |
 |------|-------------|
-| TRADING_HOLIDAY | Full market closure |
+| TRADING_HOLIDAY | The exchanges in `closed_exchanges` are closed. An exchange named in neither list keeps its usual hours |
 | SETTLEMENT_HOLIDAY | Settlement closed, trading may be open |
 | SPECIAL_SESSION | Modified trading hours (e.g., Muhurat) |
 

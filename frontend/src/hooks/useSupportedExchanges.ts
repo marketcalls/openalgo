@@ -69,7 +69,8 @@ export function useSupportedExchanges() {
     // broader derivative list below.
     //
     // MCX is now included: commodity options have no tradable spot, and the
-    // backend resolves the near-month future as the pricing reference instead,
+    // backend resolves the future each expiry is written on as the pricing
+    // reference instead,
     // so chains, quotes and expiries all work. CDS, BCD and NCDEX remain out of
     // the general tools until those routes implement their venue-specific flows.
     const toolsFnoExchanges: ExchangeOption[] = fnoExchanges.filter(

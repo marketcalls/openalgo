@@ -28,6 +28,7 @@ Host your **Python strategies directly inside OpenAlgo**, alongside strategies f
 |------------|-------------|
 | **Python Strategy Hosting** | Upload and run Python scripts with scheduling |
 | **Flow Visual Builder** | Create strategies without code using drag-and-drop |
+| **OpenScript** | Write chart indicators and strategies in the built-in editor, with chart panels and server runs |
 | **Multi-Platform Support** | TradingView, Amibroker, ChartInk, Excel, and more |
 | **Centralized Control** | Manage all strategies from one dashboard |
 
@@ -56,7 +57,7 @@ The **Analyzer Mode** works like a local sandbox—test signals, APIs, and strat
 
 ### Multi-Broker, Multi-Platform
 
-OpenAlgo ships **36 broker plugins**: 35 securities integrations and Delta Exchange for crypto derivatives. The securities plugins share a unified API and normalized WebSocket layer, reducing broker-specific strategy code.
+OpenAlgo ships **40 broker plugins**: 37 securities brokers, Delta Exchange and CoinDCX for crypto, and a Dhan sandbox plugin for testing without real money. The securities plugins share a unified API and normalized WebSocket layer, reducing broker-specific strategy code.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -184,7 +185,7 @@ With direct broker APIs, you'd have to build:
 | **Trade Dashboard** | React UI, real-time updates | Full React frontend included |
 | **Log Storage** | Database, query interface | SQLite with traffic logs |
 | **Latency Tracking** | Timing, metrics, alerts | Latency monitor built-in |
-| **Multi-Broker Support** | N broker integrations | 36 plugins in the repository |
+| **Multi-Broker Support** | N broker integrations | 40 plugins in the repository |
 | **Security Layer** | Auth, rate limiting, CSRF | Enterprise security included |
 | **Notifications** | Telegram, alerts | Telegram bot integrated |
 

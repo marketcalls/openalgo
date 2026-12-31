@@ -15,15 +15,13 @@
  * it with `checked:after:[mask:url("data:image/svg+xml,...")]`, and TWO
  * separate faults meant nothing ever appeared:
  *
- *  1. The tick was painted `bg-[hsl(var(--primary-foreground))]`. This app
- *     carries two token systems -- an early `@layer base` block defining HSL
- *     channel triplets, and a later `:root` / `.dark` pair redefining the same
- *     names as complete `oklch(...)` colours. The later block wins, so that
- *     expands to `hsl(oklch(...))`, which is not a colour, and the declaration
- *     is dropped. Tailwind v4's `@theme` maps `--color-primary-foreground` to
- *     whichever value is live, so the plain `bg-primary-foreground` /
- *     `text-primary-foreground` utilities are correct under both systems. Do
- *     not reintroduce an `hsl(var(--x))` anywhere in this file.
+ *  1. The tick was painted `bg-[hsl(var(--primary-foreground))]`. The theme's
+ *     colour tokens are complete colours, not HSL channels, so that expands
+ *     to `hsl(oklch(...))`, which is not a colour, and the declaration is
+ *     dropped. Tailwind v4's `@theme` maps each token to a `--color-*` name,
+ *     so the token utilities (`checked:bg-brand` and `text-on-brand` below)
+ *     or `var(--color-x)` are what paint. Do not reintroduce an
+ *     `hsl(var(--x))` anywhere in this file.
  *  2. The arbitrary `[mask:url(...)]` utility was never emitted at all --
  *     confirmed in the browser, where the pseudo-element's computed
  *     `mask-image` came back `none`. With the colour fixed but the mask still
@@ -60,16 +58,18 @@ export function TickBox({ checked, onChange, label, id, disabled, className }: P
         onChange={(e) => onChange(e.target.checked)}
         aria-label={label}
         className={cn(
-          'peer h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-border bg-background',
-          'transition-colors hover:border-muted-foreground',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background',
-          'disabled:cursor-not-allowed disabled:opacity-40',
-          'checked:border-primary checked:bg-primary'
+          'peer h-4 w-4 cursor-pointer appearance-none rounded-sm border border-edge bg-raised',
+          'transition-colors duration-120 hover:border-text-2 motion-reduce:transition-none',
+          // An outline rather than a ring: its offset shows the ground behind
+          // the box, so it reads on a band, a panel and a menu alike.
+          'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+          'disabled:cursor-not-allowed disabled:opacity-50',
+          'checked:border-brand checked:bg-brand'
         )}
       />
       <svg
         viewBox="0 0 16 16"
-        className="pointer-events-none absolute h-3 w-3 text-primary-foreground opacity-0 peer-checked:opacity-100"
+        className="pointer-events-none absolute h-3 w-3 text-on-brand opacity-0 peer-checked:opacity-100"
         fill="none"
         stroke="currentColor"
         strokeWidth={2.5}
