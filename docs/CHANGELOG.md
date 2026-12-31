@@ -79,8 +79,8 @@ migrations and brings the freeze limits and the holidays up to date.
   column is kept in milliseconds or microseconds. Give the file a `timestamp`
   column of whole seconds instead.
 - Monthly charts of MCX contracts do not load at Dhan.
-- NSE's freeze limits for January come out after the market closes on
-  31 December and are not in this release.
+- NSE's freeze limits for January come out after December's last trading day
+  and are not in this release.
 
 ### Dependencies
 
