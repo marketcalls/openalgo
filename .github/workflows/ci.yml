@@ -128,6 +128,7 @@ jobs:
             test/test_history_format.py \
             test/test_precompress_assets.py \
             test/test_broker_credential_logging.py \
+            test/test_broker_feed_certificates.py \
             test/test_option_symbol_service_validation.py \
             test/test_custom_straddle_service.py \
             test/test_fyers_hsm_price_precision.py \
@@ -162,7 +163,10 @@ jobs:
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
+            test/sandbox/test_margin_contract_value.py \
             test/test_migrate_sandbox_charges.py \
+            test/test_migrate_sandbox_stop_triggers.py \
+            test/test_migrate_sandbox_trigger_pending.py \
             test/test_migrate_strategy_book_modes.py \
             test/test_position_strategies.py \
             test/test_order_strategies.py \
@@ -170,6 +174,29 @@ jobs:
             test/test_strategy_book_modes.py \
             test/test_strategy_book_owner_and_migration.py \
             test/test_sandbox_charges_api.py \
+            test/sandbox/test_catch_up_session_boundary.py \
+            test/sandbox/test_cnc_sell_validation.py \
+            test/sandbox/test_concurrent_orders.py \
+            test/sandbox/test_fund_manager.py \
+            test/sandbox/test_gtt_manager.py \
+            test/sandbox/test_holdings_sell.py \
+            test/sandbox/test_margin_scenarios.py \
+            test/sandbox/test_position_session_boundary.py \
+            test/test_agent_failed_actions.py \
+            test/test_flow_default_product.py \
+            test/test_flow_lifecycle_guards.py \
+            test/test_flow_mcx_options.py \
+            test/test_sandbox_stop_loss_cancel_modify.py \
+            test/test_unanswered_order_writes.py \
+            test/test_flow_final_fix.py \
+            test/test_flow_qa_regressions.py \
+            test/test_smartorder_logic.py \
+            test/test_sandbox_contract_size.py \
+            test/test_sandbox_crypto_prices.py \
+            test/test_sandbox_gtt_after_restart.py \
+            test/test_sandbox_fractional_quantities.py \
+            test/test_sandbox_margin_ledger.py \
+            test/test_sandbox_triggered_stop_loss.py \
             test/test_charges_api.py \
             test/test_agent_engines_discovery.py \
             test/test_agent_engines_procs.py \
@@ -399,6 +426,16 @@ jobs:
             test/test_rmoney_history_slices.py test/test_rmoney_margin_api.py \
             test/test_rmoney_master_contract.py test/test_rmoney_order_adapter.py \
             -v --timeout=60
+      - name: Run the Firstock broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_firstock_seconds_history.py test/test_firstock_gtt.py \
+            test/test_firstock_feed_batches.py test/test_firstock_instrument_types.py \
+            test/test_firstock_candle_history.py \
+            test/test_firstock_order_adapter.py \
+            test/test_firstock_order_refusal.py \
+            test/test_firstock_feed_connection.py \
+            -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
   # what an opted-in Ubuntu service and the gthread Docker start run, and it
@@ -519,6 +556,7 @@ jobs:
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
+            test/test_broker_feed_certificates_eventlet.py \
             -o addopts="" --timeout=120 -rs --junitxml=eventlet.xml
       - name: Every eventlet test ran
         run: |
@@ -587,7 +625,9 @@ jobs:
   # portable runtime, lifecycle, session, shutdown and sandbox money tests,
   # and the agent engine, ChatGPT sign-in and MCP connector tests: finding a
   # CLI, starting and stopping its processes and writing its files differ on
-  # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
+  # each. So does the place where Python finds the trusted roots that the
+  # broker feeds are checked against.
+  # Shell launcher/systemd/Docker tests stay in the Linux migration job.
   # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
     name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
@@ -644,6 +684,8 @@ jobs:
           test/test_gthread_memory_flow.py
           test/test_gthread_messaging_telegram_resume.py
           test/test_broker_keys.py
+          test/test_broker_feed_certificates.py
+          test/test_broker_feed_certificates_eventlet.py
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
           test/test_mcp_oauth_totp_consent.py

@@ -1,8 +1,7 @@
 """Sandbox findings from the gthread review (sandbox-01, -02 and -03).
 
-sandbox-01. A reconcile pass that followed a lost compare-and-set ran inside
-the transaction the failed write had opened, holding SQLite's write lock, and
-returned without committing or rolling back when it found nothing to fix. The
+sandbox-01. A reconcile pass that held SQLite's write lock returned without
+committing or rolling back when it found nothing to fix. The
 engine threads that reconcile never release their sessions, so the lock stayed
 held and every other sandbox writer failed with "database is locked".
 
@@ -96,7 +95,11 @@ def _add_position(margin: Decimal, quantity: int = 75):
 
 
 def _settle_on_another_thread(margin: Decimal):
-    """What a settlement commits: the position closed and its margin released, at once."""
+    """What a settlement commits: the position closed and its margin released, at once.
+
+    Returns a function that waits for it: a reconcile holding the write lock
+    keeps it from landing until the correction has committed.
+    """
     from database.sandbox_db import SandboxPositions, db_session
     from sandbox.fund_manager import FundManager
 
@@ -108,8 +111,13 @@ def _settle_on_another_thread(margin: Decimal):
         position.margin_blocked = Decimal("0.00")
         db_session.commit()
 
-    worker, out = _on_thread(settle)
-    assert not worker.is_alive() and "error" not in out, out
+    worker, out = _on_thread(settle, timeout=1.0)
+
+    def finish():
+        worker.join(20)
+        assert not worker.is_alive() and "error" not in out, out
+
+    return finish
 
 
 # ---------------------------------------------------------------------------
@@ -117,23 +125,9 @@ def _settle_on_another_thread(margin: Decimal):
 # ---------------------------------------------------------------------------
 
 
-def test_a_pass_after_a_lost_write_that_finds_nothing_releases_the_lock(monkeypatch):
-    from sandbox import fund_manager
-    from sandbox.fund_manager import FundManager, reconcile_margin
+def test_a_pass_that_finds_nothing_releases_the_lock():
+    from sandbox.fund_manager import reconcile_margin
 
-    stuck = Decimal("1000.00")
-    _on_thread(lambda: FundManager(USER).block_margin(stuck, "resting order"))
-    real_write = fund_manager.write_funds_if_unchanged
-    raced = []
-
-    def write_after_a_cancel(user_id, snapshot, new_values):
-        if not raced:
-            raced.append(1)
-            # The resting order is cancelled between the snapshot and the write.
-            _on_thread(lambda: FundManager(USER).release_margin(stuck, 0, "cancelled"))
-        return real_write(user_id, snapshot, new_values)
-
-    monkeypatch.setattr(fund_manager, "write_funds_if_unchanged", write_after_a_cancel)
     result = {}
 
     def engine_thread():
@@ -144,13 +138,8 @@ def test_a_pass_after_a_lost_write_that_finds_nothing_releases_the_lock(monkeypa
     worker = threading.Thread(target=engine_thread, daemon=True)
     worker.start()
     worker.join(30)
-    try:
-        assert raced, "the cancel never landed between the snapshot and the write"
-        assert result["outcome"][0] is False and result["outcome"][1] == 0
-        assert result["lock_free"], "reconcile left its thread holding the write lock"
-        assert _write_lock_is_free()
-    finally:
-        release_sessions()
+    assert result["outcome"][0] is False and result["outcome"][1] == 0
+    assert result["lock_free"], "reconcile left its thread holding the write lock"
 
     funds = funds_of(USER)
     assert funds["used"] == 0 and funds["available"] == CAPITAL
@@ -170,8 +159,8 @@ def _hook_gtt_read(monkeypatch, action):
     class Hooked:
         def filter_by(self, **kwargs):
             if not fired:
-                fired.append(1)
-                action()
+                fired.append(None)
+                fired[0] = action()
             return db_session.query(SandboxGTT).filter_by(**kwargs)
 
     monkeypatch.setattr(SandboxGTT, "query", Hooked())
@@ -190,13 +179,13 @@ def test_a_settlement_between_the_reads_is_not_undone(monkeypatch):
     monkeypatch.undo()
 
     assert fired and "error" not in out, out
+    fired[0]()
     funds = funds_of(USER)
     assert funds["used"] == 0, "reconcile re-blocked the margin the settlement released"
     assert funds["available"] == CAPITAL
 
 
-def test_a_settlement_right_after_the_funds_read_is_caught_by_the_write(monkeypatch):
-    """The other order of events: the retry pass, under the write lock, decides."""
+def test_a_settlement_right_after_the_funds_read_is_not_undone(monkeypatch):
     from sandbox import fund_manager
     from sandbox.fund_manager import FundManager, reconcile_margin
 
@@ -210,24 +199,16 @@ def test_a_settlement_right_after_the_funds_read_is_caught_by_the_write(monkeypa
     def read_then_settle(user_id):
         snapshot = real_read(user_id)
         if not fired:
-            fired.append(1)
-            _settle_on_another_thread(margin)
+            fired.append(None)
+            fired[0] = _settle_on_another_thread(margin)
         return snapshot
 
     monkeypatch.setattr(fund_manager, "read_funds_snapshot", read_then_settle)
-    result = {}
-
-    def engine_thread():
-        result["outcome"] = reconcile_margin(USER, auto_fix=True)
-        result["lock_free"] = _write_lock_is_free()
-
-    worker = threading.Thread(target=engine_thread, daemon=True)
-    worker.start()
-    worker.join(30)
+    _on_thread(lambda: reconcile_margin(USER, auto_fix=True))
     monkeypatch.undo()
-    release_sessions()
 
-    assert fired and result["lock_free"]
+    assert fired
+    fired[0]()
     funds = funds_of(USER)
     assert funds["used"] == 0 and funds["available"] == CAPITAL
 

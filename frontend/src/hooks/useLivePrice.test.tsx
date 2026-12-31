@@ -84,4 +84,18 @@ describe('useLivePrice closed-position gate', () => {
 
     await waitFor(() => expect(result.current.data[0].ltp).toBe(1350))
   })
+
+  it.each([
+    [null, 12],
+    [0.01, 17.5],
+    [undefined, 1750],
+  ])('works out the P&L at a contract size of %s', async (lot_size, pnl) => {
+    const held = { quantity: 5, average_price: 1000, ltp: 1000, pnl: 12, lot_size }
+    const { result } = renderHook(() =>
+      useLivePrice([{ symbol: 'RELIANCE', exchange: 'NSE', ...held }], { enabled: true })
+    )
+
+    await waitFor(() => expect(result.current.data[0].ltp).toBe(1350))
+    expect(result.current.data[0].pnl).toBe(pnl)
+  })
 })

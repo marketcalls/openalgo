@@ -328,6 +328,24 @@ describe('SandboxCommissions', () => {
       expect(screen.getByText('CHGTESTUSDFUT').closest('tr')).toHaveTextContent('30.25')
     })
 
+    it('says that a turnover is not known, and how many trades the total leaves out', async () => {
+      const [first, ...others] = costReport().trades
+      api.report.mockResolvedValue(
+        costReport({
+          trades: [{ ...first, symbol: 'GONEUSDFUT', turnover: null }, ...others],
+          trades_without_turnover: 1,
+        })
+      )
+      open('/sandbox/commissions?tab=report')
+
+      const row = (await screen.findByText('GONEUSDFUT')).closest('tr')
+      expect(row).toHaveTextContent('Not known')
+      expect(
+        screen.getByText('Without 1 trade whose contract size is not known')
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/% of turnover/)).not.toBeInTheDocument()
+    })
+
     it('reads the report again for the dates chosen', async () => {
       const user = userEvent.setup()
       open('/sandbox/commissions?tab=report')

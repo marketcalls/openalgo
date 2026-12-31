@@ -8,6 +8,83 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: symbols missing from the master contract
+
+- **Symbols that share a token number with another exchange are kept**, among them
+  BSE200, BSEAUTO and BSEMETAL. Only the first exchange's symbol used to be stored.
+- **Download the master contract again** to get them.
+
+### Firstock: live prices recover and close cleanly
+
+- **A server that does not answer no longer freezes the feed.** Connecting stops
+  after 10 seconds without a reply and is tried again. It used to wait for good.
+- **Disconnecting always ends the feed**, also in the middle of connecting.
+- **Firstock's security certificate is checked** before the login is sent.
+
+### Firstock: a refused order says why
+
+- **The reason Firstock gives is shown**, such as an IP address that is not on its
+  list. It used to say only "Failed to place order".
+- **A refused order is never reported as placed.**
+
+### Firstock: live order updates
+
+- **Order updates arrive on their own** when an order is accepted, filled,
+  rejected or cancelled, on a connection separate from live prices.
+- **A fill whose update has no price** is priced from Firstock's order book.
+- **An order refused before Firstock creates it**, for example over the IP address,
+  sends no update. The reason is in the reply to the order.
+
+### Firstock: charts and history
+
+- **Daily candles carry the right date.** They were dated one day early, so
+  Monday's candle showed on Sunday. Daily Firstock data already downloaded in
+  Historify has the wrong dates: delete it and download it again.
+- **Today's daily candle is there while the market is open**, from the live quote.
+- **45m and 4h charts load.** Firstock sends a few candles outside market hours,
+  and one was enough to stop the chart.
+- **"History contains an invalid candle" is gone.** Days without a trade are left
+  out, and a volume below zero is shown as zero.
+- **Long ranges load much faster**, in a few requests instead of hundreds.
+- **History has open interest** for futures and options. It was always zero.
+- **Daily volume of NSE futures and options is in units**, like every other
+  interval. It was in lots.
+- **The first day asked for is included** in daily candles. It was left out.
+- **A failed request is now an error.** It used to leave a gap in the candles, or
+  an empty chart, without saying so.
+- **4h is no longer offered as a Firstock interval**, because Firstock has none.
+  The chart builds its 4h candles from 2h.
+
+### Firstock: trade-to-trade shares and indices have the right type
+
+- **NSE trade-to-trade (BE) shares and all indices are stored as EQ**, as OpenAlgo
+  expects. They had types of their own, so a search by type EQ missed them.
+  Download the master contract once after updating to correct the saved symbols.
+
+### Firstock: a steadier live feed
+
+- **The feed comes back after a long outage.** It used to stop for good after five
+  failed tries, about 20 seconds. It now keeps trying, waiting up to a minute
+  between tries, and stops only when Firstock refuses the login.
+- **Closing an option chain sends one unsubscribe message** instead of one for
+  each symbol.
+- **Prices reach the screen faster when many symbols are open.**
+
+### Firstock: seconds charts and OCO orders
+
+- **Charts and the history API have 1s, 5s, 15s and 30s candles**, and 2m and 3h.
+  Firstock keeps seconds candles for the last two market days only. A full day of
+  1s candles takes 23 requests, so it loads more slowly than other intervals.
+- **Do not add up 1s volume.** In a second with no trade Firstock repeats the
+  candle before it, volume included, and OpenAlgo passes it on as received.
+- **1h and 2h are asked for by the names Firstock now publishes.**
+- **OCO orders through the GTT endpoints**: place, modify and cancel a stop-loss
+  and a target together. Firstock has no single trigger, so SINGLE is refused.
+- **Not available:** a list of OCO orders, because Firstock does not share one. The
+  GTT tab says so. Keep the trigger ID to modify or cancel from OpenAlgo, or use
+  the Firstock app.
+- **Upgrade from 2.0.4.4:** there is nothing to set.
+
 ### NSE freeze limits for the indices and every F&O stock
 
 - **The limits are NSE's of December 2026.** The indices follow circular
@@ -605,6 +682,96 @@ nothing watched its price, so it did not fire.
 - **Upgrade from 2.0.4.4:** there is nothing to set. The normal update installs the
   new version. Files that you exported before still open. Until you update, import
   only Parquet files that you made yourself or trust.
+
+### Live data of ten brokers: the broker's certificate is checked
+
+- **OpenAlgo now checks who it is talking to before it sends your login to these
+  live data connections:** 5paisa, Alice Blue, Angel One, Firstock, Fyers,
+  INDmoney, Motilal Oswal, mStock, Upstox and Zerodha. They accepted any security
+  certificate. Someone able to intercept the connection between your OpenAlgo
+  server and the broker could have received what it sends to log in, at most of
+  these brokers the access token itself, and could have sent false prices
+  (GHSA-f33w-773j-pxxv, reported by Lukasz Mikula of Monethic).
+- **Live data goes on as before.** Every feed address of these brokers had a valid
+  certificate on 30 December 2026. Orders, funds and positions use other
+  connections, which already check the certificate.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no need to log in to your
+  broker again. If live data stops and the log says "certificate verify failed",
+  first check the date and time of the server. If an antivirus or proxy inspects
+  its HTTPS traffic, exclude your broker's addresses from the inspection. Then
+  restart OpenAlgo.
+
+### Sandbox margin and stop-loss fixes
+
+- **A resting order keeps its margin.** Any fill used to release the margin of
+  every other resting order, which then could not be cancelled ("only ₹200.00 is
+  reserved"). Orders already in that state are repaired when the sandbox next
+  starts: their margin is blocked again, so the available balance can drop.
+- **A reversal holds the right margin.** Going from long 100 to short 50 held a
+  third of the margin the short needs, so 5x intraday became 15x.
+- **A triggered stop-limit order fills.** Once its trigger is touched it is a
+  limit order; it used to wait for the trigger again and miss the pullback. A
+  stop-limit order already open when you upgrade waits for its trigger once more.
+  The sandbox now records which stops were touched, so going back to 2.0.4.4,
+  moving a trigger and upgrading again does not fill one early.
+- **The order book lists every order still working**, whatever day it was placed,
+  so Cancel All reaches it too. Orders from earlier days were hidden while they
+  still held margin.
+- **Delivery buys settle at what they cost.** Overnight settlement used the wrong
+  amount when an order filled away from its quote, and could leave margin blocked
+  or hand it back.
+- Modifying an order now moves its margin with it, a rejected fill gives its
+  margin back, and very small orders can be cancelled.
+
+Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
+(#2802) and @vivek-darsanapu (#2412).
+
+### Sandbox: contract size, expiry, reset and modify
+
+- **Margin and expiry profit use the contract size.** Twenty contracts of 0.001
+  BTC blocked margin for twenty whole BTC, and an expired contract booked its
+  profit the same way. Indian contracts are unchanged.
+- **An expired contract whose margin cannot be released stays open** and is
+  tried again, instead of closing with its margin still blocked.
+- **A crypto position keeps the size of its contract.** A broker stops listing a
+  contract once it has expired, and one settled after that booked its profit as
+  if it were a whole coin. A position from before the upgrade gets its size at
+  the next start. When the size is not known anywhere, the position stays open
+  and keeps its margin, and the position book and a close by hand say why. A
+  sandbox reset frees the margin.
+- **The turnover in the cost report counts the contract size.** 20 contracts of
+  0.001 at 500 showed 10,000 instead of 10. Indian figures are unchanged.
+- **A GTT fires when it is the only thing in the book.** The polling engine
+  looked at GTTs only when an ordinary order was resting too.
+- **Crypto contracts settle at 17:30 IST** and the intraday square-off leaves
+  them alone. A crypto broker sees only the sandbox settings it uses.
+- **A position your current broker does not offer waits.** The square-off tried
+  to close it every minute after a switch to another market.
+- **Crypto prices keep every digit.** They were read at two decimals, so a stop
+  at 0.0849 fired at 0.08 and a coin below one cent showed 0.00. Orders, trades,
+  positions and GTTs now use the full price, for the ones already saved too.
+  Indian prices are read as before. A sandbox kept in a database other than
+  SQLite holds two decimals: it refuses a finer crypto price and says so.
+- **Crypto orders take fractions of a coin.** An order for 0.01 at a lot of 0.01
+  was refused, because quantities were cut to whole numbers. Orders, modifies,
+  GTTs, positions, profit, margin, the square-off and the exports now carry the
+  exact quantity, and a smart order to 0.5 trades to 0.5. Indian quantities and
+  live orders are unchanged. Flow and split orders still send whole quantities
+  and refuse a fraction in analyzer mode, and so does a sandbox kept in a database
+  other than SQLite. Close fractional positions before going back to 2.0.4.4,
+  which cannot read them (#2903).
+- **Reset clears GTT orders too.** One left active could fire into the new
+  account.
+- **A modify is checked like a new order.** An Indian quantity that is not a
+  whole number above zero is refused; 0.5 was stored as 0 and reported as a
+  success. A delivery sale cannot be raised past the shares held.
+- An old migration of the orders table, for installs from before 2.0.1.6, keeps
+  every column and index it finds. If it was interrupted, the next run brings
+  back the orders it had set aside: the ones that were still open come back
+  cancelled, and none from before the last sandbox reset comes back.
+
+Contributed by punksterlabs (#1628, #1703, #1659). Fractional quantities reported
+by venugopalreddy22169-a11y (#2903).
 
 ### Agent: Grok Build SDK, a new engine
 

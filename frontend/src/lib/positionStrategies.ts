@@ -58,6 +58,7 @@ const NOT_ADDING_UP =
   'Not known: the recorded orders do not add up to the P&L of the position. A part of it may have been closed earlier, or outside OpenAlgo.'
 const NO_COST = 'Not known: OpenAlgo has not seen the price of every order in it'
 const NO_LTP = 'The last price is not known'
+const NO_SIZE = 'The size of this contract is not known'
 const BOTH_WAYS = 'Its orders both bought and sold, so it has no single average price'
 const NOTHING_HELD = 'Nothing of it is held now'
 
@@ -129,6 +130,10 @@ const quantityOf = (parts: Part[]) => tidy(sum(parts.map((part) => part.quantity
 
 const uniqueNames = (legs: Array<{ name: string }>) => [...new Set(legs.map((leg) => leg.name))]
 
+/** What one of a position's quantity stands for: 1 unless its line says so, null when not known. */
+export const contractSize = ({ lot_size }: Position): number | null =>
+  lot_size === null ? null : (nonZero(lot_size) ?? 1)
+
 /** One holder's legs as one share, at the live price of the broker's line. */
 function shareOf(holder: string, legs: StrategyLeg[], line: Position): Share {
   const quantity = heldBy(legs)
@@ -145,6 +150,7 @@ function shareOf(holder: string, legs: StrategyLeg[], line: Position): Share {
   )
   // Legs that cancel out have made what they made, whatever the price is now.
   const value = quantity === 0 ? 0 : (nonZero(line.ltp) ?? null)
+  const size = contractSize(line)
   const share: Share = { holder, quantity, averagePrice: null, pnl: null }
 
   if (quantity === 0) share.noAverage = NOTHING_HELD
@@ -154,7 +160,11 @@ function shareOf(holder: string, legs: StrategyLeg[], line: Position): Share {
 
   if (cost === null || realized === null) share.noPnl = NO_COST
   else if (value === null) share.noPnl = NO_LTP
-  else share.pnl = (quantity * value - cost + realized) * (nonZero(line.lot_size) ?? 1)
+  else {
+    const points = quantity * value - cost + realized
+    if (size === null && points !== 0) share.noPnl = NO_SIZE
+    else share.pnl = points * (size ?? 1)
+  }
   return share
 }
 
@@ -186,7 +196,7 @@ function figuresOfPages(pages: Share, strategies: Share[], lines: Position[]): F
   }
   const reported = sum(lines.map((line) => asNumber(line.pnl) ?? 0))
   const units = sum(
-    lines.map((line) => Math.abs((asNumber(line.quantity) ?? 0) * (nonZero(line.lot_size) ?? 1)))
+    lines.map((line) => Math.abs((asNumber(line.quantity) ?? 0) * (contractSize(line) ?? 1)))
   )
   const made = sum(all.map((pnl) => Math.abs(pnl ?? 0)))
   return isRounding(reported - booked, units, made) ? pages : unknown(NOT_ADDING_UP)
@@ -378,7 +388,7 @@ export function shareRows(
     return shares.map((share) => {
       const { parts: _, ...own } = share
       const { quantity, averagePrice, pnl } = own
-      const cost = Math.abs((averagePrice ?? 0) * quantity) * (nonZero(position.lot_size) ?? 1)
+      const cost = Math.abs((averagePrice ?? 0) * quantity) * (contractSize(position) ?? 1)
       return {
         ...own,
         position: split.line,

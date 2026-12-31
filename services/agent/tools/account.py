@@ -528,6 +528,8 @@ class AccountToolkit(OpenAlgoToolkit):
     def get_orderbook(self, display: bool = True) -> str:
         """Fetch every order placed today, whatever state it ended in.
 
+        In analyzer mode it also lists orders from earlier days that are still open.
+
         Use this for "what orders did I place", "is my order filled", "what was
         rejected", and to find an order id before calling ``get_order_status``.
         It covers completed, open, cancelled and rejected orders alike, so an

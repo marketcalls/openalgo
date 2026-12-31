@@ -7,6 +7,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tradingApi } from '@/api/trading'
+import { useThemeStore } from '@/stores/themeStore'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import type { GttOrder } from '@/types/trading'
 import GttTab from './GttTab'
@@ -34,6 +35,7 @@ vi.mock('@/stores/authStore', () => ({
 
 const getGttOrderbook = vi.mocked(tradingApi.getGttOrderbook)
 const cancelGttOrder = vi.mocked(tradingApi.cancelGttOrder)
+const modifyGttOrder = vi.mocked(tradingApi.modifyGttOrder)
 
 const gtt: GttOrder = {
   trigger_id: 'T1',
@@ -78,6 +80,43 @@ describe('GttTab under a refusing host', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel GTT T1' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel GTT' }))
     await waitFor(() => expect(cancelGttOrder).toHaveBeenCalledWith('T1'))
+  })
+})
+
+describe('GttTab quantity of a coin', () => {
+  beforeEach(() => {
+    const coin = {
+      ...gtt,
+      symbol: 'CLUSDFUT',
+      exchange: 'CRYPTO',
+      legs: [{ ...gtt.legs[0], quantity: 0.5, product: 'NRML' }],
+    }
+    getGttOrderbook.mockReset()
+    modifyGttOrder.mockReset()
+    getGttOrderbook.mockResolvedValue({ status: 'success', data: [coin] } as never)
+    modifyGttOrder.mockResolvedValue({ status: 'success', data: { trigger_id: 'T1' } } as never)
+  })
+
+  async function changeTo(text: string) {
+    render(<GttTab />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Modify GTT T1' }))
+    const quantity = await screen.findByLabelText<HTMLInputElement>('Quantity')
+    await userEvent.clear(quantity)
+    await userEvent.type(quantity, text)
+    return quantity
+  }
+
+  it('is kept as typed in analyzer mode', async () => {
+    useThemeStore.setState({ appMode: 'analyzer' })
+    const quantity = await changeTo('0.25')
+    expect(quantity.value).toBe('0.25')
+    expect(quantity.validity.valid).toBe(true)
+  })
+
+  it('is read as a whole number in live mode, as before', async () => {
+    useThemeStore.setState({ appMode: 'live' })
+    const quantity = await changeTo('3')
+    expect([quantity.value, quantity.step]).toEqual(['3', '1'])
   })
 })
 

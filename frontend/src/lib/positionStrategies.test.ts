@@ -716,6 +716,17 @@ describe('figures as they arrive', () => {
     expect(rows[0].pnl).toBeCloseTo(1.5)
     expect(rows[0].pnlPercent).toBeCloseTo(5)
   })
+
+  it('has no P&L of a share when the contract size is not known, and says so', () => {
+    const position = { ...SBIN, quantity: 3, ltp: 3100, pnl: 7, lot_size: null }
+    const held = leg('EMA Cross', 1, { average_price: 3000 })
+    const [share] = rowsOf([position], [held])
+    expect(share).toMatchObject({ quantity: 1, averagePrice: 3000, pnl: null, pnlPercent: null })
+    expect(share.noPnl).toMatch(/size of this contract is not known/)
+
+    const [whole] = rowsOf([position], [{ ...held, quantity: 3, newest: 3 }])
+    expect(whole.pnl).toBe(7)
+  })
 })
 
 describe('the reason for a missing figure', () => {

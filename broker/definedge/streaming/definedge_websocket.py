@@ -4,7 +4,6 @@ Based on the pyintegrate library and DefinedGe WebSocket API documentation.
 """
 
 import json
-import ssl
 import threading
 import time
 from collections import deque
@@ -138,7 +137,7 @@ class DefinedGeWebSocket:
         except Exception as e:
             logger.error(f"Error refreshing tokens before reconnect: {e}")
 
-    def connect(self, ssl_verify=True):
+    def connect(self):
         """Connect to DefinedGe WebSocket"""
         try:
             logger.info(f"Connecting to DefinedGe WebSocket at {self.ws_url}")
@@ -157,7 +156,6 @@ class DefinedGeWebSocket:
             self.ws_thread = threading.Thread(
                 target=self.ws.run_forever,
                 kwargs={
-                    "sslopt": {"cert_reqs": ssl.CERT_NONE} if not ssl_verify else {},
                     "ping_interval": self.ping_interval,
                     "ping_timeout": self.ping_timeout,
                 },

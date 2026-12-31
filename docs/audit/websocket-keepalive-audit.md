@@ -202,7 +202,7 @@ Legend: **Lib** = transport library. **Ping** = WS-frame ping interval (seconds)
 - Daemon threads tracked and joined on disconnect to prevent orphans.
 
 #### Mstock (`broker/mstock/streaming/` + `broker/mstock/api/mstockwebsocket.py`)
-- `run_forever(sslopt={"cert_reqs": ssl.CERT_NONE}, ping_interval=20, ping_timeout=10)`.
+- `run_forever(ping_interval=20, ping_timeout=10)`.
 - WS-internal retry loop: max 10. **Uses 1.5× multiplier** (only broker besides Zerodha) — gentler escalation: `min(2 * 1.5ⁿ, 60)`.
 - No health check.
 

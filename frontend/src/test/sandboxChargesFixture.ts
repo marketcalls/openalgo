@@ -255,6 +255,7 @@ export function costReport(overrides: Partial<CostReport> = {}): CostReport {
     ],
     trades_listed: 2,
     trades_total: 2,
+    trades_without_turnover: 0,
     ...overrides,
   }
 }
