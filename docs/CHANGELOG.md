@@ -8,6 +8,23 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: charts and history
+
+- **Daily candles carry the right date.** They were dated one day early, so
+  Monday's candle showed on Sunday. Daily Firstock data already downloaded in
+  Historify has the wrong dates: delete it and download it again.
+- **Today's daily candle is there while the market is open**, from the live quote.
+- **45m and 4h charts load.** Firstock sends a few candles outside market hours,
+  and one was enough to stop the chart.
+- **"History contains an invalid candle" is gone.** Days without a trade are left
+  out, and a volume below zero is shown as zero.
+- **Long ranges load much faster**, in a few requests instead of hundreds.
+- **History has open interest** for futures and options. It was always zero.
+- **A failed request is now an error.** It used to leave a gap in the candles, or
+  an empty chart, without saying so.
+- **4h is no longer offered as a Firstock interval**, because Firstock has none.
+  The chart builds its 4h candles from 2h.
+
 ### Firstock: trade-to-trade shares and indices have the right type
 
 - **NSE trade-to-trade (BE) shares and all indices are stored as EQ**, as OpenAlgo

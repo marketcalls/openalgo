@@ -55,7 +55,7 @@ class SecondsHistoryError(Exception):
     """Firstock did not return the seconds candles that were asked for."""
 
 
-def _session(day: date, exchange: str) -> tuple[datetime, datetime] | None:
+def session_window(day: date, exchange: str) -> tuple[datetime, datetime] | None:
     """The exchange's session on ``day`` in IST, or None when it is closed."""
     window = get_effective_session_window(day, exchange)
     if window is None:
@@ -78,7 +78,7 @@ def _windows(start: datetime, end: datetime, seconds: int) -> Iterator[tuple[str
         start = stop
 
 
-def _error_detail(response: dict[str, Any]) -> tuple[str, str]:
+def error_detail(response: dict[str, Any]) -> tuple[str, str]:
     """The (field, message) Firstock named in a failed reply."""
     error = response.get("error")
     if isinstance(error, dict):
@@ -87,7 +87,7 @@ def _error_detail(response: dict[str, Any]) -> tuple[str, str]:
 
 
 def _is_too_old(response: dict[str, Any]) -> bool:
-    field, message = _error_detail(response)
+    field, message = error_detail(response)
     return field == "startTime" and "market days" in message.lower()
 
 
@@ -98,7 +98,8 @@ def _candle(row: dict[str, Any]) -> dict[str, Any]:
         "high": float(row["high"]),
         "low": float(row["low"]),
         "close": float(row["close"]),
-        "volume": int(row["volume"]),
+        # Falls below zero in the closing session, as on the minute candles.
+        "volume": max(int(row["volume"]), 0),
         "oi": int(row.get("oi") or 0),
     }
 
@@ -114,7 +115,7 @@ def _fetch_day(
         if response.get("status") != "success":
             if _is_too_old(response):
                 return None
-            reason = _error_detail(response)[1] or "no reason was given"
+            reason = error_detail(response)[1] or "no reason was given"
             # A day with a hole in it would look complete on a chart.
             raise SecondsHistoryError(f"Firstock did not return {interval} candles: {reason}")
         try:
@@ -152,7 +153,7 @@ def fetch_seconds_history(
     day = min(end, now.date())
     candles: list[dict[str, Any]] = []
     while day >= start:
-        session = _session(day, exchange)
+        session = session_window(day, exchange)
         if session is not None:
             opens, closes = session
             fetched = _fetch_day(send, interval, (opens, min(closes, now)))
