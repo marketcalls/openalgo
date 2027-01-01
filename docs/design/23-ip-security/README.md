@@ -14,14 +14,16 @@ The proxy must set `X-Real-IP` itself, because most pass a visitor's own copy on
 Another proxy or load balancer in front of nginx, on another address than `127.0.0.1` (a `cloudflared` container, for example), must be named in nginx. Otherwise every visitor is seen as that proxy, so a webhook allowlist refuses them all and one ban stops them all:
 
 ```nginx
-set_real_ip_from 172.17.0.0/16;   # the proxy's own address or range
+set_real_ip_from 172.17.0.2;   # the proxy's own address, as exact as you can
 real_ip_header X-Forwarded-For;
 ```
 
-Known limits, all of them on requests that reach the server by an unusual road:
+Do this only for a proxy that itself adds the visitor to `X-Forwarded-For`, and name its address rather than a whole network: every machine named there can claim any address. A TCP load balancer adds nothing, so with these lines a visitor through it could name any address. Use the PROXY protocol there instead.
 
-- A request sent from inside Cloudflare's network straight to the server's own address can name its client, also on a server that does not use Cloudflare. On a server behind Cloudflare, Authenticated Origin Pulls with a certificate of your own (per zone or per hostname) close this. The global option does not: every Cloudflare account shares its certificate.
-- A plain TCP forwarder on the same machine (`sslh`, `frp` in TCP mode, `ngrok tcp`) adds no entry of its own, so a visitor through it can name any address. Use its HTTP mode.
+Known limits:
+
+- Anyone can send a request from inside Cloudflare's network straight to the server's own address and name any client, also on a server that does not use Cloudflare. A server that does not use Cloudflare closes this with `proxy_set_header CF-Connecting-IP "";` in each nginx `location` that reaches OpenAlgo. A server behind Cloudflare closes it with Authenticated Origin Pulls and a certificate of its own (per zone or per hostname). The global option does not help: every Cloudflare account shares its certificate.
+- A plain TCP forwarder on the same machine (`sslh`, `frp` in TCP mode, `ngrok tcp`) adds no entry of its own, so a visitor through it can name any address. Use an HTTP mode or the PROXY protocol.
 
 Enable forwarded headers only when a controlled reverse proxy is the sole route to Gunicorn/Flask. Otherwise a direct client can spoof those headers and evade per-IP controls.
 
