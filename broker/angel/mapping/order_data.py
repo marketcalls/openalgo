@@ -218,7 +218,9 @@ def transform_tradebook_data(tradebook_data):
             "exchange": trade.get("exchange", ""),
             "product": trade.get("producttype", ""),
             "action": trade.get("transactiontype", ""),
-            "quantity": trade.get("quantity", 0),
+            # Angel's trade book names the filled quantity `fillsize` (seen live 2026-12-21:
+            # every fill read 0 through `quantity`, which Angel does not send).
+            "quantity": _to_int(trade.get("fillsize", trade.get("quantity", 0))),
             "average_price": trade.get("fillprice", 0.0),
             "trade_value": trade.get("tradevalue", 0),
             "orderid": trade.get("orderid", ""),
