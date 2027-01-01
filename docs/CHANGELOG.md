@@ -3,8 +3,8 @@
 All notable changes to OpenAlgo will be documented in this file.
 
 Each release adds a stanza here summarising what changed and who contributed.
-The full notes for a release, with commit SHAs and the reasoning behind each
-fix, live in [docs/releases](releases/).
+The full notes for a release, with commit SHAs and the reasoning behind
+each fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
