@@ -1253,7 +1253,7 @@ def moving_to_new_key(replaced_key: str | None, new_key: str) -> Iterator[None]:
         if client is not None:
             _forget_client(new_key, client)
         raise
-    if client is not None:
+    if client is not None and replaced_key:
         client.api_key = new_key
         _forget_client(replaced_key, client)
 

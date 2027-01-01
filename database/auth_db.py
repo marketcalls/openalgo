@@ -1399,16 +1399,17 @@ def upsert_api_key(user_id, api_key):
         # resting Sandbox orders, so it must outlive the key it signed in with.
         with moving_to_new_key(replaced_key, api_key):
             db_session.commit()
+        key_id = api_key_obj.id
 
-    # Security: Invalidate all caches when API key changes
-    invalidate_user_cache(user_id)
+        # Security: Invalidate all caches when API key changes
+        invalidate_user_cache(user_id)
 
-    # Security: under Docker and gunicorn the live feed runs in its own process
-    # with its own copy of these caches. Without this it accepts the replaced
-    # key for up to 10 hours and leaves its connections open.
-    publish_all_cache_invalidation(user_id)
+        # Security: under Docker and gunicorn the live feed runs in its own process
+        # with its own copy of these caches. Without this it accepts the replaced
+        # key for up to 10 hours and leaves its connections open.
+        publish_all_cache_invalidation(user_id)
 
-    return api_key_obj.id
+    return key_id
 
 
 def get_api_key(user_id):
