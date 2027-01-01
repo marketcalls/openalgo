@@ -91,3 +91,48 @@ def test_bcd_expiry_service_keeps_futures_and_options_separate():
     assert success is True
     assert status == 200
     assert response["data"] == ["30-NOV-30"]
+
+
+def test_nco_expiry_service_keeps_futures_and_options_separate():
+    """NCO lists futures and options together; each list must hold only its own dates."""
+    rows = [
+        ("CRUDEOIL29JAN27FUT", "FUT", "29-JAN-27"),
+        ("CRUDEOIL26FEB27FUT", "FUT", "26-FEB-27"),
+        ("CRUDEOIL21JAN2720000CE", "CE", "21-JAN-27"),
+        ("CRUDEOIL21JAN2720000PE", "PE", "21-JAN-27"),
+    ]
+    for symbol, instrumenttype, expiry in rows:
+        expiry_service.db_session.add(
+            SymToken(
+                symbol=symbol,
+                brsymbol=symbol,
+                name=symbol,
+                exchange="NCO",
+                brexchange="NCO",
+                token=f"test-NCO-{symbol}",
+                expiry=expiry,
+                strike=20000.0,
+                lotsize=1,
+                instrumenttype=instrumenttype,
+                tick_size=0.05,
+            )
+        )
+    expiry_service.db_session.commit()
+
+    success, futures, status = get_expiry_dates(
+        symbol="CRUDEOIL",
+        exchange="NCO",
+        instrumenttype="futures",
+    )
+    assert success is True
+    assert status == 200
+    assert futures["data"] == ["29-JAN-27", "26-FEB-27"]
+
+    success, options, status = get_expiry_dates(
+        symbol="CRUDEOIL",
+        exchange="NCO",
+        instrumenttype="options",
+    )
+    assert success is True
+    assert status == 200
+    assert options["data"] == ["21-JAN-27"]
