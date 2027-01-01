@@ -372,9 +372,12 @@ def test_a_redirect_from_a_search_is_not_sent_to_a_page_reader(monkeypatch):
     assert _body(kit.web_fetch(SCREENER))["ok"] and read == [SCREENER]
 
 
-@pytest.mark.parametrize("requested", [GOTO, GOTO.replace("/goto", "/GOTO")])
+@pytest.mark.parametrize(
+    "requested",
+    [GOTO, GOTO.replace("/goto", "/GOTO"), GOTO.replace("google.com", "google.com.")],
+)
 def test_a_redirect_is_refused_whoever_gave_it(requested):
-    pasted = websearch.check_fetch_url(requested, f"read {GOTO}", {})
+    pasted = websearch.check_fetch_url(requested, f"read {GOTO} or {requested}", {})
     found = websearch.check_fetch_url(requested, "reliance", {websearch.url_key(GOTO): GOTO})
 
     assert not pasted.allowed and "Google redirect" in pasted.reason

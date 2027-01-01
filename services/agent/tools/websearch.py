@@ -609,9 +609,12 @@ def host_matches(url: str, domain: str) -> bool:
 def _is_google_redirect(url: str) -> bool:
     """Whether a URL is Google's ``/goto`` link, which hides the page behind it."""
     try:
+        parts = urlsplit(url.strip())
+        # "google.com." is the same host, written with the DNS root's dot.
+        host = (parts.hostname or "").rstrip(".")
         return (
-            host_matches(url, "google.com")
-            and urlsplit(url.strip()).path.rstrip("/").lower() == "/goto"
+            host_matches(f"https://{host}", "google.com")
+            and parts.path.rstrip("/").lower() == "/goto"
         )
     except ValueError:
         return False
