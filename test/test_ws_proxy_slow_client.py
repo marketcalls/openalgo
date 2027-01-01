@@ -10,6 +10,8 @@ def _make_proxy() -> WebSocketProxy:
     proxy = WebSocketProxy.__new__(WebSocketProxy)
     proxy.clients = {}
     proxy._client_send_queues = {}
+    proxy._client_order_queues = {}
+    proxy._client_send_events = {}
     proxy._client_send_tasks = {}
     return proxy
 
@@ -78,5 +80,54 @@ def test_full_client_queue_drops_oldest_tick_and_keeps_newest() -> None:
         second = json.loads(queue.get_nowait())
         assert [first["seq"], second["seq"]] == [2, 3]
         assert queue.empty()
+
+    asyncio.run(run())
+
+
+def test_market_burst_does_not_evict_order_update() -> None:
+    """Overflowing market frames must never evict a queued order update."""
+
+    async def run() -> None:
+        proxy = _make_proxy()
+        proxy.CLIENT_SEND_QUEUE_SIZE = 2
+        proxy.CLIENT_ORDER_QUEUE_SIZE = 2
+        market_q: asyncio.Queue[str] = asyncio.Queue(maxsize=2)
+        order_q: asyncio.Queue[str] = asyncio.Queue(maxsize=2)
+        proxy._client_send_queues[1] = market_q
+        proxy._client_order_queues[1] = order_q
+
+        assert proxy._enqueue_client_message(1, {"type": "order_update", "id": 99}, priority=True)
+        for seq in range(5):
+            assert proxy._enqueue_client_message(1, {"type": "market_data", "seq": seq})
+
+        assert json.loads(order_q.get_nowait()) == {"type": "order_update", "id": 99}
+        assert order_q.empty()
+        assert [json.loads(market_q.get_nowait())["seq"] for _ in range(2)] == [3, 4]
+
+    asyncio.run(run())
+
+
+def test_order_queue_overflow_closes_slow_client() -> None:
+    """A client whose dedicated order queue overflows is closed instead of losing updates."""
+
+    class _ClosingWebSocket:
+        def __init__(self) -> None:
+            self.closed_with: tuple[int, str] | None = None
+
+        async def close(self, code: int, reason: str) -> None:
+            self.closed_with = (code, reason)
+
+    async def run() -> None:
+        proxy = _make_proxy()
+        ws = _ClosingWebSocket()
+        proxy.clients[1] = ws
+        proxy.CLIENT_ORDER_QUEUE_SIZE = 1
+        proxy._client_order_queues[1] = asyncio.Queue(maxsize=1)
+
+        assert proxy._enqueue_client_message(1, {"id": 1}, priority=True) is True
+        assert proxy._enqueue_client_message(1, {"id": 2}, priority=True) is False
+        await asyncio.sleep(0)
+
+        assert ws.closed_with == (1013, "Slow consumer: order update queue full")
 
     asyncio.run(run())
