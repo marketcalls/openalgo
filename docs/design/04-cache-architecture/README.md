@@ -452,7 +452,9 @@ del auth_cache[f"auth-{username}"]
 del feed_token_cache[f"feed-{username}"]
 
 # Invalidate API key cache on regeneration
-# (Handled automatically by clearing verified_api_key_cache)
+# (upsert_api_key clears this process's caches and publishes
+# CACHE_INVALIDATE_ALL, so the WebSocket proxy drops its copies too and closes
+# the sockets signed in before the change)
 ```
 
 ## Key Files Reference

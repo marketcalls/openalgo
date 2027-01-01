@@ -973,7 +973,6 @@ Each names its cause; the fix goes in its own pull request.
 | case | suite | cause | issue |
 |---|---|---|---|
 | `stale-fill.password`, `invalidation.password-change`, `password-change-clears-login-cache` | freshness, inventory | the password change routes never invalidate `user_db.username_cache`: the old password signs in for 30 s and the first sign-in with the new one is refused | none yet |
-| `invalidation.api-key-rotation`, `invalidation.publishes`, `api-key-rotation-reaches-the-proxy` | freshness, inventory | `upsert_api_key` publishes nothing: the proxy accepts the old key for 10 h and refuses the new one for 5 min | #765 class |
 | `invalidation.delivered-from-first-publish` | freshness | the first one or two invalidations a fresh publisher sends are lost to the ZeroMQ slow joiner | #1374 |
 | `rollover.ttl-outlives-rollover`, `rollover.api-after-rollover` | freshness | the auth TTL is a duration fixed at import, and nothing on the API path checks the rollover | #1858 |
 | `stale-fill.agent-settings`, `guard.fills-through-a-generation` | freshness | Agent settings (and openscript instrument facts) fill with a plain store, no generation | none yet |

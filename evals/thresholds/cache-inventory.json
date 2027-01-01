@@ -30,11 +30,6 @@
       "reason": "broker/fyers/api/funds.py keeps funds in _cache for CACHE_TTL = 60 s and no order path of the Fyers plugin clears it, so funds read right after a fill are the funds from before it."
     },
     {
-      "id": "api-key-rotation-reaches-the-proxy",
-      "issue": "#765 class stale-cache-after-change; no issue for API key rotation yet",
-      "reason": "database/auth_db.py upsert_api_key clears this process's caches through invalidate_user_cache but never calls publish_all_cache_invalidation, so the websocket proxy keeps the old key in its verified_api_key_cache for up to 36000 s and still accepts it."
-    },
-    {
       "id": "password-change-clears-login-cache",
       "issue": "no issue yet; reported with the cache suite",
       "reason": "blueprints/auth.py change_password and change_password_api set the new password and commit without dropping user_db.username_cache, so for up to 30 s the old password still signs in and the new one is refused once."

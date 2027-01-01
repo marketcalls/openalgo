@@ -6,6 +6,21 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Security: a replaced API key and an old login
+
+- **A replaced API key stops working everywhere at once.** On Docker and server
+  installs the live feed kept accepting the old key for up to 10 hours and left
+  its connections open (GHSA-99qw-p3w3-g75w). Your own programs on the live feed
+  need the new key after a change.
+- **A login from before the daily 3 AM expiry no longer gets the API key.** One
+  address still gave it to a copied old login cookie (GHSA-w68v-6xcm-mq57).
+- **Open pages reconnect by themselves** after a key change or a new broker
+  login. Reload `/charts` after a key change.
+
+Both were reported by Lukasz Mikula of Monethic.
+
 ## [3.0.0.0] - 2027-01-01
 
 ### Strategy Books, Chat Apps and Engines Release

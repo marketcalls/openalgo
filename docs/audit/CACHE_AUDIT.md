@@ -267,7 +267,7 @@ The `BrokerSymbolCache` and `_freeze_qty_cache` have **no eviction policy** — 
 **Yes, for most cases.** The codebase follows a consistent pattern of clearing cache after database writes:
 
 - `upsert_auth()` clears all auth caches and publishes ZeroMQ invalidation
-- `upsert_api_key()` calls `invalidate_user_cache()` clearing all auth caches
+- `upsert_api_key()` calls `invalidate_user_cache()` clearing all auth caches and publishes ZeroMQ invalidation
 - `set_analyze_mode()` deletes the specific cache key
 - `set_security_settings()` deletes the specific cache key
 - Flow CRUD operations should invalidate their respective caches

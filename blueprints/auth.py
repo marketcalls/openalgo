@@ -1317,8 +1317,15 @@ def _touch_session_heartbeat():
 
 @auth_bp.route("/session-status", methods=["GET"])
 def get_session_status():
-    """Return current session status for React SPA."""
-    if "user" not in session:
+    """Return current session status for React SPA.
+
+    Security: app.py's rollover check skips this route, so it applies
+    is_session_valid() itself. A copied cookie from before the rollover must
+    not read the account's current API key. Nothing is cleared or revoked
+    here: a tab left open overnight polls this route, and the next page
+    request or sign-in ends the session and its broker token.
+    """
+    if "user" not in session or (session.get("logged_in") and not is_session_valid()):
         # Return 200 with authenticated: false instead of 401
         # This prevents unnecessary console errors in the browser.
         # session_needs_https: the session cookie is HTTPS-only on this install,

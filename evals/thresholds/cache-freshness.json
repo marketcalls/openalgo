@@ -57,16 +57,6 @@
       "issue": "#1374"
     },
     {
-      "id": "invalidation.api-key-rotation",
-      "reason": "database/auth_db.py upsert_api_key clears only Flask's caches and publishes nothing: the websocket proxy keeps accepting the old key for up to 10 h (verified_api_key_cache) and refuses the new one for 5 min (invalid_api_key_cache).",
-      "issue": "#765 (same class); no issue of its own yet"
-    },
-    {
-      "id": "invalidation.publishes",
-      "reason": "API key rotation publishes nothing over ZeroMQ (see invalidation.api-key-rotation).",
-      "issue": "#765 (same class); no issue of its own yet"
-    },
-    {
       "id": "rollover.ttl-outlives-rollover",
       "reason": "auth_cache and feed_token_cache take a TTL computed once at import (database/auth_db.py get_session_based_cache_ttl), a duration rather than the next rollover, so an entry filled before 03:00 is served after it.",
       "issue": "#1858"
