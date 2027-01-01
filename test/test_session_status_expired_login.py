@@ -1,15 +1,16 @@
 """A login from before the daily rollover cannot get the account's API key.
 
-GET /auth/session-status returns the key to the page, and POST
-/auth/broker/resume turns a sign-in into a login that may read it. app.py's
-rollover check skips both, and the session is a signed cookie that can be
-copied, so a copy from an earlier day must get nothing from either once the
-trader has logged in again (GHSA-w68v-6xcm-mq57).
+GET /auth/session-status returns the key to the page, and the POST routes
+/auth/broker/resume and /auth/broker/login lead to a login that may read it.
+app.py's rollover check skips all three, and the session is a signed cookie
+that can be copied, so a copy from an earlier day must get nothing from them
+once the trader has logged in again (GHSA-w68v-6xcm-mq57).
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 import pytz
@@ -125,16 +126,30 @@ def test_an_old_login_cannot_join_the_broker_session_of_today(
     trader, broker_accepts_the_token, broker_then
 ):
     """The trader may have changed broker since, so the cookie names another one."""
-    today = (ROLLOVER + timedelta(hours=6)).replace(tzinfo=None)
-    auth_db.register_session("trader", "this-morning", broker="zerodha")
-    auth_db.ActiveSession.query.update({"login_time": today})
-    auth_db.db_session.commit()
-    browser = _browser(ROLLOVER - timedelta(hours=10), broker=broker_then, session_id="yesterday")
+    browser = _browser(ROLLOVER - timedelta(hours=10), broker=broker_then)
 
     response = browser.post("/auth/broker/resume")
 
     assert response.status_code == 401
     assert _status(browser)["authenticated"] is False
+    assert auth_db.get_auth_token("trader") == "token-of-today"
+
+
+@pytest.mark.parametrize(("hours", "started"), [(-10, False), (6, True)])
+def test_only_a_login_from_today_can_start_a_broker_login(trader, monkeypatch, hours, started):
+    """Some brokers answer without the cookie, so the login itself must not begin."""
+    monkeypatch.setattr("utils.broker_keys.enabled_brokers", lambda: ["iiflcapital"])
+    monkeypatch.setattr("utils.broker_keys.keys_for_login", lambda broker: broker)
+    monkeypatch.setattr("utils.broker_switch.refusal_for_login", lambda broker, user: None)
+    begin = Mock(return_value="/login-page")
+    monkeypatch.setattr("utils.broker_login.start_broker_login", begin)
+
+    response = _browser(ROLLOVER + timedelta(hours=hours)).post(
+        "/auth/broker/login", json={"broker": "iiflcapital"}
+    )
+
+    assert response.status_code == (200 if started else 401)
+    assert begin.called is started
     assert auth_db.get_auth_token("trader") == "token-of-today"
 
 

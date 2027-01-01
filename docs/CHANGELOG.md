@@ -18,8 +18,8 @@ fix, live in [docs/releases](releases/).
   OpenAlgo's own connection signs in again with the new key, with the same short
   pause as after a broker login.
 - **A login from before the daily 3 AM expiry no longer gets the API key.** A
-  copied old login cookie could still read it, directly or by joining the
-  broker session of that day (GHSA-w68v-6xcm-mq57).
+  copied old login cookie could still read it, directly or through a broker
+  login (GHSA-w68v-6xcm-mq57).
 - **Open pages reconnect by themselves** after a key change or a new broker
   login. Reload `/charts` after a key change.
 

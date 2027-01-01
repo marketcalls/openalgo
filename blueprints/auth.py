@@ -156,6 +156,18 @@ def get_csrf_token():
     return jsonify({"csrf_token": token})
 
 
+def _drop_expired_login() -> None:
+    """Sign this browser out when its login is from before the daily rollover.
+
+    Security: app.py's rollover check skips /auth/broker/, so those routes
+    apply it. A copied cookie from an earlier day must not join the broker
+    session of today or start a broker login. It clears this cookie only:
+    revoking the broker token here could end the login of today.
+    """
+    if session.get("logged_in") and not is_session_valid():
+        session.clear()
+
+
 @auth_bp.route("/broker/login", methods=["POST"])
 @limiter.limit(LOGIN_RATE_LIMIT_MIN)
 @limiter.limit(LOGIN_RATE_LIMIT_HOUR)
@@ -173,6 +185,7 @@ def start_broker_login():
     completes, as in OpenAlgo Desktop. Refused up front while that broker
     still runs Live automation (utils/broker_switch.py).
     """
+    _drop_expired_login()
     if "user" not in session:
         return jsonify({"status": "error", "message": "Sign in to OpenAlgo first."}), 401
 
@@ -230,11 +243,7 @@ def resume_broker_session():
     was revoked is dropped and the stored session checked like any other.
     A CSRF-checked POST.
     """
-    # Security: app.py's rollover check skips /auth/broker/, so it is applied
-    # here. A copied cookie from an earlier day must not join today's session.
-    if session.get("logged_in") and not is_session_valid():
-        revoke_user_tokens()
-        session.clear()
+    _drop_expired_login()
     if "user" not in session:
         return jsonify({"status": "error", "message": "Sign in to OpenAlgo first."}), 401
     if session.get("logged_in"):
