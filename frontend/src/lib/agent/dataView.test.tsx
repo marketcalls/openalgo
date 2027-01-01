@@ -28,6 +28,11 @@ const FORMAT_FILE = path.join(
   'format.mjs'
 )
 
+/** The library leaves out the current year, and reads today in IST whatever the machine's zone. */
+const year = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(
+  new Date()
+)
+
 describe('the dashboard library writes Indian figures', () => {
   it('finds exactly one number locale in the installed format module', () => {
     const code = readFileSync(FORMAT_FILE, 'utf-8')
@@ -417,7 +422,6 @@ describe("the view is written by the dashboard library's own rules", () => {
     expect(container.textContent).toContain('1 part not drawn, zero or below: Hedge')
   })
 
-  const year = new Date().getFullYear()
   it.each([
     ['a month', ['2025-10', '2025-11'], ['Oct 2025', 'Nov 2025']],
     ['a day', [`${year}-12-07`, `${year}-12-08`], ['Dec 7', 'Dec 8']],
@@ -487,7 +491,6 @@ describe('the dashboard library shows dates and times in IST in every zone', () 
     expect(istDates('day.getHours()', '/x/node_modules/other/format.mjs')).toBeNull()
   })
 
-  const year = new Date().getFullYear()
   it.each([
     'UTC',
     'America/Los_Angeles',
