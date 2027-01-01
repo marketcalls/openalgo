@@ -679,6 +679,10 @@ class WebSocketProxy:
                 processed_keys.add(sub_key)
                 symbol, exchange, mode = sub_key
                 stored_rows = rows_by_key[sub_key]
+                # Re-read every time: the yield below lets a login replace it.
+                # An invalidated socket never owned anything on the replacement.
+                if not invalidated:
+                    adapter = self._current_adapter(user_id, adapter)
                 if adapter is None:
                     self._drop_subscription_ownership(
                         client_id, sub_key, stored_rows
@@ -716,6 +720,11 @@ class WebSocketProxy:
             if not self.order_subscribers[user_id]:
                 del self.order_subscribers[user_id]
 
+        # Tear down the adapter the user's clients share now, not the one this
+        # cleanup started with: a login may have replaced it during a yield.
+        # An invalidated socket must not tear down the replacement.
+        if not invalidated:
+            adapter = self._current_adapter(user_id, adapter)
         has_other_live_client = bool(
             user_id
             and any(
@@ -1010,8 +1019,23 @@ class WebSocketProxy:
             cached_adapter = self.broker_adapters[user_id]
             cached_connected = bool(getattr(cached_adapter, "connected", False))
             broker_changed = bool(previous_broker_name and previous_broker_name != broker_name)
+            # The adapter is shared by every client of this user. One that reads
+            # as disconnected only because it is in the middle of its own
+            # reconnect is kept: rebuilding it here would stop the feed the
+            # other clients are using. The adapter declares this itself; one
+            # that does not is replaced as before.
+            cached_recovering = (
+                not broker_changed
+                and not cached_connected
+                and self._adapter_is_recovering(cached_adapter, user_id)
+            )
+            if cached_recovering:
+                logger.info(
+                    f"Cached {broker_name} adapter for user {user_id} is reconnecting - "
+                    "keeping it for the clients already using it"
+                )
 
-            if broker_changed or not cached_connected:
+            if broker_changed or (not cached_connected and not cached_recovering):
                 reason = (
                     f"broker changed {previous_broker_name}->{broker_name}"
                     if broker_changed
@@ -1149,6 +1173,7 @@ class WebSocketProxy:
                 logger.info(
                     f"Successfully created and connected {broker_name} adapter for user {user_id}"
                 )
+                self._restore_live_subscriptions(user_id, adapter)
 
             except Exception as e:
                 error_str = str(e)
@@ -1184,6 +1209,7 @@ class WebSocketProxy:
                                 if not connect_is_error:
                                     self.broker_adapters[user_id] = adapter
                                     logger.info(f"Successfully connected {broker_name} adapter for user {user_id} after retry")
+                                    self._restore_live_subscriptions(user_id, adapter)
                                     # Fall through to success response
                                 else:
                                     error_msg = connect_result.get("message", connect_result.get("error", "Failed to connect after retry"))
@@ -1548,6 +1574,102 @@ class WebSocketProxy:
                 f"connection {client_id} from {device.address}"
             )
             self._close_device_socket(client_id, *device_auth.CLOSE_SIGNED_OUT)
+
+    def _adapter_is_recovering(self, adapter, user_id) -> bool:
+        """Ask a disconnected adapter whether it is still reconnecting by itself.
+
+        Only an explicit True counts. An adapter without the method, one that
+        answers anything else, or one whose answer raises is treated as
+        unrecoverable, which keeps the original replace-on-login behaviour.
+        """
+        probe = getattr(adapter, "is_recovering", None)
+        if not callable(probe):
+            return False
+        try:
+            return probe() is True
+        except Exception:
+            logger.exception(f"Could not read reconnect state of the adapter for user {user_id}")
+            return False
+
+    def _restore_live_subscriptions(self, user_id, adapter) -> None:
+        """Re-subscribe, on a newly stored adapter, everything the user's live
+        clients still own.
+
+        The ownership registries (``subscription_index`` and ``subscriptions``)
+        are the authoritative record of who wants what, and they outlive any
+        one adapter. When an adapter is replaced (broker change, an adapter
+        that could not recover, a teardown after a token change) the clients
+        that were already streaming keep their ownership but the new adapter
+        holds nothing. Without this they would stay registered as owners of
+        feeds no broker connection carries.
+
+        Only owners that are still connected count, so a subscription whose
+        remaining owners have all disconnected is not brought back. Ownership
+        is not changed here: a key the new adapter refuses stays owned, so the
+        client's own unsubscribe or disconnect still releases it exactly. The
+        method makes no await, so on the proxy's single event loop no
+        subscribe, unsubscribe or disconnect can interleave with it.
+        """
+        live_clients = [
+            client_id
+            for client_id, owner in self.user_mapping.items()
+            if owner == user_id and client_id in self.clients
+        ]
+        wanted: dict[tuple[str, str, int], int] = {}
+        for client_id in live_clients:
+            _parsed, rows_by_key = self._indexed_client_subscriptions(client_id)
+            for sub_key, rows in rows_by_key.items():
+                if client_id not in self.subscription_index.get(sub_key, ()):
+                    continue
+                depth = wanted.get(sub_key, 0)
+                for row in rows:
+                    try:
+                        depth = max(depth, int(json.loads(row).get("depth_level") or 5))
+                    except (TypeError, ValueError):
+                        depth = max(depth, 5)
+                wanted[sub_key] = depth
+        if not wanted:
+            return
+
+        restored = 0
+        for (symbol, exchange, mode), depth in sorted(wanted.items(), key=lambda item: item[0]):
+            try:
+                response = adapter.subscribe(symbol, exchange, mode, depth)
+            except Exception:
+                logger.exception(
+                    f"Could not restore {symbol}:{exchange} mode {mode} for user {user_id} "
+                    "on the replacement adapter"
+                )
+                continue
+            if isinstance(response, dict) and response.get("status") == "success":
+                restored += 1
+            else:
+                message = response.get("message") if isinstance(response, dict) else response
+                logger.error(
+                    f"Could not restore {symbol}:{exchange} mode {mode} for user {user_id} "
+                    f"on the replacement adapter: {message}"
+                )
+        if restored == len(wanted):
+            logger.info(
+                f"Restored {restored} subscription(s) for user {user_id} on the replacement adapter"
+            )
+        else:
+            logger.error(
+                f"Restored {restored} of {len(wanted)} subscription(s) for user {user_id} "
+                "on the replacement adapter; the rest stay owned and are released when "
+                "their clients unsubscribe or disconnect"
+            )
+
+    def _current_adapter(self, user_id, fallback):
+        """The adapter the user's clients share now.
+
+        A loop that yields to the event loop can resume after a login has
+        replaced the adapter. Releasing on the old one would leave the
+        subscription live on the new one with no owner.
+        """
+        if user_id is None:
+            return fallback
+        return self.broker_adapters.get(user_id, fallback)
 
     async def get_supported_brokers(self, client_id):
         """
@@ -1984,6 +2106,10 @@ class WebSocketProxy:
                     if sub_key is not None and sub_key not in processed_keys:
                         processed_keys.add(sub_key)
                         mode = sub_key[2]
+                        # Re-read every time: the yield above lets a login
+                        # replace the adapter and restore what this client
+                        # still owns onto the new one.
+                        adapter = self._current_adapter(user_id, adapter)
                         ok, error = self._unsubscribe_owned_subscription(
                             client_id,
                             adapter,

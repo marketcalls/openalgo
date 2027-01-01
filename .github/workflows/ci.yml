@@ -413,6 +413,8 @@ jobs:
             test/test_scalping_stop_press.py \
             test/test_scalping_stop_runs.py \
             test/test_feed_listener_keeps_messages.py \
+            test/test_angel_subscription_lifecycle.py \
+            test/test_websocket_proxy_shared_adapter_recovery.py \
             -v --timeout=60
       - name: Run the Nubra broker tests in their own process
         if: matrix.part == '1/2'

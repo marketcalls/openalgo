@@ -61,7 +61,9 @@ The WebSocket proxy maintains an O(1) subscription index keyed by symbol, exchan
 
 - Adapter connections are created on demand and closed during pool cleanup.
 - The shared publisher is closed only after the pools using it are released.
-- Re-authentication evicts a disconnected or broker-mismatched cached adapter before rebuilding it with current credentials.
+- Re-authentication evicts a disconnected or broker-mismatched cached adapter before rebuilding it with current credentials. An adapter that reads as disconnected only because it is reconnecting by itself (it says so through `is_recovering()`, which defaults to False; the Angel adapter overrides it) is kept, so a second client logging in cannot stop the feed the first client is using. A broker change still replaces it.
+- A release is committed by the proxy and the pool only when the adapter answers success. While the Angel SDK reconnects by itself the adapter still reads connected but its socket is closed, so the unsubscribe cannot be sent; the adapter treats that as a completed release (the symbol has already left its desired state, and the reopened connection is given only what is still desired) and answers success, with a warning. A send that fails on a connection that is still up keeps its error, and the pool restores its mapping.
+- Whenever a new adapter is stored for a user, the proxy re-subscribes on it every subscription the user's still-connected clients own, at the highest depth any of them asked for. The ownership registry (`subscription_index` and the per-client rows) is the authority and is not changed by the restore. Loops that yield to the event loop re-read the user's current adapter before each release, so a release never lands on a replaced adapter.
 - Proxy shutdown closes client sockets, adapters, the ZMQ socket, and its asyncio tasks.
 
 ## Key Files

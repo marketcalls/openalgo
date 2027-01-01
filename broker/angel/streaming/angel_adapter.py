@@ -31,6 +31,13 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
     # Thread cleanup timeout
     THREAD_JOIN_TIMEOUT = 5
 
+    # A subscribe write that fails while the connection still reads as open is
+    # retried this many times with doubling delays, capped below. Past that the
+    # subscriptions stay desired and are written again on the next open; the
+    # cap keeps a dead socket from turning into a retry loop.
+    MAX_SUBSCRIBE_RETRIES = 3
+    SUBSCRIBE_RETRY_MAX_DELAY = 5.0
+
     def __init__(self):
         super().__init__()
         self.logger = get_logger("angel_websocket")
@@ -48,14 +55,35 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self._connect_thread = None
         self._reconnect_timer = None
         self._reconnecting = False
+        # True while _attempt_reconnection is between taking the reconnect
+        # timer and starting the new connection thread, the one stretch where
+        # neither a timer nor a live thread shows that recovery is under way.
+        self._attempt_active = False
 
-        # Subscribe coalescing (issue #1352) — mirrors zerodha_adapter's
-        # subscription_queue + batch_timer pattern. Per-symbol subscribe()
-        # calls append to the queue and arm a 500ms timer; the timer drains
-        # the queue, groups by (mode, exchangeType), and emits one
-        # ws_client.subscribe() call per group. 1000 rapid subscribes
-        # collapse into a handful of broker-side messages.
-        self.subscription_queue: list[dict] = []
+        # Thread and timer constructors, injectable so the lifecycle can be
+        # tested without real threads or wall-clock waits.
+        self._thread_factory = threading.Thread
+        self._timer_factory = threading.Timer
+
+        # Subscribe coalescing (issue #1352): per-symbol subscribe() calls arm a
+        # 500ms timer and the timer emits one ws_client.subscribe() per
+        # (mode, exchangeType) group, so 1000 rapid subscribes collapse into a
+        # handful of broker-side messages.
+        #
+        # self.subscriptions is the one authoritative desired state. The batch
+        # does not carry its own copy of what to send: _pending_writes only
+        # names the correlation ids still to be written on the current
+        # connection, and the write reads mode, token and exchange type from
+        # self.subscriptions at the moment it sends. An id unsubscribed in the
+        # meantime is therefore never sent, and an id held back by an outage is
+        # written by the replay in _on_open.
+        self._pending_writes: dict[str, None] = {}  # insertion-ordered set
+        # correlation id -> connection generation it was last written on. A
+        # write that raised is never recorded here. Written means sent on the
+        # socket, not accepted by the broker: the feed has no per-token ack.
+        self._written: dict[str, int] = {}
+        self._connection_generation = 0  # incremented on every open
+        self._subscribe_retry_count = 0
         self.batch_timer: threading.Timer | None = None
         self.batch_delay = 0.5  # seconds — matches zerodha/dhan/flattrade fleet pattern
 
@@ -116,15 +144,47 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
             feed_token=feed_token,
             max_retry_attempt=5,
         )
-
-        # Set callbacks
-        self.ws_client.on_open = self._on_open
-        self.ws_client.on_data = self._on_data
-        self.ws_client.on_error = self._on_error
-        self.ws_client.on_close = self._on_close
-        self.ws_client.on_message = self._on_message
+        self._bind_ws_client(self.ws_client)
 
         self.running = True
+
+    def _bind_ws_client(self, client: SmartWebSocketV2) -> None:
+        """Attach this adapter's callbacks to an SDK client.
+
+        resubscribe_via_on_open makes every open, including one after the SDK
+        reconnects by itself, call _on_open, which replays self.subscriptions.
+        Without it the SDK would resubscribe from its own request store and
+        this adapter would not learn that the connection is back.
+        """
+        client.on_open = self._on_open
+        client.on_data = self._on_data
+        client.on_error = self._on_error
+        client.on_close = self._on_close
+        client.on_message = self._on_message
+        client.resubscribe_via_on_open = True
+
+    def is_recovering(self) -> bool:
+        """Whether a disconnected adapter is still re-establishing its feed.
+
+        The proxy reads this before discarding a shared adapter whose connected
+        flag is false: a client logging in during a reconnect must not destroy
+        the feed other clients are using. True only while the adapter is
+        running and a reconnect timer is pending, an attempt is starting a
+        connection, or the connection thread is alive (connecting, retrying or
+        about to reopen). False once it is connected, stopped, or has given up.
+        """
+        with self.lock:
+            if not self.running or self.connected:
+                return False
+            if self._reconnect_timer is not None or self._attempt_active:
+                return True
+            thread = self._connect_thread
+        return bool(thread is not None and thread.is_alive())
+
+    def pending_subscription_ids(self) -> list[str]:
+        """Correlation ids still to be written on the current connection."""
+        with self.lock:
+            return list(self._pending_writes)
 
     def connect(self) -> None:
         """Establish connection to Angel WebSocket"""
@@ -138,7 +198,7 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self.logger.debug("Connection thread already running")
                 return
 
-            self._connect_thread = threading.Thread(
+            self._connect_thread = self._thread_factory(
                 target=self._connect_with_retry, daemon=True, name="AngelWSConnect"
             )
             self._connect_thread.start()
@@ -196,7 +256,7 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self._reconnect_timer.cancel()
 
             # Store timer reference so it can be cancelled on disconnect
-            self._reconnect_timer = threading.Timer(delay, self._attempt_reconnection)
+            self._reconnect_timer = self._timer_factory(delay, self._attempt_reconnection)
             self._reconnect_timer.daemon = True
             self._reconnect_timer.start()
 
@@ -213,6 +273,9 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 return
 
             self.reconnect_attempts += 1
+            # Covers the gap between the timer clearing above and the new
+            # connection thread starting below, so is_recovering() stays true.
+            self._attempt_active = True
 
         try:
             # Clean up old WebSocket client to prevent FD leaks
@@ -228,7 +291,7 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
             # Start connection
             if self.ws_client:
-                self._connect_thread = threading.Thread(
+                self._connect_thread = self._thread_factory(
                     target=self._connect_with_retry, daemon=True, name="AngelWSReconnect"
                 )
                 self._connect_thread.start()
@@ -241,6 +304,9 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
             self.logger.error(f"Reconnection error: {e}")
             with self.lock:
                 self._reconnecting = False
+        finally:
+            with self.lock:
+                self._attempt_active = False
 
     def _recreate_ws_client(self) -> None:
         """Recreate the WebSocket client with current credentials"""
@@ -267,11 +333,7 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
             )
 
             # Restore callbacks
-            self.ws_client.on_open = self._on_open
-            self.ws_client.on_data = self._on_data
-            self.ws_client.on_error = self._on_error
-            self.ws_client.on_close = self._on_close
-            self.ws_client.on_message = self._on_message
+            self._bind_ws_client(self.ws_client)
 
             self.logger.debug("WebSocket client recreated successfully")
 
@@ -295,11 +357,21 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self.logger.debug("Cancelled pending reconnection timer")
 
             # Cancel any pending subscribe-batch flush so the timer thread
-            # cannot fire after the WebSocket has been closed.
+            # cannot fire after the WebSocket has been closed. A flush already
+            # running sees running=False and sends nothing.
             if self.batch_timer:
                 self.batch_timer.cancel()
                 self.batch_timer = None
-            self.subscription_queue.clear()
+            unwritten = len(self._pending_writes)
+            self._pending_writes.clear()
+            self._written.clear()
+
+        if unwritten:
+            # Said plainly so nobody reads the shutdown as a delivery.
+            self.logger.info(
+                f"Angel adapter stopping with {unwritten} subscription(s) never written "
+                "to the broker; they are discarded with the adapter"
+            )
 
         try:
             if hasattr(self, "ws_client") and self.ws_client:
@@ -421,27 +493,20 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # _on_data to resolve symbol/exchange.
             self._token_index[(str(token), exch_type)] = sub_entry
 
-        # Queue for batched subscribe (issue #1352). The actual
-        # ws_client.subscribe() call is emitted by _process_batch_subscriptions
-        # after a brief coalescing window so bursty per-symbol startups
-        # collapse into one broker-side message per (mode, exchangeType).
-        if self.connected and self.ws_client:
-            try:
-                with self.lock:
-                    self.subscription_queue.append(
-                        {
-                            "token": token,
-                            "mode": mode,
-                            "exchange_type": AngelExchangeMapper.get_exchange_type(brexchange),
-                            "symbol": symbol,
-                            "exchange": exchange,
-                        }
-                    )
-                    if len(self.subscription_queue) == 1:
-                        self._start_batch_timer()
-            except Exception as e:
-                self.logger.error(f"Error queuing subscription for {symbol}.{exchange}: {e}")
-                return self._create_error_response("SUBSCRIPTION_ERROR", str(e))
+            # Mark it for the batched write (issue #1352). The write itself is
+            # emitted by _process_batch_subscriptions after a brief coalescing
+            # window so bursty per-symbol startups collapse into one
+            # broker-side message per (mode, exchangeType). A subscription
+            # already written on the live connection is not written again, so
+            # a second owner asking for it sends nothing. While disconnected it
+            # simply stays desired: the replay in _on_open writes it.
+            already_written = (
+                self.connected and self._written.get(correlation_id) == self._connection_generation
+            )
+            if not already_written:
+                self._pending_writes[correlation_id] = None
+                if self.connected and self.ws_client is not None and self.batch_timer is None:
+                    self._start_batch_timer()
 
         # Return success with capability info
         return self._create_success_response(
@@ -491,6 +556,10 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
         with self.lock:
             if correlation_id in self.subscriptions:
                 del self.subscriptions[correlation_id]
+            # Cancel a write still waiting in the batch window or behind an
+            # outage: a released subscription must never be sent afterwards.
+            self._pending_writes.pop(correlation_id, None)
+            self._written.pop(correlation_id, None)
             # Keep the tick-path index consistent: only drop the (token,
             # exch_type) entry once NO remaining subscription (any mode) holds
             # it, otherwise repoint it at a surviving sub.
@@ -510,116 +579,239 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self._token_index.pop(key, None)
 
         # Unsubscribe if connected
-        if self.connected and self.ws_client:
+        client = self.ws_client
+        if self.connected and client:
             try:
-                self.ws_client.unsubscribe(correlation_id, mode, token_list)
+                client.unsubscribe(correlation_id, mode, token_list)
             except Exception as e:
-                self.logger.error(f"Error unsubscribing from {symbol}.{exchange}: {e}")
-                return self._create_error_response("UNSUBSCRIPTION_ERROR", str(e))
+                # While the SDK reconnects by itself, the adapter still reads
+                # connected but the socket is already closed. The release is
+                # complete anyway: the token has left self.subscriptions and
+                # the SDK's store above, a closed connection carries no
+                # subscriptions, and the reopened one is given only what is
+                # still desired. Reporting failure here made the pool restore
+                # its mapping and the proxy keep the owner for a token this
+                # adapter no longer held, so a later subscribe to it was
+                # acknowledged and never sent. A failure on a connection that
+                # is still up keeps its error.
+                if not client.send_failed_on_closed_transport(e):
+                    self.logger.error(f"Error unsubscribing from {symbol}.{exchange}: {e}")
+                    return self._create_error_response("UNSUBSCRIPTION_ERROR", str(e))
+                self.logger.warning(
+                    f"Released {symbol}.{exchange} while the Angel connection is "
+                    f"reconnecting ({e}); nothing could be sent on the closed "
+                    "connection, and the reconnect does not subscribe it again"
+                )
+        elif self.ws_client is not None:
+            # Nothing can be sent while the connection is down, and the next open
+            # replays only self.subscriptions. Drop the token from the SDK's own
+            # store as well, so no layer still lists a subscription nobody wants.
+            self.ws_client.forget_tokens(mode, token_list)
 
         return self._create_success_response(
             f"Unsubscribed from {symbol}.{exchange}", symbol=symbol, exchange=exchange, mode=mode
         )
 
-    def _start_batch_timer(self) -> None:
-        """Arm the coalescing timer that drains subscription_queue.
+    def _start_batch_timer(self, delay: float | None = None) -> None:
+        """Arm the timer that writes the pending subscriptions.
 
-        Called from within the lock when a fresh subscription enters
-        an empty queue. Subsequent enqueues during the window join the
-        same flush.
+        Called with self.lock held, when a subscription is marked pending and
+        no timer is armed, or with a longer delay to retry a failed write.
+        Subscriptions marked during the window join the same write.
         """
         if self.batch_timer:
             self.batch_timer.cancel()
-        self.batch_timer = threading.Timer(self.batch_delay, self._process_batch_subscriptions)
+        self.batch_timer = self._timer_factory(
+            self.batch_delay if delay is None else delay, self._process_batch_subscriptions
+        )
         self.batch_timer.daemon = True
         self.batch_timer.start()
 
     def _process_batch_subscriptions(self) -> None:
-        """Drain the queue and emit one ws_client.subscribe() per
-        (mode, exchangeType) group. Collapses N per-symbol subscribes
-        into ceil(modes × exchange_types) broker-side messages.
+        """Write the pending subscriptions, one ws_client.subscribe() per
+        (mode, exchangeType) group, collapsing N per-symbol subscribes into
+        ceil(modes x exchange_types) broker-side messages.
+
+        What is sent is read from self.subscriptions now, not from what was
+        asked earlier, so a subscription released inside the window is not
+        sent. If the connection is down the pending ids are kept, not dropped:
+        the replay in _on_open writes every desired subscription when it opens.
         """
         with self.lock:
-            if not self.subscription_queue:
-                self.batch_timer = None
-                return
-            pending = list(self.subscription_queue)
-            self.subscription_queue.clear()
             self.batch_timer = None
+            if not self.running or not self._pending_writes:
+                return
+            if not self.connected or self.ws_client is None:
+                held = len(self._pending_writes)
+                generation = None
+            else:
+                held = 0
+                generation = self._connection_generation
+                ids = [
+                    cid
+                    for cid in self._pending_writes
+                    if cid in self.subscriptions and self._written.get(cid) != generation
+                ]
+                self._pending_writes.clear()
+                groups = self._group_for_write(ids)
+                client = self.ws_client
 
-        if not self.connected or not self.ws_client:
-            self.logger.warning(f"Dropping batch of {len(pending)} subscriptions — not connected")
+        if generation is None:
+            self.logger.info(
+                f"Holding {held} subscription(s) until the Angel connection is back; "
+                "they are written when it reopens"
+            )
             return
+        self._write_groups(client, groups, generation, origin="batch")
 
-        # Group by mode (broker requires separate subscribe per mode), then by
-        # exchangeType (the SmartConnect token_list shape allows multiple
-        # exchange-type groups per call but tokens within a group share an
-        # exchange).
-        by_mode: dict[int, dict[int, list]] = {}
-        for sub in pending:
-            mode = sub["mode"]
-            exch_type = sub["exchange_type"]
-            by_mode.setdefault(mode, {}).setdefault(exch_type, []).append(sub["token"])
+    def _group_for_write(self, ids: list[str]) -> dict[int, dict[int, list[tuple[str, str]]]]:
+        """Group desired subscriptions as {mode: {exchangeType: [(token, id)]}}.
 
-        for mode, exch_groups in by_mode.items():
-            token_list = [
-                {"exchangeType": exch_type, "tokens": tokens}
-                for exch_type, tokens in exch_groups.items()
-            ]
-            total_tokens = sum(len(tokens) for tokens in exch_groups.values())
-            # Synthetic batch correlation_id — broker just echoes it back; we
-            # keep per-symbol correlation_ids in self.subscriptions for the
-            # resubscribe-on-open path elsewhere.
-            correlation_id = f"batch_{int(time.time() * 1000)}_{mode}"
+        Called with self.lock held. Reads each id's entry in self.subscriptions.
+        """
+        by_mode: dict[int, dict[int, list[tuple[str, str]]]] = {}
+        for cid in ids:
+            sub = self.subscriptions.get(cid)
+            if not sub:
+                continue
+            # token_list[0] always has exchangeType + tokens=[token] today
+            first = sub["token_list"][0] if sub.get("token_list") else None
+            if not first:
+                continue
+            exch_type = first.get("exchangeType")
+            token = sub.get("token")
+            if exch_type is None or token is None:
+                continue
+            by_mode.setdefault(sub["mode"], {}).setdefault(exch_type, []).append((token, cid))
+        return by_mode
+
+    def _write_groups(
+        self,
+        client: SmartWebSocketV2,
+        groups: dict[int, dict[int, list[tuple[str, str]]]],
+        generation: int,
+        origin: str,
+    ) -> None:
+        """Send grouped subscribes outside the lock and record the outcome.
+
+        Only a send that returned is recorded as written, and only for the
+        connection it went out on. A failed send puts its ids back as pending
+        and arms a bounded, backed-off retry; when retries run out the ids stay
+        pending and desired, and the next open writes them.
+        """
+        label = "Batch subscribed" if origin == "batch" else "Resubscribed"
+        written: list[str] = []
+        failed: list[str] = []
+        for mode, exch_groups in groups.items():
+            token_list = []
+            ids: list[str] = []
+            for exch_type, pairs in exch_groups.items():
+                tokens: list[str] = []
+                for token, cid in pairs:
+                    if token not in tokens:
+                        tokens.append(token)
+                    ids.append(cid)
+                token_list.append({"exchangeType": exch_type, "tokens": tokens})
+            total_tokens = sum(len(group["tokens"]) for group in token_list)
+            # Synthetic correlation_id - the broker just echoes it back; the
+            # per-symbol correlation ids stay in self.subscriptions.
+            correlation_id = f"{origin}_{int(time.time() * 1000)}_{mode}"
             try:
-                self.ws_client.subscribe(correlation_id, mode, token_list)
-                self.logger.info(
-                    f"Batch subscribed {total_tokens} tokens in mode {mode} "
-                    f"across {len(exch_groups)} exchange-type group(s)"
+                client.subscribe(correlation_id, mode, token_list)
+            except Exception:
+                self.logger.exception(
+                    f"Angel subscribe write failed for {total_tokens} token(s) in mode {mode}"
                 )
-            except Exception as e:
-                self.logger.error(f"Batch subscription failed for mode {mode}: {e}")
+                failed.extend(ids)
+                continue
+            written.extend(ids)
+            self.logger.info(
+                f"{label} {total_tokens} tokens in mode {mode} "
+                f"across {len(exch_groups)} exchange-type group(s)"
+            )
+
+        retry_delay = None
+        exhausted = 0
+        attempt = 0
+        with self.lock:
+            if generation != self._connection_generation:
+                # A newer connection opened meanwhile and its replay covers
+                # every desired subscription; nothing here applies to it.
+                return
+            for cid in written:
+                if cid in self.subscriptions:
+                    self._written[cid] = generation
+            if not failed:
+                self._subscribe_retry_count = 0
+                return
+            if not self.running:
+                return
+            for cid in failed:
+                if cid in self.subscriptions:
+                    self._pending_writes[cid] = None
+            if not self._pending_writes:
+                return
+            self._subscribe_retry_count += 1
+            attempt = self._subscribe_retry_count
+            if (
+                self._subscribe_retry_count <= self.MAX_SUBSCRIBE_RETRIES
+                and self.connected
+                and self.ws_client is not None
+            ):
+                retry_delay = min(
+                    self.batch_delay * (2**self._subscribe_retry_count),
+                    self.SUBSCRIBE_RETRY_MAX_DELAY,
+                )
+                self._start_batch_timer(retry_delay)
+            else:
+                exhausted = len(self._pending_writes)
+
+        if retry_delay is not None:
+            self.logger.warning(
+                f"Retrying {len(failed)} Angel subscription(s) in {retry_delay:.1f}s "
+                f"(retry {attempt} of {self.MAX_SUBSCRIBE_RETRIES})"
+            )
+        elif exhausted:
+            self.logger.error(
+                f"{exhausted} Angel subscription(s) could not be written after "
+                f"{self.MAX_SUBSCRIBE_RETRIES} retries; they stay desired and are "
+                "replayed on reconnect"
+            )
 
     def _on_open(self, wsapp) -> None:
-        """Callback when connection is established"""
-        self.logger.info("Connected to Angel WebSocket")
-        self.connected = True
+        """Callback when connection is established.
 
-        # Resubscribe to existing subscriptions if reconnecting.
-        # Group by (mode, exchangeType) so a 1000-symbol resubscribe storm
-        # also collapses into a small number of broker messages instead of
-        # 1000 sequential ones.
+        Runs on every open: the first, an adapter-level reconnect with a new
+        SDK client, and a reconnect the SDK makes by itself (the SDK hands
+        those here instead of resubscribing from its own store). Each open is
+        a new connection generation, and every desired subscription in
+        self.subscriptions is written on it once, grouped by
+        (mode, exchangeType), so a 1000-symbol resubscribe collapses into a
+        small number of broker messages instead of 1000 sequential ones.
+        """
+        self.logger.info("Connected to Angel WebSocket")
         with self.lock:
+            self.connected = True
+            self._connection_generation += 1
+            generation = self._connection_generation
+            self._subscribe_retry_count = 0
+            # The replay below covers everything pending, so no batch is due.
+            self._pending_writes.clear()
+            if self.batch_timer:
+                self.batch_timer.cancel()
+                self.batch_timer = None
+            # A reconnect scheduled for an earlier connection must not tear
+            # this open one down when it fires.
+            if self._reconnect_timer is not None:
+                self._reconnect_timer.cancel()
+                self._reconnect_timer = None
+                self._reconnecting = False
             if not self.subscriptions:
                 return
-            by_mode: dict[int, dict[int, list]] = {}
-            for sub in self.subscriptions.values():
-                mode = sub["mode"]
-                # token_list[0] always has exchangeType + tokens=[token] today
-                first = sub["token_list"][0] if sub.get("token_list") else None
-                if not first:
-                    continue
-                exch_type = first.get("exchangeType")
-                token = sub.get("token")
-                if exch_type is None or token is None:
-                    continue
-                by_mode.setdefault(mode, {}).setdefault(exch_type, []).append(token)
+            groups = self._group_for_write(list(self.subscriptions))
+            client = self.ws_client
 
-        for mode, exch_groups in by_mode.items():
-            token_list = [
-                {"exchangeType": exch_type, "tokens": tokens}
-                for exch_type, tokens in exch_groups.items()
-            ]
-            total_tokens = sum(len(tokens) for tokens in exch_groups.values())
-            correlation_id = f"resub_{int(time.time() * 1000)}_{mode}"
-            try:
-                self.ws_client.subscribe(correlation_id, mode, token_list)
-                self.logger.info(
-                    f"Resubscribed {total_tokens} tokens in mode {mode} "
-                    f"across {len(exch_groups)} exchange-type group(s)"
-                )
-            except Exception as e:
-                self.logger.error(f"Error during batched resubscribe in mode {mode}: {e}")
+        self._write_groups(client, groups, generation, origin="resub")
 
     def _on_error(self, error_type, error_msg=None) -> None:
         """
@@ -882,6 +1074,12 @@ class AngelWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 if self._reconnect_timer:
                     self._reconnect_timer.cancel()
                     self._reconnect_timer = None
+                # And any pending subscribe write, as disconnect() does.
+                if self.batch_timer:
+                    self.batch_timer.cancel()
+                    self.batch_timer = None
+                self._pending_writes.clear()
+                self._written.clear()
 
             # Disconnect WebSocket if connected
             if self.ws_client:

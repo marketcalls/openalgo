@@ -89,7 +89,21 @@ class SmartWebSocketV2:
 
         # Instance-level state (moved from class-level to prevent cross-instance interference)
         self.wsapp = None
+        # The subscriptions requested through this client, as
+        # {mode: {exchangeType: [token, ...]}}: the set the SDK resubscribes
+        # after reconnecting on its own. Only integer modes are keys, each token
+        # appears once, and an unsubscribe removes exactly what it names.
+        # _request_lock guards every read and write, because subscribe and
+        # unsubscribe run on the caller's thread while resubscribe runs on the
+        # websocket thread.
         self.input_request_dict = {}
+        self._request_lock = threading.RLock()
+        # When an owner keeps its own desired-subscription state (the OpenAlgo
+        # Angel adapter does), it sets this so that every open, including one
+        # after the SDK reconnects by itself, goes to the owner's on_open and
+        # the owner replays its state. The SDK's own store is then not used for
+        # resubscription, so the two can never disagree on a reconnect.
+        self.resubscribe_via_on_open = False
         self.current_retry_attempt = 0
         self.RESUBSCRIBE_FLAG = False
         self.DISCONNECT_FLAG = True
@@ -178,7 +192,7 @@ class SmartWebSocketV2:
         self._last_message_time = time.time()
         self._start_health_check()
 
-        if self.RESUBSCRIBE_FLAG:
+        if self.RESUBSCRIBE_FLAG and not self.resubscribe_via_on_open:
             self.resubscribe()
         else:
             self.on_open(wsapp)
@@ -241,15 +255,8 @@ class SmartWebSocketV2:
                         logger.error(error_message)
                         raise ValueError(error_message)
 
-            if self.input_request_dict.get(mode) is None:
-                self.input_request_dict[mode] = {}
-
-            for token in token_list:
-                if token["exchangeType"] in self.input_request_dict[mode]:
-                    self.input_request_dict[mode][token["exchangeType"]].extend(token["tokens"])
-                else:
-                    self.input_request_dict[mode][token["exchangeType"]] = token["tokens"]
-
+            # Validate before recording: a refused request must leave nothing
+            # behind for a later resubscribe to send.
             if mode == self.DEPTH:
                 total_tokens = sum(len(token["tokens"]) for token in token_list)
                 quota_limit = 50
@@ -257,6 +264,8 @@ class SmartWebSocketV2:
                     error_message = f"Quota exceeded: You can subscribe to a maximum of {quota_limit} tokens only."
                     logger.error(error_message)
                     raise Exception(error_message)
+
+            self._record_tokens(mode, token_list)
 
             self.wsapp.send(json.dumps(request_data))
             self.RESUBSCRIBE_FLAG = True
@@ -303,24 +312,71 @@ class SmartWebSocketV2:
                 "action": self.UNSUBSCRIBE_ACTION,
                 "params": {"mode": mode, "tokenList": token_list},
             }
-            self.input_request_dict.update(request_data)
+            # Remove exactly the named tokens from the named mode. This used to
+            # merge the request envelope itself into input_request_dict, which
+            # left the tokens in place and added string keys that made the next
+            # resubscribe raise, so a reconnect restored nothing.
+            self.forget_tokens(mode, token_list)
             self.wsapp.send(json.dumps(request_data))
             self.RESUBSCRIBE_FLAG = True
         except Exception as e:
             logger.error(f"Error occurred during unsubscribe: {e}")
             raise e
 
+    def _record_tokens(self, mode, token_list):
+        """Add tokens to the resubscribe set; a token already present is kept once."""
+        with self._request_lock:
+            by_exchange = self.input_request_dict.setdefault(mode, {})
+            for token in token_list:
+                tokens = by_exchange.setdefault(token["exchangeType"], [])
+                for value in token["tokens"]:
+                    if value not in tokens:
+                        tokens.append(value)
+
+    def forget_tokens(self, mode, token_list):
+        """Remove tokens from one mode without sending anything.
+
+        unsubscribe() calls this before its send. An owner calls it directly for
+        a token released while the connection is down, when no unsubscribe can
+        be sent, so the store never keeps a token nobody wants. Unknown tokens
+        and modes are ignored.
+        """
+        with self._request_lock:
+            by_exchange = self.input_request_dict.get(mode)
+            if by_exchange is None:
+                return
+            for token in token_list:
+                tokens = by_exchange.get(token["exchangeType"])
+                if tokens is None:
+                    continue
+                removed = set(token["tokens"])
+                tokens[:] = [value for value in tokens if value not in removed]
+                if not tokens:
+                    del by_exchange[token["exchangeType"]]
+            if not by_exchange:
+                del self.input_request_dict[mode]
+
     def resubscribe(self):
-        try:
-            for key, val in self.input_request_dict.items():
-                token_list = []
-                for key1, val1 in val.items():
-                    temp_data = {"exchangeType": key1, "tokens": val1}
-                    token_list.append(temp_data)
-                request_data = {
+        # Build the requests from a snapshot taken under the lock, then send
+        # outside it: the network write must not hold up subscribe/unsubscribe.
+        with self._request_lock:
+            requests = [
+                {
                     "action": self.SUBSCRIBE_ACTION,
-                    "params": {"mode": key, "tokenList": token_list},
+                    "params": {
+                        "mode": mode,
+                        "tokenList": [
+                            {"exchangeType": exchange_type, "tokens": list(tokens)}
+                            for exchange_type, tokens in by_exchange.items()
+                            if tokens
+                        ],
+                    },
                 }
+                for mode, by_exchange in self.input_request_dict.items()
+                if any(by_exchange.values())
+            ]
+        try:
+            for request_data in requests:
                 self.wsapp.send(json.dumps(request_data))
         except Exception as e:
             logger.error(f"Error occurred during resubscribe: {e}")
@@ -377,7 +433,8 @@ class SmartWebSocketV2:
 
         with self._lock:
             # Clear subscription tracking to prevent memory leak
-            self.input_request_dict.clear()
+            with self._request_lock:
+                self.input_request_dict.clear()
 
             if self.wsapp:
                 try:
@@ -751,6 +808,36 @@ class SmartWebSocketV2:
 
     def on_error(self, error_type=None, error_msg=None):
         pass
+
+    # Send failures that mean the connection itself is gone, not that one
+    # request was refused: websocket-client raises the first for a socket it
+    # has already seen close (and for an SSL EOF), and the operating system
+    # raises the other three for a connection the peer reset or aborted
+    # before the reader thread noticed. None of them can happen on a
+    # connection that is still carrying data.
+    CLOSED_TRANSPORT_ERRORS = (
+        websocket.WebSocketConnectionClosedException,
+        BrokenPipeError,
+        ConnectionResetError,
+        ConnectionAbortedError,
+    )
+
+    def send_failed_on_closed_transport(self, error: BaseException) -> bool:
+        """Whether a failed send failed because this client has no live connection.
+
+        True for the closed-connection errors above, and for any failure while
+        no open connection exists: between the SDK's own reconnect discarding
+        the old websocket app and opening the next one, ``wsapp`` is None or its
+        websocket is not connected. An owner uses this to tell an unsubscribe
+        that could not be sent because the connection is gone, which a
+        reconnect completes by not subscribing the token again, from a request
+        that failed on a connection that is still up.
+        """
+        if isinstance(error, self.CLOSED_TRANSPORT_ERRORS):
+            return True
+        app = self.wsapp
+        ws = getattr(app, "sock", None) if app is not None else None
+        return ws is None or not getattr(ws, "connected", False)
 
     def __del__(self):
         """

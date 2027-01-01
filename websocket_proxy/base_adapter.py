@@ -278,6 +278,19 @@ class BaseBrokerWebSocketAdapter(ABC):
         """
         pass
 
+    def is_recovering(self) -> bool:
+        """Whether a disconnected adapter is still re-establishing its own feed.
+
+        The proxy calls this before discarding a shared adapter whose
+        ``connected`` flag is false. Returning True keeps the adapter, and with
+        it every subscription other clients hold, through a transient
+        reconnect. The default is False, which keeps the proxy's original
+        behaviour: an adapter that reads as disconnected is replaced. An
+        adapter overrides this only when it reconnects by itself and replays
+        its own subscriptions when the connection reopens.
+        """
+        return False
+
     def cleanup_zmq(self):
         """
         Properly clean up ZeroMQ resources and release bound ports.

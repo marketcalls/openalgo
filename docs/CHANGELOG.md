@@ -8,6 +8,19 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Angel live data
+
+- Angel market data: a second page or program that connected while the Angel
+  feed was reconnecting could stop the prices of the first one. The feed now
+  stays, and every symbol still in use streams again after the reconnect.
+- Angel market data: a symbol released while the Angel feed was reconnecting
+  by itself could not be streamed again. The release was reported as failed,
+  so OpenAlgo went on treating the symbol as subscribed, and a later subscribe
+  to it was acknowledged but never sent to Angel: no ticks arrived. The release
+  now completes. The reconnected feed does not restore the symbol, and
+  subscribing to it again streams normally. A release that fails while the
+  connection is still up is reported as an error, exactly as before.
+
 ### Security: a replaced API key and an old login
 
 - **A replaced API key stops working in the live feed too.** On Docker and server
