@@ -7,12 +7,14 @@ X-Forwarded-For, and passes every other header of the visitor on.
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 from flask import Flask
 from werkzeug.test import Client, create_environ
 
 from services.strategy_module.webhook import ip_allowed
-from utils import security_middleware
+from utils import ip_helper, security_middleware
 from utils.ip_helper import CLOUDFLARE_NETWORKS, get_real_ip, get_real_ip_from_environ
 
 VISITOR = "203.0.113.66"
@@ -30,6 +32,13 @@ def through_nginx(connected: str, **sent: str) -> dict[str, str]:
         "X-Real-IP": connected,
         "X-Forwarded-For": f"{earlier}, {connected}" if earlier else connected,
     }
+
+
+def through_cloudflare(visitor: str, **sent: str) -> dict[str, str]:
+    """What Cloudflare passes on when ``visitor`` sends ``sent``: it names them in two headers."""
+    earlier = sent.pop("X_Forwarded_For", None)
+    forwarded = f"{earlier}, {visitor}" if earlier else visitor
+    return {**sent, "X_Forwarded_For": forwarded, "CF_Connecting_IP": visitor}
 
 
 def seen(headers: dict[str, str], peer: str = "") -> str:
@@ -54,28 +63,50 @@ def test_a_visitor_cannot_claim_another_address(behind_proxy, header, peer):
 
 @pytest.mark.parametrize("network", CLOUDFLARE_NETWORKS, ids=str)
 def test_a_visitor_through_cloudflare_is_seen_as_the_visitor(behind_proxy, network):
-    edge = str(network[7])
-
-    assert seen(through_nginx(edge, X_Forwarded_For=VISITOR)) == VISITOR
+    assert seen(through_nginx(str(network[7]), **through_cloudflare(VISITOR))) == VISITOR
 
 
-@pytest.mark.parametrize("through", [CLOUDFLARE, "127.0.0.1", "::1"])
-def test_a_claim_sent_through_cloudflare_or_a_tunnel_is_not_read(behind_proxy, through):
+def test_a_claim_sent_through_cloudflare_is_not_read(behind_proxy):
+    sent = through_cloudflare(VISITOR, X_Forwarded_For=CLAIMED, True_Client_IP=CLAIMED)
+
+    assert seen(through_nginx(CLOUDFLARE, **sent)) == VISITOR
+
+
+@pytest.mark.parametrize("tunnel", ["127.0.0.1", "::1"])
+def test_a_claim_sent_through_a_tunnel_is_not_read(behind_proxy, tunnel):
     sent = {"X_Forwarded_For": f"{CLAIMED}, {VISITOR}", "CF_Connecting_IP": CLAIMED}
 
-    assert seen(through_nginx(through, **sent)) == VISITOR
+    assert seen(through_nginx(tunnel, **sent)) == VISITOR
 
 
-@pytest.mark.parametrize("through", [CLOUDFLARE, "127.0.0.1"])
-def test_a_cloudflare_worker_is_a_visitor_and_not_one_more_proxy(behind_proxy, through):
-    assert seen(through_nginx(through, X_Forwarded_For=f"{CLAIMED}, {WORKER}")) == WORKER
+def test_a_cloudflare_worker_is_a_visitor(behind_proxy):
+    """Cloudflare names a Worker of another account by this one address."""
+    sent = through_cloudflare(WORKER, X_Forwarded_For=CLAIMED)
+
+    assert seen(through_nginx(CLOUDFLARE, **sent)) == WORKER
+    assert seen(through_nginx("127.0.0.1", **sent)) == WORKER
+    assert seen({name.replace("_", "-"): value for name, value in sent.items()}) == WORKER
 
 
-@pytest.mark.parametrize("earlier", [None, "unknown", "", "1.2.3.4:5"])
-def test_cloudflare_without_a_usable_visitor_is_seen_as_cloudflare(behind_proxy, earlier):
-    sent = {} if earlier is None else {"X_Forwarded_For": earlier}
+def test_cloudflare_before_a_proxy_that_drops_earlier_entries(behind_proxy):
+    """Caddy and Traefik replace X-Forwarded-For by default and pass the rest on."""
+    assert seen({"X-Forwarded-For": CLOUDFLARE, "CF-Connecting-IP": VISITOR}) == VISITOR
+
+
+@pytest.mark.parametrize("named", [None, "unknown", "", "1.2.3.4:5"])
+def test_cloudflare_that_names_nobody_is_seen_as_cloudflare(behind_proxy, named):
+    sent = {} if named is None else {"CF_Connecting_IP": named}
 
     assert seen(through_nginx(CLOUDFLARE, **sent)) == CLOUDFLARE
+
+
+def test_a_long_list_of_claims_costs_nothing(behind_proxy):
+    claims = ", ".join([CLAIMED] * 1000)
+
+    with patch.object(ip_helper, "_parse_ip", wraps=ip_helper._parse_ip) as parse:
+        assert seen(through_nginx("127.0.0.1", X_Forwarded_For=f"{claims}, {VISITOR}")) == VISITOR
+
+    assert parse.call_count <= 4
 
 
 def test_a_proxy_that_only_appends_to_forwarded_for(behind_proxy):
@@ -125,4 +156,4 @@ def test_the_webhook_allowlist_holds(behind_proxy, header):
 
     assert not ip_allowed(seen(through_nginx(VISITOR, **{header: CLAIMED})), allowlist)
     assert ip_allowed(seen(through_nginx(CLAIMED)), allowlist)
-    assert ip_allowed(seen(through_nginx(CLOUDFLARE, X_Forwarded_For=CLAIMED)), allowlist)
+    assert ip_allowed(seen(through_nginx(CLOUDFLARE, **through_cloudflare(CLAIMED))), allowlist)

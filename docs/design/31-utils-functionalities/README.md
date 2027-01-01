@@ -109,8 +109,8 @@ def get_real_ip():
     #
     # TRUST_PROXY_HEADERS=TRUE uses what the reverse proxy itself writes:
     # 1. X-Real-IP (nginx), else the last X-Forwarded-For entry
-    # 2. when that is Cloudflare or a tunnel on this machine, the one
-    #    X-Forwarded-For entry before it
+    # 2. when that is Cloudflare, CF-Connecting-IP; when it is a tunnel on
+    #    this machine, the X-Forwarded-For entry before it
     # 3. remote_addr when the proxy names nobody
 
 def get_real_ip_from_environ(environ):

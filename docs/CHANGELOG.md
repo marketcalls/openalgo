@@ -13,9 +13,13 @@ fix, live in [docs/releases](releases/).
 - **The IP ban list and the webhook IP allowlist hold on server installs.** A
   visitor could name any address in a header of their own and pass both, and the
   login records showed the invented address (GHSA-c33p-3pm9-m7pm, reported by
-  Vivek Vardhan Arrabelli).
-- **Cloudflare keeps working without a new setting**, and so does a tunnel in
-  front of nginx.
+  Vivek Vardhan).
+- **Cloudflare keeps working without a new setting**, and so does a tunnel that
+  runs on the same machine as nginx.
+- **Check your server if something else stands in front of nginx**, such as a
+  load balancer or a tunnel in its own container: name it in nginx, or every
+  visitor is seen as that one address. See
+  [IP Security](design/23-ip-security/README.md).
 - **If you set up your own reverse proxy**, it must send `X-Real-IP` itself, as
   the nginx configuration of the install scripts does.
 

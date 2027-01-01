@@ -76,30 +76,27 @@ def _parse_ip(value: str | None) -> IPAddress | None:
     return ip
 
 
-def _passes_on_visitors(ip: IPAddress) -> bool:
-    """Whether ``ip`` is a tunnel on this machine or Cloudflare, rather than a visitor."""
-    return ip.is_loopback or any(ip in network for network in CLOUDFLARE_NETWORKS)
-
-
 def _named_by_the_proxy(environ: Mapping[str, Any]) -> IPAddress | None:
     """The client our own reverse proxy names, or None when it names none.
 
-    Security: a visitor can send any of these headers. Only two things are the
-    proxy's own: ``X-Real-IP``, which nginx overwrites, and the last
-    ``X-Forwarded-For`` entry, which every proxy appends. When that address is
-    Cloudflare or a tunnel, the entry before it is the one they appended, and
-    the search ends there: anything further left is the visitor's own text, and
-    a Cloudflare Worker is a visitor with a Cloudflare address.
-    ``CF-Connecting-IP`` and ``True-Client-IP`` are never read, because nginx
-    passes a visitor's own copy of them on.
+    Security: a visitor can send any of these headers. Only two things are
+    always the proxy's own: ``X-Real-IP``, which nginx overwrites, and the last
+    ``X-Forwarded-For`` entry. They name who connected to the proxy.
+
+    When that is Cloudflare, it sets ``CF-Connecting-IP`` itself. When it is a
+    tunnel on this machine, the tunnel appended the entry before the last one.
+    Nothing else is read: a header counts only from the one who wrote it.
     """
-    hops = [_parse_ip(hop) for hop in environ.get("HTTP_X_FORWARDED_FOR", "").split(",")]
-    connected = _parse_ip(environ.get("HTTP_X_REAL_IP")) or hops[-1]
-    if connected is None or not _passes_on_visitors(connected):
-        return connected
-    if len(hops) > 1 and hops[-1] == connected and hops[-2] is not None:
-        return hops[-2]
-    return connected
+    *earlier, last = environ.get("HTTP_X_FORWARDED_FOR", "").rsplit(",", 2)[-2:]
+    connected = _parse_ip(environ.get("HTTP_X_REAL_IP")) or _parse_ip(last)
+    if connected is None:
+        return None
+    visitor = None
+    if any(connected in network for network in CLOUDFLARE_NETWORKS):
+        visitor = _parse_ip(environ.get("HTTP_CF_CONNECTING_IP"))
+    elif connected.is_loopback and earlier and _parse_ip(last) == connected:
+        visitor = _parse_ip(earlier[0])
+    return visitor or connected
 
 
 def get_real_ip_from_environ(environ: Mapping[str, Any]) -> str:

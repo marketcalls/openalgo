@@ -7,11 +7,21 @@
 Client-IP resolution is deliberately gated by `TRUST_PROXY_HEADERS`:
 
 - Default `FALSE`: use only the immediate peer (`REMOTE_ADDR` / `request.remote_addr`).
-- `TRUE`: use the address the reverse proxy names: `X-Real-IP`, which the installers' nginx overwrites, or else the last `X-Forwarded-For` entry. When that address is Cloudflare (its published ranges are listed in `utils/ip_helper.py`) or a tunnel on the same machine, the client is the one `X-Forwarded-For` entry before it, which Cloudflare or the tunnel appended. Nothing further left is read, and `CF-Connecting-IP`, `True-Client-IP` and `X-Client-IP` never are: nginx passes a visitor's own copy of them on.
+- `TRUE`: use the address the reverse proxy names: `X-Real-IP`, which the installers' nginx overwrites, or else the last `X-Forwarded-For` entry. When that address is Cloudflare (its published ranges are listed in `utils/ip_helper.py`), the client is `CF-Connecting-IP`, which Cloudflare sets. When it is a tunnel on the same machine, the client is the `X-Forwarded-For` entry before it, which the tunnel appended. Anything else in these headers is the visitor's own text and is not read.
 
-The proxy must set `X-Real-IP` itself. One that only appends to `X-Forwarded-For` (Caddy and ngrok, by default) passes a visitor's own `X-Real-IP` on; in Caddy, add `header_up X-Real-IP {remote_host}`.
+The proxy must set `X-Real-IP` itself, because most pass a visitor's own copy on. In Caddy that is `header_up X-Real-IP {remote_host}`.
 
-One gap stays: a request made from inside Cloudflare's network straight to the server's own address, without passing the site's Cloudflare zone, can name its client. Cloudflare's Authenticated Origin Pulls close it.
+Another proxy or load balancer in front of nginx, on another address than `127.0.0.1` (a `cloudflared` container, for example), must be named in nginx. Otherwise every visitor is seen as that proxy, so a webhook allowlist refuses them all and one ban stops them all:
+
+```nginx
+set_real_ip_from 172.17.0.0/16;   # the proxy's own address or range
+real_ip_header X-Forwarded-For;
+```
+
+Known limits, all of them on requests that reach the server by an unusual road:
+
+- A request sent from inside Cloudflare's network straight to the server's own address can name its client, also on a server that does not use Cloudflare. On a server behind Cloudflare, Authenticated Origin Pulls with a certificate of your own (per zone or per hostname) close this. The global option does not: every Cloudflare account shares its certificate.
+- A plain TCP forwarder on the same machine (`sslh`, `frp` in TCP mode, `ngrok tcp`) adds no entry of its own, so a visitor through it can name any address. Use its HTTP mode.
 
 Enable forwarded headers only when a controlled reverse proxy is the sole route to Gunicorn/Flask. Otherwise a direct client can spoof those headers and evade per-IP controls.
 
