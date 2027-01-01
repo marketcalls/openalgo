@@ -8,6 +8,39 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Security: a replaced API key and an old login
+
+- **A replaced API key stops working in the live feed too.** On Docker and server
+  installs the live feed kept accepting the old key for up to 10 hours and left
+  its connections open (GHSA-99qw-p3w3-g75w). Your own programs on the live feed
+  need the new key after a change.
+- **Stops, strategies and Sandbox orders keep their prices** after a key change.
+  OpenAlgo's own connection signs in again with the new key, with the same short
+  pause as after a broker login.
+- **A login from before the daily 3 AM expiry no longer gets the API key.** A
+  copied old login cookie could still read it, directly or through a broker
+  login (GHSA-w68v-6xcm-mq57).
+- **Open pages reconnect by themselves** after a key change or a new broker
+  login. Reload `/charts` after a key change.
+
+Both were reported by Lukasz Mikula of Monethic.
+
+### Security: a visitor's own headers no longer decide their address
+
+- **On server installs, a visitor can no longer pass the IP ban list or the
+  webhook IP allowlist with a header of their own.** It could name any address,
+  and the login records showed that one (GHSA-c33p-3pm9-m7pm, reported by Vivek
+  Vardhan). The limits that stay are in
+  [IP Security](design/23-ip-security/README.md).
+- **Cloudflare keeps working without a new setting**, and so does a tunnel that
+  runs on the same machine as nginx.
+- **Check your server if something else stands in front of nginx**, such as a
+  load balancer or a tunnel in its own container: name it in nginx, or every
+  visitor is seen as that one address. See
+  [IP Security](design/23-ip-security/README.md).
+- **If you set up your own reverse proxy**, it must send `X-Real-IP` itself, as
+  the nginx configuration of the install scripts does.
+
 ### Fyers live prices beside an index
 
 - **A symbol subscribed together with an index gets its live prices on Fyers.**

@@ -4,9 +4,8 @@ Every place this feature uses a client's address (the origin shown to the
 approver, the same-or-different-network rule, rate limits and caps,
 ``last_used_ip``, the audit log) uses this resolver, never
 ``utils.ip_helper.get_real_ip()`` or ``request.remote_addr`` directly (I-2,
-I-8). ``get_real_ip()`` prefers ``CF-Connecting-IP`` and ``True-Client-IP``,
-which the official nginx blocks pass through from the client untouched, so a
-request from the internet could claim to come from the trader's own network.
+I-8). ``get_real_ip()`` always names an address; this one answers ``unknown``
+when it cannot tell the trader's own network from the internet.
 
 1. The peer is ``REMOTE_ADDR``; an empty peer is a Unix socket.
 2. A trusted peer (the admin's "Trusted proxies", default ``local``) may name

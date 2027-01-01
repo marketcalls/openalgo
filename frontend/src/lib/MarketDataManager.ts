@@ -109,6 +109,10 @@ interface MultiQuotesApiResponse {
   message?: string
 }
 
+// The live feed closes a socket with this code when its sign-in has ended: a
+// replaced API key, or a new broker login. The browser counts it as clean.
+const SIGN_IN_AGAIN_CLOSE_CODE = 1012
+
 export class MarketDataManager {
   private static instance: MarketDataManager | null = null
 
@@ -439,10 +443,13 @@ export class MarketDataManager {
           this.consecutiveFailures++
         }
 
+        const mustSignInAgain = event.code === SIGN_IN_AGAIN_CLOSE_CODE
+
         // Auto-reconnect if not clean close and not paused
         if (
           this.autoReconnect &&
-          !event.wasClean &&
+          !this.userDisconnected &&
+          (!event.wasClean || mustSignInAgain) &&
           this.connectionState !== 'paused' &&
           this.reconnectAttempts < this.maxReconnectAttempts
         ) {

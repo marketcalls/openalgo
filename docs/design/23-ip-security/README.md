@@ -7,13 +7,29 @@
 Client-IP resolution is deliberately gated by `TRUST_PROXY_HEADERS`:
 
 - Default `FALSE`: use only the immediate peer (`REMOTE_ADDR` / `request.remote_addr`).
-- `TRUE`: accept `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, the first `X-Forwarded-For` value, then `X-Client-IP`.
+- `TRUE`: use the address the reverse proxy names: `X-Real-IP`, which the installers' nginx overwrites, or else the last `X-Forwarded-For` entry. When that address is Cloudflare (its published ranges are listed in `utils/ip_helper.py`), the client is `CF-Connecting-IP`, which Cloudflare sets. When it is a tunnel on the same machine, the client is the `X-Forwarded-For` entry before it, which the tunnel appended. Anything else in these headers is the visitor's own text and is not read.
+
+The proxy must set `X-Real-IP` itself, because most pass a visitor's own copy on. In Caddy that is `header_up X-Real-IP {remote_host}`.
+
+Another proxy or load balancer in front of nginx, on another address than `127.0.0.1` (a `cloudflared` container, for example), must be named in nginx. Otherwise every visitor is seen as that proxy, so a webhook allowlist refuses them all and one ban stops them all:
+
+```nginx
+set_real_ip_from 172.17.0.2;   # the proxy's own address, as exact as you can
+real_ip_header X-Forwarded-For;
+```
+
+Do this only for a proxy that itself adds the visitor to `X-Forwarded-For`, and name its address rather than a whole network: every machine named there can claim any address. A TCP load balancer adds nothing, so with these lines a visitor through it could name any address. Use the PROXY protocol there instead.
+
+Known limits:
+
+- Anyone can send a request from inside Cloudflare's network straight to the server's own address and name any client, also on a server that does not use Cloudflare. A server that does not use Cloudflare closes this with `proxy_set_header CF-Connecting-IP "";` in each nginx `location` that reaches OpenAlgo. A server behind Cloudflare closes it with Authenticated Origin Pulls and a certificate of its own (per zone or per hostname). The global option does not help: every Cloudflare account shares its certificate.
+- A plain TCP forwarder on the same machine (`sslh`, `frp` in TCP mode, `ngrok tcp`) adds no entry of its own, so a visitor through it can name any address. Use an HTTP mode or the PROXY protocol.
 
 Enable forwarded headers only when a controlled reverse proxy is the sole route to Gunicorn/Flask. Otherwise a direct client can spoof those headers and evade per-IP controls.
 
 ## Device Sign-in Has Its Own Resolver
 
-Device sign-in never uses `get_real_ip()`, because with `TRUST_PROXY_HEADERS=TRUE` it prefers `CF-Connecting-IP` and `True-Client-IP`, which the official nginx blocks pass through from the client, and a request from the internet could then claim to come from the trader's own network. `utils/device_auth/client_ip.py` reads two settings from **Admin, Device sign-in, Advanced** instead (stored in the database, applied without a restart):
+Device sign-in does not use `get_real_ip()`: it must tell the trader's own network from the internet and answers `unknown` when it cannot. `utils/device_auth/client_ip.py` reads two settings from **Admin, Device sign-in, Advanced** instead (stored in the database, applied without a restart):
 
 | Setting | Default | Meaning |
 |---|---|---|
