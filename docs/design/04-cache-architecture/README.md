@@ -455,8 +455,8 @@ del feed_token_cache[f"feed-{username}"]
 # (upsert_api_key clears this process's caches and publishes
 # CACHE_INVALIDATE_ALL, so the WebSocket proxy drops its copies too and closes
 # the sockets signed in before the change. OpenAlgo's own feed client moves to
-# the new key first, services/websocket_client.follow_key_change, and comes back
-# with its subscriptions)
+# the new key while it is saved (moving_to_new_key() in
+# services/websocket_client.py) and comes back with its subscriptions)
 ```
 
 ## Key Files Reference

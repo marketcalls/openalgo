@@ -1367,8 +1367,15 @@ def invalidate_user_auth_cache(name) -> list[str]:
     return cleared
 
 
+#: One key change at a time, so each one reads the key it really replaces.
+_api_key_change_lock = threading.Lock()
+
+
 def upsert_api_key(user_id, api_key):
     """Store both hashed and encrypted API key"""
+    from database.cache_invalidation import publish_all_cache_invalidation
+    from services.websocket_client import moving_to_new_key
+
     # Hash with Argon2 for verification
     peppered_key = api_key + PEPPER
     hashed_key = ph.hash(peppered_key)
@@ -1376,27 +1383,22 @@ def upsert_api_key(user_id, api_key):
     # Encrypt for retrieval
     encrypted_key = encrypt_token(api_key)
 
-    api_key_obj = ApiKeys.query.filter_by(user_id=user_id).first()
-    replaced_key = None
-    if api_key_obj:
-        replaced_key = decrypt_token(api_key_obj.api_key_encrypted)
-        api_key_obj.api_key_hash = hashed_key
-        api_key_obj.api_key_encrypted = encrypted_key
-    else:
-        api_key_obj = ApiKeys(
-            user_id=user_id, api_key_hash=hashed_key, api_key_encrypted=encrypted_key
-        )
-        db_session.add(api_key_obj)
-    db_session.commit()
-
-    from database.cache_invalidation import publish_all_cache_invalidation
-    from services.websocket_client import follow_key_change
-
-    # Before anyone can read the new key from a cache and open a second
-    # connection with it: this one carries the prices of the stops and of
-    # resting Sandbox orders.
-    if replaced_key:
-        follow_key_change(replaced_key, api_key)
+    with _api_key_change_lock:
+        api_key_obj = ApiKeys.query.filter_by(user_id=user_id).populate_existing().first()
+        replaced_key = None
+        if api_key_obj:
+            replaced_key = decrypt_token(api_key_obj.api_key_encrypted)
+            api_key_obj.api_key_hash = hashed_key
+            api_key_obj.api_key_encrypted = encrypted_key
+        else:
+            api_key_obj = ApiKeys(
+                user_id=user_id, api_key_hash=hashed_key, api_key_encrypted=encrypted_key
+            )
+            db_session.add(api_key_obj)
+        # OpenAlgo's own feed connection carries the prices of the stops and of
+        # resting Sandbox orders, so it must outlive the key it signed in with.
+        with moving_to_new_key(replaced_key, api_key):
+            db_session.commit()
 
     # Security: Invalidate all caches when API key changes
     invalidate_user_cache(user_id)

@@ -448,6 +448,7 @@ export class MarketDataManager {
         // Auto-reconnect if not clean close and not paused
         if (
           this.autoReconnect &&
+          !this.userDisconnected &&
           (!event.wasClean || mustSignInAgain) &&
           this.connectionState !== 'paused' &&
           this.reconnectAttempts < this.maxReconnectAttempts

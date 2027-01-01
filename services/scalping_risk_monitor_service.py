@@ -913,6 +913,8 @@ class ScalpingRiskMonitor:
         except Exception as e:
             logger.debug("Scalping risk monitor: feed not available yet: %s", e)
             return is_usable
+        # Its key can change after it was compared above: then it is the same client.
+        is_former = is_usable and ws is not before
         with self._lock:
             if ws is not self._ws:
                 # A replacement client holds none of our subscriptions, so none
@@ -930,9 +932,9 @@ class ScalpingRiskMonitor:
         ):
             if not _has_callback(ws, kind, callback):
                 ws.register_callback(kind, callback)
-            if is_usable and kind != "market_data":
+            if is_former and kind != "market_data":
                 before.unregister_callback(kind, callback)
-        if is_usable:
+        if is_former:
             self._former.append(before)
         self._callbacks_registered = True
         return True

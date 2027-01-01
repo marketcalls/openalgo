@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### Security: a replaced API key and an old login
 
-- **A replaced API key stops working everywhere at once.** On Docker and server
+- **A replaced API key stops working in the live feed too.** On Docker and server
   installs the live feed kept accepting the old key for up to 10 hours and left
   its connections open (GHSA-99qw-p3w3-g75w). Your own programs on the live feed
   need the new key after a change.

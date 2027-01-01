@@ -191,7 +191,9 @@ def test_a_replaced_key_keeps_the_connection_its_callbacks_and_its_symbols(
         client.register_callback("market_data", on_tick)
         client.subscribe([{"exchange": "NSE", "symbol": "SBIN"}], mode="LTP")
 
-        wc.follow_key_change("gt-old-key", "gt-new-key")
+        with wc.moving_to_new_key("gt-old-key", "gt-new-key"):
+            for key in ("gt-old-key", "gt-new-key"):
+                assert wc.get_websocket_client(key, host="127.0.0.1", port=stub.port) is client
         stub.unknown_key = "gt-old-key"
         stub.drop()
 
@@ -208,11 +210,28 @@ def test_a_key_change_leaves_a_connection_that_has_the_new_key_already(monkeypat
     old, new = (wc.WebSocketClient(key) for key in ("gt-old-key", "gt-new-key"))
     monkeypatch.setattr(wc, "_client_instances", {"gt-old-key": old, "gt-new-key": new})
 
-    wc.follow_key_change("gt-old-key", "gt-new-key")
-    wc.follow_key_change("gt-unknown-key", "gt-other-key")
+    for replaced, by in (
+        ("gt-old-key", "gt-new-key"),
+        ("gt-unknown-key", "gt-other-key"),
+        ("gt-old-key", "gt-old-key"),
+        (None, "gt-other-key"),
+    ):
+        with wc.moving_to_new_key(replaced, by):
+            pass
 
     assert wc._client_instances == {"gt-old-key": old, "gt-new-key": new}
     assert old.api_key == "gt-old-key"
+
+
+def test_a_key_change_that_was_not_saved_leaves_the_connection_with_its_key(monkeypatch):
+    client = wc.WebSocketClient("gt-old-key")
+    monkeypatch.setattr(wc, "_client_instances", {"gt-old-key": client})
+
+    with pytest.raises(OSError), wc.moving_to_new_key("gt-old-key", "gt-new-key"):
+        raise OSError("disk full")
+
+    assert wc._client_instances == {"gt-old-key": client}
+    assert client.api_key == "gt-old-key"
 
 
 def test_a_failed_connect_leaves_no_thread_behind(fast, forget_clients):

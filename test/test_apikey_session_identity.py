@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import hashlib
 import json
+import threading
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -348,6 +350,7 @@ def test_regenerating_ends_the_old_key_in_the_live_feed_process(keys, sign_in, b
 
     new_key = response.get_json()["api_key"]
     [(topic, message, stored_when_sent)] = bus
+    assert topic == "CACHE_INVALIDATE_ALL_trader"
     assert stored_when_sent == new_key
 
     async def feed_receives_it():
@@ -387,6 +390,31 @@ def test_regenerating_moves_openalgos_own_connection_before_the_feed_closes_it(
 
     assert key_when_told == [new_key]
     assert websocket_client._client_instances == {new_key: own}
+
+
+def test_two_key_changes_at_once_leave_openalgos_own_connection_on_the_stored_key(
+    keys, bus, monkeypatch
+):
+    own = websocket_client.WebSocketClient(TRADER_KEY)
+    monkeypatch.setattr(websocket_client, "_client_instances", {TRADER_KEY: own})
+    decrypt, both_read = auth_db.decrypt_token, threading.Barrier(2)
+
+    def read_together(stored):
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_read.wait(0.3)
+        return decrypt(stored)
+
+    monkeypatch.setattr(auth_db, "decrypt_token", read_together)
+    changes = [
+        threading.Thread(target=auth_db.upsert_api_key, args=("trader", key * 64)) for key in "ab"
+    ]
+    for change in changes:
+        change.start()
+    for change in changes:
+        change.join()
+
+    assert auth_db.verify_api_key(own.api_key) == "trader"
+    assert websocket_client._client_instances == {own.api_key: own}
 
 
 def test_a_refused_regeneration_leaves_the_live_feed_alone(keys, sign_in, bus):
