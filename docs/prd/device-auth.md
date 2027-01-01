@@ -294,11 +294,11 @@ equal, when both are `local network`, or when both are public and share an
 IPv4 /24 or an IPv6 /64. Everything else, and anything involving an
 `unknown` address, is a **different network**.
 
-Why not reuse `get_real_ip()`: with `TRUST_PROXY_HEADERS=TRUE` (which the
-installers set) it prefers `CF-Connecting-IP` and `True-Client-IP`, which the
-official nginx blocks pass through from the client untouched. A request from
-the internet could then claim to come from the trader's own network, which is
-the very signal the approval page relies on.
+Why not reuse `get_real_ip()`: it always names an address, also when it cannot
+tell who the client is. The approval page relies on telling the trader's own
+network from the internet, so this resolver answers `unknown` instead. (When
+this was written, `get_real_ip()` also took a visitor's own `CF-Connecting-IP`
+and `True-Client-IP`. It no longer does.)
 
 ## Endpoints
 
@@ -1638,8 +1638,6 @@ declined alerts; findings that assumed either were re-evaluated.
 - M-5's 90-day limit on Trading grants is new: a phone used daily must be
   approved again once a quarter (no authenticator code; session, fresh
   password and the tick). Keep it, change the period, or drop it?
-- Two pre-existing issues the review found are outside this feature and are
-  reported separately: `GET /auth/profile-data` returns the TOTP secret to any
-  signed-in session, and `utils/ip_helper.get_real_ip()` trusts
-  `CF-Connecting-IP` and `True-Client-IP` that the installers' nginx passes
-  through, which affects the existing IP bans.
+- A pre-existing issue the review found is outside this feature and is reported
+  separately: `GET /auth/profile-data` returns the TOTP secret to any signed-in
+  session.
