@@ -227,6 +227,8 @@ export function LegCard({
                 strike_mode: strikeMode,
                 atm_offset: strikeMode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
                 strike: strikeMode === 'strike' ? (leg.strike ?? null) : null,
+                underlying_percent:
+                  strikeMode === 'underlying_percent' ? (leg.underlying_percent ?? null) : null,
               })
             }}
             className={SELECT_CLASS}
@@ -321,25 +323,25 @@ export function LegCard({
             </Field>
 
             <Field label="Strike mode" className="col-span-2 @[47.5rem]:col-span-1">
-              <div className={SEG_GROUP}>
-                {(['atm', 'strike'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      onChange({
-                        ...leg,
-                        strike_mode: mode,
-                        atm_offset: mode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
-                        strike: mode === 'strike' ? (leg.strike ?? null) : null,
-                      })
-                    }
-                    className={segItem(leg.strike_mode === mode, 'px-1 text-xs')}
-                  >
-                    {mode === 'atm' ? 'ATM-relative' : 'Direct strike'}
-                  </button>
-                ))}
-              </div>
+              <select
+                value={leg.strike_mode ?? 'atm'}
+                onChange={(event) => {
+                  const mode = event.target.value as NonNullable<typeof leg.strike_mode>
+                  onChange({
+                    ...leg,
+                    strike_mode: mode,
+                    atm_offset: mode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
+                    strike: mode === 'strike' ? (leg.strike ?? null) : null,
+                    underlying_percent:
+                      mode === 'underlying_percent' ? (leg.underlying_percent ?? null) : null,
+                  })
+                }}
+                className={SELECT_CLASS}
+              >
+                <option value="atm">ATM-relative</option>
+                <option value="underlying_percent">Underlying %</option>
+                <option value="strike">Direct strike</option>
+              </select>
             </Field>
 
             {leg.strike_mode === 'atm' ? (
@@ -356,7 +358,7 @@ export function LegCard({
                   ))}
                 </select>
               </Field>
-            ) : (
+            ) : leg.strike_mode === 'strike' ? (
               <Field label="Strike value" className="col-span-2 @xl:col-span-1">
                 <div className="flex flex-wrap gap-2">
                   <Input
@@ -380,6 +382,29 @@ export function LegCard({
                   Filtered by underlying + resolved expiry rank ({leg.expiry}).
                 </p>
               </Field>
+            ) : (
+              <div className="space-y-1.5 sm:col-span-2">
+                <div className="space-y-1.5">
+                  <Label className="text-xs uppercase">Underlying percentage</Label>
+                  <Input
+                    type="number"
+                    min={0.01}
+                    step={0.1}
+                    value={leg.underlying_percent ?? ''}
+                    onChange={(event) =>
+                      update(
+                        'underlying_percent',
+                        event.target.value === '' ? null : Number(event.target.value)
+                      )
+                    }
+                    className="h-9 font-mono"
+                    placeholder="e.g. 1"
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Selects the strike whose live premium is closest to this percentage of spot.
+                </p>
+              </div>
             )}
           </>
         )}

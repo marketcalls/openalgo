@@ -86,6 +86,8 @@ function batchInstrument(leg: Leg, strategy: Strategy): string {
 function batchStrikeText(leg: Leg): string {
   if (leg.segment !== 'options') return '--'
   if (leg.strike_mode === 'strike') return leg.strike != null ? `${leg.strike}` : '--'
+  if (leg.strike_mode === 'underlying_percent')
+    return `Closest premium to ${leg.underlying_percent ?? '—'}% of underlying`
   return `ATM (${leg.atm_offset ?? 'ATM'})`
 }
 
