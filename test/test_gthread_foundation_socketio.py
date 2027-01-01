@@ -1,4 +1,4 @@
-"""SerializedSocketIO serialises emits, and emit_from_any_thread routes them.
+"""SerializedSocketIO handles late polling requests and serialises emits.
 
 python-socketio documents that concurrent emits to one client can interleave
 the packets of a multi-packet (binary) message. Under the gthread worker and
@@ -12,9 +12,12 @@ proved under a real hub in test_eventlet_cross_thread_locks.py.
 
 from __future__ import annotations
 
+import json
 import threading
 
 import pytest
+from engineio.socket import Socket
+from flask import Flask
 from flask_socketio import SocketIO
 
 import extensions
@@ -22,6 +25,56 @@ from extensions import SerializedSocketIO, emit_from_any_thread, socketio
 
 THREADS = 16
 EMITS = 500
+
+
+def test_polling_post_after_close_matches_an_unknown_session(monkeypatch):
+    # Exercise the real Engine.IO handshake and close packet without a ping thread.
+    monkeypatch.setattr(Socket, "schedule_ping", lambda self: None)
+    app = Flask(__name__)
+    server = SerializedSocketIO(app, async_mode="threading", monitor_clients=False)
+    client = app.test_client()
+    url = "/socket.io/?EIO=4&transport=polling"
+    handshake = client.get(url)
+    sid = json.loads(handshake.data[1:])["sid"]
+    url += f"&sid={sid}"
+    assert client.post(url, data="40").status_code == 200
+    assert client.post(url, data="1").status_code == 200
+    assert server.server.eio.sockets[sid].closed
+
+    headers = {"Origin": "http://localhost"}
+    late = client.post(url, data="40", headers=headers)
+    unknown = client.post(url, data="40", headers=headers)
+    assert late.status_code == unknown.status_code == 400
+    assert late.data == unknown.data
+    assert late.content_type == unknown.content_type
+    assert late.headers["Access-Control-Allow-Origin"] == "http://localhost"
+    assert sid not in server.server.eio.sockets
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "message"),
+    [
+        ("POST", "/socket.io/?sid=x&transport=polling", "other error"),
+        ("GET", "/socket.io/?sid=x&transport=polling", "Session is disconnected"),
+        ("POST", "/socket.io/?sid=x&transport=websocket", "Session is disconnected"),
+        ("POST", "/socket.io/?transport=polling", "Session is disconnected"),
+        ("POST", "/other?sid=x&transport=polling", "Session is disconnected"),
+    ],
+)
+def test_unrelated_key_errors_propagate(monkeypatch, method, url, message):
+    app = Flask(__name__)
+    app.testing = True
+    error = KeyError(message)
+
+    def fail(*args):
+        raise error
+
+    app.add_url_rule("/other", view_func=fail, methods=["POST"])
+    server = SerializedSocketIO(app, async_mode="threading")
+    monkeypatch.setattr(server.server.eio, "handle_request", fail)
+    with pytest.raises(KeyError) as caught:
+        app.test_client().open(url, method=method)
+    assert caught.value is error
 
 
 def test_the_app_socketio_is_a_drop_in_subclass_with_the_same_settings():
