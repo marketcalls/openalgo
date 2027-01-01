@@ -2732,7 +2732,7 @@ browser against a running instance rather than asserted in a test:
 
 ## Web search
 
-Six providers, configured in the same database-backed settings UI as the LLM
+Seven providers, configured in the same database-backed settings UI as the LLM
 providers. **No web search key ever goes in `.env`**, including Perplexity's.
 
 | provider | key | shape of result | tools |
@@ -2741,6 +2741,7 @@ providers. **No web search key ever goes in `.env`**, including Perplexity's.
 | Exa | required | links, the text of a page, and a synthesised answer with citations | `web_search`, `web_fetch`, `web_research` |
 | Firecrawl | required | links, and the text of a page | `web_search`, `web_fetch` |
 | Perplexity | required | a synthesised answer with citations | `web_research` |
+| SerpApi | [required](https://serpapi.com/manage-api-key) | Google search results | `web_search` |
 | Tavily | required | links | `web_search` |
 | TinyFish | required | links, and the text of a page | `web_search`, `web_fetch` |
 | this server | none | the text of a page | `web_fetch` |
@@ -2748,8 +2749,8 @@ providers. **No web search key ever goes in `.env`**, including Perplexity's.
 One key serves every tool its provider offers. The settings page lists the
 providers by name. The search provider (`websearch_provider`) and the page
 provider (`webfetch_provider`) are chosen separately. The chosen provider is asked
-first, then the others that have a key: Tavily, Exa, Firecrawl, TinyFish for links,
-Exa, Firecrawl, TinyFish for a page, and Perplexity, Exa for `web_research`.
+first, then the others that have a key: Tavily, Exa, Firecrawl, TinyFish, SerpApi
+for links, Exa, Firecrawl, TinyFish for a page, and Perplexity, Exa for `web_research`.
 DuckDuckGo answers a link search when none of them did. A page is read from this
 server (`webfetch_direct`, on by default) after them, or alone when no key is
 stored, so an install with nothing configured can open a page as it can search.

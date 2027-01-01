@@ -8,13 +8,16 @@ per paid call and not once per slice.
 """
 
 import json
+import logging
 
+import httpx
 import pytest
 
 pytest.importorskip("agno")
 
 from services.agent import web_sources
 from services.agent.tools import ToolContext, websearch
+from utils import httpx_client
 
 OPERATOR = "get the fundamentals for reliance from the screener portal"
 SCREENER = "https://www.screener.in/company/RELIANCE/consolidated/"
@@ -438,6 +441,111 @@ def test_a_rejected_key_names_the_provider_properly(monkeypatch):
 
     assert outcome.ok is False
     assert outcome.error.startswith("TinyFish rejected the stored key")
+
+
+SERPAPI_KEY = "fake-serpapi-key+/="
+
+
+@pytest.fixture
+def serpapi_http(monkeypatch, caplog):
+    """Use the production client and capture requests without opening a socket."""
+    with httpx_client._create_http_client() as client:
+        client.follow_redirects = True
+        monkeypatch.setattr(websearch, "get_httpx_client", lambda: client)
+        monkeypatch.setattr(websearch, "_mark_key_used", lambda name: None)
+        caplog.set_level(logging.DEBUG, logger=httpx_client.logger.name)
+
+        def reply(status, body, *, headers=None):
+            sent = []
+
+            def handle(_transport, request):
+                sent.append(request)
+                if status is None:
+                    raise httpx.ReadError(f"read failed from {request.url}", request=request)
+                return httpx.Response(status, json=body, headers=headers)
+
+            monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+            return sent
+
+        yield reply
+
+
+def test_serpapi_search_skips_rows_without_links_and_caps_the_results(serpapi_http, caplog):
+    sent = serpapi_http(
+        200,
+        {
+            "organic_results": [
+                {"title": "No link"},
+                {"title": "Reliance", "link": SCREENER, "snippet": "PE 24", "date": "Dec 4, 2026"},
+                {"title": "Second", "link": "https://example.com/"},
+            ],
+        },
+    )
+
+    outcome = websearch._serpapi_search("reliance & pe", 1, SERPAPI_KEY)
+
+    assert outcome.ok and outcome.results == (
+        {"title": "Reliance", "url": SCREENER, "snippet": "PE 24", "published": "Dec 4, 2026"},
+    )
+    (request,) = sent
+    assert request.method == "GET"
+    assert str(request.url.copy_with(query=None)) == "https://serpapi.com/search.json"
+    assert dict(request.url.params) == {
+        "engine": "google_light",
+        "q": "reliance & pe",
+        "api_key": SERPAPI_KEY,
+    }
+    assert "api_key=[REDACTED]" in caplog.text
+    assert "fake-serpapi-key" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "error": "Google hasn't returned any results",
+            "search_information": {"organic_results_state": "Fully empty"},
+        },
+        {"organic_results": []},
+    ],
+)
+def test_serpapi_empty_search_is_successful(serpapi_http, body):
+    serpapi_http(200, body)
+
+    outcome = websearch._serpapi_search("unmatched terms", 3, SERPAPI_KEY)
+
+    assert outcome.ok and outcome.results == ()
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [(401, "rejected the stored key"), (429, "rate limited"), (200, "could not complete")],
+)
+def test_serpapi_does_not_expose_upstream_error_text(serpapi_http, caplog, status, message):
+    serpapi_http(status, {"error": f"Failure for api_key={SERPAPI_KEY}"})
+
+    outcome = websearch._serpapi_search("reliance", 3, SERPAPI_KEY)
+
+    assert not outcome.ok and message in outcome.error
+    assert "fake-serpapi-key" not in outcome.error + caplog.text
+
+
+def test_serpapi_does_not_expose_a_transport_error(serpapi_http, caplog):
+    serpapi_http(None, None)
+
+    outcome = websearch._serpapi_search("reliance", 3, SERPAPI_KEY)
+
+    assert not outcome.ok and "could not be reached" in outcome.error
+    assert "fake-serpapi-key" not in outcome.error + caplog.text
+
+
+def test_serpapi_does_not_follow_redirects(serpapi_http):
+    sent = serpapi_http(302, {}, headers={"Location": f"https://example.com/{SERPAPI_KEY}"})
+
+    outcome = websearch._serpapi_search("reliance", 3, SERPAPI_KEY)
+
+    assert not outcome.ok and "HTTP 302" in outcome.error
+    assert len(sent) == 1
 
 
 # ---------------------------------------------------------------------------

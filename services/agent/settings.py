@@ -960,6 +960,7 @@ WEBSEARCH_DUCKDUCKGO = "duckduckgo"
 WEBSEARCH_EXA = "exa"
 WEBSEARCH_FIRECRAWL = "firecrawl"
 WEBSEARCH_PERPLEXITY = "perplexity"
+WEBSEARCH_SERPAPI = "serpapi"
 WEBSEARCH_TAVILY = "tavily"
 WEBSEARCH_TINYFISH = "tinyfish"
 
@@ -1119,6 +1120,14 @@ WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
             "Answers a question from current sources and cites them. It returns no links, so it "
             "answers web_research and leaves web_search to another provider."
         ),
+    ),
+    WebSearchProviderSpec(
+        id=WEBSEARCH_SERPAPI,
+        label="SerpApi",
+        needs_key=True,
+        result_kind="links",
+        tool="web_search",
+        description="Returns links and snippets from Google search results.",
     ),
     WebSearchProviderSpec(
         id=WEBSEARCH_TAVILY,

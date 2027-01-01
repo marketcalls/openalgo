@@ -12,6 +12,7 @@ const LABELS: Record<WebSearchProvider['id'], string> = {
   exa: 'Exa',
   firecrawl: 'Firecrawl',
   perplexity: 'Perplexity',
+  serpapi: 'SerpApi',
   tavily: 'Tavily',
   tinyfish: 'TinyFish',
 }
@@ -48,11 +49,20 @@ describe('searchRoutingState', () => {
       'Link searches run on Exa, because its key is stored. DuckDuckGo answers when no key does.'
     )
     expect(webSearchStatus(config('duckduckgo', ['exa'])).text).toBe('Exa · Reads whole pages')
+    expect(searchRoutingState(config('duckduckgo', ['serpapi'])).text).toBe(
+      'Link searches run on SerpApi, because its key is stored. DuckDuckGo answers when no key does.'
+    )
   })
 
   it('names the chosen provider before the others', () => {
     expect(searchRoutingState(config('exa', ['exa', 'tavily'])).text).toBe(
       'Link searches run on Exa.'
+    )
+    expect(searchRoutingState(config('serpapi', ['serpapi', 'tavily'])).text).toBe(
+      'Link searches run on SerpApi.'
+    )
+    expect(searchRoutingState(config('duckduckgo', ['serpapi', 'tavily'])).text).toContain(
+      'Link searches run on Tavily'
     )
   })
 

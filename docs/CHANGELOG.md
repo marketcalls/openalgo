@@ -3,8 +3,19 @@
 All notable changes to OpenAlgo will be documented in this file.
 
 Each release adds a stanza here summarising what changed and who contributed.
-The full notes for a release, with commit SHAs and the reasoning behind each
-fix, live in [docs/releases](releases/).
+The full notes for a release, with commit SHAs and the reasoning behind
+each fix, live in [docs/releases](releases/).
+
+## [Unreleased]
+
+### SerpApi for the agent's web search
+
+- **SerpApi is a web search provider** in Agent settings, Web search. It finds
+  pages through Google. It does not read a page or answer a question.
+- **When several providers have a key**, SerpApi is asked after Tavily, Exa,
+  Firecrawl and TinyFish, unless you choose it as the search provider.
+- **Upgrade from 3.0.0.0:** there is nothing to set. Your provider and keys stay
+  as they are, and SerpApi is not used until you store a SerpApi key.
 
 ## [Unreleased]
 

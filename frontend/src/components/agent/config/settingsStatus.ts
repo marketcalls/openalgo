@@ -306,7 +306,13 @@ export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus 
 }
 
 /** The keyed link providers, in the order the agent turns to them. */
-const LINK_ORDER: readonly WebSearchProviderId[] = ['tavily', 'exa', 'firecrawl', 'tinyfish']
+const LINK_ORDER: readonly WebSearchProviderId[] = [
+  'tavily',
+  'exa',
+  'firecrawl',
+  'tinyfish',
+  'serpapi',
+]
 
 /** The research providers, in the order the agent turns to them. */
 const RESEARCH_ORDER: readonly WebSearchProviderId[] = ['perplexity', 'exa']
