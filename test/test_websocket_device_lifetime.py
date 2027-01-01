@@ -443,7 +443,7 @@ def test_a_device_revoke_topic_never_reaches_the_market_data_parser(monkeypatch)
             if messages:
                 return messages.pop(0)
             proxy.running = False
-            raise TimeoutError
+            await asyncio.Event().wait()  # a quiet bus has no answer
 
     proxy.socket = FakeSub()
     proxy.last_message_time = {}

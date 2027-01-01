@@ -3,7 +3,7 @@
 **Grok Build SDK** lets the Agent answer on your paid Grok Build plan, through
 Grok Build's own SDK. It is one of the Agent's engines, in Agent settings,
 Engines, beside Claude Code, Codex, OpenCode and Antigravity, and it runs
-everywhere an engine runs, the /trading Assistant panel included.
+everywhere an engine runs, the /charts Assistant panel included.
 
 It is not **Grok Build**, the engine that runs xAI's `grok` CLI with a
 SuperGrok sign-in. The two are separate engines with separate sign-ins and
@@ -18,7 +18,9 @@ models; using one changes nothing in the other.
    "Grok Build SDK needs a paid Grok Build plan" when the account cannot run
    it; see [grok.com/pricing](https://grok.com/pricing).
 2. **Windows (x64) or Linux (x64 or arm64, glibc).** OpenAlgo's Docker image
-   is Linux (glibc), so it can run there too. Alpine and Windows on Arm are not
+   is Linux (glibc), so it can run there too. **Linux needs kernel 6.7 or
+   newer**, also on the machine that runs Docker; Ubuntu 22.04 and Debian 12 do
+   not start with it. Alpine and Windows on Arm are not
    offered: the Engines page says Grok Build SDK is not available on this
    system. **Not on macOS in this release:** see [Where it runs](#where-it-runs).
    **On Windows it does not start yet:** the boundary described there is
