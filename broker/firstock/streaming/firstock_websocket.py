@@ -514,30 +514,30 @@ class FirstockWebSocket:
                             self.current_retry_attempt = 0
                             # Process any pending subscriptions
                             self._process_pending_subscriptions()
-                        elif (
-                            data.get("status") == "failed"
-                            or data.get("message") == "unauthenticated"
-                        ):
-                            # Log more details about the auth failure
-                            self.logger.error(
-                                f"Authentication failed: {data.get('message', 'Unknown error')}"
-                            )
-                            self.logger.error(f"Full response: {data}")
-                            self.logger.error(f"Using userId: {self.user_id}")
-                            self.logger.error(
-                                f"Using jKey: {'present' if self.auth_token else 'None'}"
-                            )
-                            self.logger.error(
-                                "IMPORTANT: The jKey must be the 'susertoken' from Firstock's login API response"
-                            )
-                            self.logger.error("Make sure you have:")
-                            self.logger.error("1. Logged in via Firstock's login API")
-                            self.logger.error(
-                                "2. Stored the 'susertoken' from the login response as the auth_token"
-                            )
-                            self.logger.error(
-                                "3. The token is not expired (tokens may have limited validity)"
-                            )
+                        elif data.get("message") == "unauthenticated" or not self.authenticated:
+                            reason = str(data.get("message", "Unknown error"))
+                            if "session" in reason.lower():
+                                self.logger.error(
+                                    f"Firstock WebSocket rejected due to session limit: {reason}"
+                                )
+                            else:
+                                self.logger.error(f"Authentication failed: {reason}")
+                                self.logger.error(f"Full response: {data}")
+                                self.logger.error(f"Using userId: {self.user_id}")
+                                self.logger.error(
+                                    f"Using jKey: {'present' if self.auth_token else 'None'}"
+                                )
+                                self.logger.error(
+                                    "IMPORTANT: The jKey must be the 'susertoken' from Firstock's login API response"
+                                )
+                                self.logger.error("Make sure you have:")
+                                self.logger.error("1. Logged in via Firstock's login API")
+                                self.logger.error(
+                                    "2. Stored the 'susertoken' from the login response as the auth_token"
+                                )
+                                self.logger.error(
+                                    "3. The token is not expired (tokens may have limited validity)"
+                                )
                             self.authenticated = False
                             # Close connection on auth failure to prevent spam.
                             # Set is_running=False and signal shutdown so the
@@ -545,6 +545,18 @@ class FirstockWebSocket:
                             self.is_running = False
                             self._shutdown_event.set()
                             self._safe_close_wsapp(reason="auth failure")
+                        elif data.get("status") == "failed":
+                            # Already authenticated: keep the live socket open so
+                            # existing symbols keep streaming, and report the refusal.
+                            reason = str(data.get("message", "Unknown error"))
+                            self.logger.error(f"Firstock subscription request failed: {reason}")
+                            if self.on_error:
+                                try:
+                                    self.on_error(wsapp, reason)
+                                except Exception as callback_err:
+                                    self.logger.error(
+                                        f"Error in on_error callback: {callback_err}"
+                                    )
                         return
 
                     # Handle V1-style market data (tick fields at top level)
