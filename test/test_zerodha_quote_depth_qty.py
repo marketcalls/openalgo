@@ -175,3 +175,116 @@ class TestOptionChainNoLongerDefaults:
         assert quote.get("bid_qty", 0) == 1950
         assert quote.get("ask_qty", 0) == 2275
         assert quote.get("bid_qty", 0) != 0, "a zero here reads as 'nothing on offer'"
+
+
+class TestLastTradeTimePreserved:
+    """Actual last_trade_time must survive single quotes, multiquotes and option chains."""
+
+    @pytest.mark.parametrize(
+        ("last_trade_time", "expected"),
+        [
+            ("2026-11-06 09:45:00", "2026-11-06 09:45:00"),
+            (None, None),
+        ],
+        ids=["present", "absent"],
+    )
+    def test_single_and_multiquotes_preserve_last_trade_time_without_substitution(
+        self, monkeypatch, last_trade_time, expected
+    ):
+        raw_quote = {
+            **KITE_QUOTE,
+            "timestamp": "2026-11-06 10:30:00",
+        }
+        if last_trade_time is not None:
+            raw_quote["last_trade_time"] = last_trade_time
+
+        data = BrokerData(auth_token="test-token")
+        monkeypatch.setattr(
+            "broker.zerodha.api.data.get_api_response",
+            lambda *a, **kw: {"data": {"NFO:NIFTY22SEP2623200PE": raw_quote}},
+        )
+        monkeypatch.setattr(
+            "broker.zerodha.api.data.get_br_symbol", lambda s, e: "NIFTY22SEP2623200PE"
+        )
+        monkeypatch.setattr("broker.zerodha.api.data.db_session", _FakeSession)
+
+        single = data.get_quotes("NIFTY22SEP2623200PE", "NFO")
+        multi = data._process_quotes_batch([{"symbol": "NIFTY22SEP2623200PE", "exchange": "NFO"}])
+
+        assert "last_trade_time" in single
+        assert single["last_trade_time"] == expected
+        assert "last_trade_time" in multi[0]["data"]
+        assert multi[0]["data"]["last_trade_time"] == expected
+
+    def test_option_chain_preserves_distinct_ce_and_pe_last_trade_times(self, monkeypatch):
+        from services import option_chain_service as ocs
+
+        monkeypatch.setattr(ocs, "get_auth_token_broker", lambda *a, **kw: ("tok", None, "zerodha"))
+        monkeypatch.setattr(ocs, "import_broker_module", lambda _b: None)
+        monkeypatch.setattr(ocs, "get_available_strikes", lambda *a, **kw: [23200.0])
+        monkeypatch.setattr(
+            ocs,
+            "get_option_symbols_for_chain",
+            lambda *a, **kw: [
+                {
+                    "strike": 23200.0,
+                    "ce": {
+                        "symbol": "NIFTY22SEP2623200CE",
+                        "label": "ATM",
+                        "exists": True,
+                        "lotsize": 75,
+                        "tick_size": 0.05,
+                    },
+                    "pe": {
+                        "symbol": "NIFTY22SEP2623200PE",
+                        "label": "ATM",
+                        "exists": True,
+                        "lotsize": 75,
+                        "tick_size": 0.05,
+                    },
+                }
+            ],
+        )
+        monkeypatch.setattr(
+            ocs,
+            "get_quotes",
+            lambda *a, **kw: (True, {"status": "success", "data": {"ltp": 23200.0}}, 200),
+        )
+        monkeypatch.setattr(
+            ocs,
+            "get_multiquotes",
+            lambda *a, **kw: (
+                True,
+                {
+                    "status": "success",
+                    "results": [
+                        {
+                            "symbol": "NIFTY22SEP2623200CE",
+                            "exchange": "NFO",
+                            "data": {"ltp": 100.0, "last_trade_time": "2026-11-06 09:45:00"},
+                        },
+                        {
+                            "symbol": "NIFTY22SEP2623200PE",
+                            "exchange": "NFO",
+                            "data": {"ltp": 120.0, "last_trade_time": None},
+                        },
+                    ],
+                },
+                200,
+            ),
+        )
+
+        ok, payload, status = ocs.get_option_chain(
+            underlying="NIFTY",
+            exchange="NSE_INDEX",
+            expiry_date="22SEP26",
+            strike_count=1,
+            api_key="test-key",
+        )
+
+        assert ok is True
+        assert status == 200
+        leg = payload["chain"][0]
+        assert leg["ce"]["last_trade_time"] == "2026-11-06 09:45:00"
+        assert "last_trade_time" in leg["pe"]
+        assert leg["pe"]["last_trade_time"] is None
