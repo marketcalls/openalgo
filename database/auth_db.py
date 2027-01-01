@@ -1377,7 +1377,9 @@ def upsert_api_key(user_id, api_key):
     encrypted_key = encrypt_token(api_key)
 
     api_key_obj = ApiKeys.query.filter_by(user_id=user_id).first()
+    replaced_key = None
     if api_key_obj:
+        replaced_key = decrypt_token(api_key_obj.api_key_encrypted)
         api_key_obj.api_key_hash = hashed_key
         api_key_obj.api_key_encrypted = encrypted_key
     else:
@@ -1387,14 +1389,21 @@ def upsert_api_key(user_id, api_key):
         db_session.add(api_key_obj)
     db_session.commit()
 
+    from database.cache_invalidation import publish_all_cache_invalidation
+    from services.websocket_client import follow_key_change
+
+    # Before anyone can read the new key from a cache and open a second
+    # connection with it: this one carries the prices of the stops and of
+    # resting Sandbox orders.
+    if replaced_key:
+        follow_key_change(replaced_key, api_key)
+
     # Security: Invalidate all caches when API key changes
     invalidate_user_cache(user_id)
 
     # Security: under Docker and gunicorn the live feed runs in its own process
     # with its own copy of these caches. Without this it accepts the replaced
     # key for up to 10 hours and leaves its connections open.
-    from database.cache_invalidation import publish_all_cache_invalidation
-
     publish_all_cache_invalidation(user_id)
 
     return api_key_obj.id

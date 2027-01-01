@@ -1231,6 +1231,21 @@ def get_websocket_client(
         pending.done.set()
 
 
+def follow_key_change(replaced_key: str, new_key: str) -> None:
+    """Have the client of a replaced API key sign in with the new one from now on.
+
+    The proxy closes its connection, and it comes back as it does after a
+    broker login: the same client, with its callbacks and its subscriptions. A
+    new client would hold neither.
+    """
+    with _client_lock:
+        client = _client_instances.get(replaced_key)
+        if client is None or new_key in _client_instances:
+            return
+        client.api_key = new_key
+        _client_instances[new_key] = _client_instances.pop(replaced_key)
+
+
 def close_websocket_client(api_key: str) -> bool:
     """Close and forget the client for one API key, if there is one.
 

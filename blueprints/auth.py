@@ -230,6 +230,11 @@ def resume_broker_session():
     was revoked is dropped and the stored session checked like any other.
     A CSRF-checked POST.
     """
+    # Security: app.py's rollover check skips /auth/broker/, so it is applied
+    # here. A copied cookie from an earlier day must not join today's session.
+    if session.get("logged_in") and not is_session_valid():
+        revoke_user_tokens()
+        session.clear()
     if "user" not in session:
         return jsonify({"status": "error", "message": "Sign in to OpenAlgo first."}), 401
     if session.get("logged_in"):

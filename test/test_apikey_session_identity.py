@@ -28,6 +28,7 @@ from sqlalchemy.pool import NullPool
 import database.auth_db as auth_db
 import utils.session as session_utils
 from blueprints.apikey import api_key_bp
+from services import websocket_client
 from websocket_proxy.connection_manager import SharedZmqPublisher
 from websocket_proxy.server import WebSocketProxy
 
@@ -369,6 +370,23 @@ def test_regenerating_ends_the_old_key_in_the_live_feed_process(keys, sign_in, b
     sockets[1].close.assert_awaited_once()
     assert sockets[1].close.await_args.kwargs["code"] == 1012
     sockets[2].close.assert_not_awaited()
+
+
+def test_regenerating_moves_openalgos_own_connection_before_the_feed_closes_it(
+    keys, sign_in, monkeypatch
+):
+    """It carries the prices of stops and resting Sandbox orders, which a new one would not."""
+    own = websocket_client.WebSocketClient(TRADER_KEY)
+    monkeypatch.setattr(websocket_client, "_client_instances", {TRADER_KEY: own})
+    key_when_told = []
+    publisher = Mock(spec=SharedZmqPublisher)
+    publisher.publish.side_effect = lambda topic, data: key_when_told.append(own.api_key)
+    monkeypatch.setattr(SharedZmqPublisher, "instance", classmethod(lambda cls: publisher))
+
+    new_key = sign_in().post("/apikey", json={}).get_json()["api_key"]
+
+    assert key_when_told == [new_key]
+    assert websocket_client._client_instances == {new_key: own}
 
 
 def test_a_refused_regeneration_leaves_the_live_feed_alone(keys, sign_in, bus):

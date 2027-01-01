@@ -1,9 +1,10 @@
-"""GET /auth/session-status gives a login from before the daily rollover nothing.
+"""A login from before the daily rollover cannot get the account's API key.
 
-The route returns the account's API key to the page. app.py's rollover check
-skips it, and the session is a signed cookie that can be copied, so a copy from
-an earlier day must not read the key once the trader has logged in again
-(GHSA-w68v-6xcm-mq57).
+GET /auth/session-status returns the key to the page, and POST
+/auth/broker/resume turns a sign-in into a login that may read it. app.py's
+rollover check skips both, and the session is a signed cookie that can be
+copied, so a copy from an earlier day must get nothing from either once the
+trader has logged in again (GHSA-w68v-6xcm-mq57).
 """
 
 from __future__ import annotations
@@ -112,3 +113,34 @@ def test_a_sign_in_that_still_needs_its_broker_is_not_signed_out(trader):
     assert body["authenticated"] is True
     assert body["logged_in"] is False
     assert "api_key" not in body
+
+
+@pytest.fixture
+def broker_accepts_the_token(monkeypatch):
+    monkeypatch.setattr("blueprints.auth._token_check", lambda broker, token: ("accepted", None))
+
+
+@pytest.mark.parametrize("broker_then", ["zerodha", "fyers"])
+def test_an_old_login_cannot_join_the_broker_session_of_today(
+    trader, broker_accepts_the_token, broker_then
+):
+    """The trader may have changed broker since, so the cookie names another one."""
+    today = (ROLLOVER + timedelta(hours=6)).replace(tzinfo=None)
+    auth_db.register_session("trader", "this-morning", broker="zerodha")
+    auth_db.ActiveSession.query.update({"login_time": today})
+    auth_db.db_session.commit()
+    browser = _browser(ROLLOVER - timedelta(hours=10), broker=broker_then, session_id="yesterday")
+
+    response = browser.post("/auth/broker/resume")
+
+    assert response.status_code == 401
+    assert _status(browser)["authenticated"] is False
+    assert auth_db.get_auth_token("trader") == "token-of-today"
+
+
+def test_a_login_from_today_may_go_back_to_its_broker_session(trader, monkeypatch):
+    monkeypatch.setattr("blueprints.auth._browser_session_live", lambda: True)
+
+    response = _browser(ROLLOVER + timedelta(hours=6)).post("/auth/broker/resume")
+
+    assert response.get_json() == {"status": "success", "redirect": "/dashboard"}
