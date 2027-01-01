@@ -269,10 +269,14 @@ class BaseOrderUpdateAdapter(ABC):
                 # ERROR every backoff interval.
                 self._auth_rejected = True
                 self.logger.warning(
-                    f"Order-update WS token rejected "
+                    f"{self.broker_name} has ended your session, so live order "
+                    f"updates have stopped. Log in to {self.broker_name} again "
+                    "to resume them."
+                )
+                self.logger.debug(
+                    f"Order-update auth rejected "
                     f"({self.broker_name}/{self.user_id}): "
-                    f"{getattr(error, 'status_code', 'auth error')}. "
-                    "Not retrying until the next broker login."
+                    f"{getattr(error, 'status_code', 'auth error')}."
                 )
                 return
             self.logger.warning(
