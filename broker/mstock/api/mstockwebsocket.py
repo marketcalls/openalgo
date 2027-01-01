@@ -54,6 +54,16 @@ def _env_float(name: str, default: float) -> float:
     return value
 
 
+# mStock's binary feed counts seconds from 1980-01-01 00:00:00 IST
+# (315532800 - 19800) rather than the 1970-01-01 UTC Unix epoch.
+MSTOCK_EPOCH_OFFSET_SECONDS = 315513000
+
+
+def _to_unix_timestamp(raw_timestamp: int) -> int:
+    """Convert an mStock 1980-IST epoch timestamp to Unix seconds, keeping 0 as unset."""
+    return raw_timestamp + MSTOCK_EPOCH_OFFSET_SECONDS if raw_timestamp else 0
+
+
 # Reconnect and keepalive tuning. Defaults match the previous hardcoded values;
 # every one is overridable from .env so a deployment can tune without a patch.
 RECONNECT_MAX_ATTEMPTS = max(1, int(_env_float("MSTOCK_WS_MAX_RECONNECT_ATTEMPTS", 10)))
@@ -167,7 +177,7 @@ class MstockWebSocket:
                     "exchange_type": data[1],
                     "token": data[2:27].decode("utf-8").strip("\x00"),
                     "sequence_number": struct.unpack("<Q", data[27:35])[0],
-                    "exchange_timestamp": struct.unpack("<Q", data[35:43])[0],
+                    "exchange_timestamp": _to_unix_timestamp(struct.unpack("<Q", data[35:43])[0]),
                     "ltp": struct.unpack("<Q", data[43:51])[0] / 100.0,
                     "last_traded_qty": 0,
                     "avg_price": 0,
@@ -196,7 +206,7 @@ class MstockWebSocket:
                     "exchange_type": data[1],
                     "token": data[2:27].decode("utf-8").strip("\x00"),
                     "sequence_number": struct.unpack("<Q", data[27:35])[0],
-                    "exchange_timestamp": struct.unpack("<Q", data[35:43])[0],
+                    "exchange_timestamp": _to_unix_timestamp(struct.unpack("<Q", data[35:43])[0]),
                     "ltp": struct.unpack("<Q", data[43:51])[0] / 100.0,
                     "last_traded_qty": struct.unpack("<Q", data[51:59])[0],
                     "avg_price": struct.unpack("<Q", data[59:67])[0] / 100.0,
@@ -235,7 +245,7 @@ class MstockWebSocket:
                 "exchange_type": packet[1],
                 "token": packet[2:27].decode("utf-8").strip("\x00"),
                 "sequence_number": struct.unpack("<Q", packet[27:35])[0],
-                "exchange_timestamp": struct.unpack("<Q", packet[35:43])[0],
+                "exchange_timestamp": _to_unix_timestamp(struct.unpack("<Q", packet[35:43])[0]),
                 "ltp": struct.unpack("<Q", packet[43:51])[0] / 100.0,
                 "last_traded_qty": struct.unpack("<Q", packet[51:59])[0],
                 "avg_price": struct.unpack("<Q", packet[59:67])[0] / 100.0,
@@ -246,7 +256,9 @@ class MstockWebSocket:
                 "high": struct.unpack("<Q", packet[99:107])[0] / 100.0,
                 "low": struct.unpack("<Q", packet[107:115])[0] / 100.0,
                 "close": struct.unpack("<Q", packet[115:123])[0] / 100.0,
-                "last_traded_timestamp": struct.unpack("<Q", packet[123:131])[0],
+                "last_traded_timestamp": _to_unix_timestamp(
+                    struct.unpack("<Q", packet[123:131])[0]
+                ),
                 "oi": struct.unpack("<Q", packet[131:139])[0],
                 "oi_percent": struct.unpack("<Q", packet[139:147])[0] / 100.0,
                 "upper_circuit": struct.unpack("<Q", packet[347:355])[0] / 100.0,
