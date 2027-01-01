@@ -6,65 +6,66 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind
 each fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [3.0.0.1] - 2027-01-02
 
-### SerpApi for the agent's web search
+### Security Update
 
-- **SerpApi is a web search provider** in Agent settings, Web search. It finds
-  pages through Google. It does not read a page or answer a question.
-- **When several providers have a key**, SerpApi is asked after Tavily, Exa,
-  Firecrawl and TinyFish, unless you choose it as the search provider.
-- **Upgrade from 3.0.0.0:** there is nothing to set. Your provider and keys stay
-  as they are, and SerpApi is not used until you store a SerpApi key.
+6 commits since 3.0.0.0, including this release. The full notes are in
+[version-3.0.0.1-released.md](releases/version-3.0.0.1-released.md).
 
-## [Unreleased]
+### Security
 
-### Angel trade book
-
-- **The trade book shows the quantity of an Angel fill again.** It showed 0 for
-  every fill, so a strategy that checks its fill there read it as not filled.
-
-### Security: a replaced API key and an old login
-
-- **A replaced API key stops working in the live feed too.** On Docker and server
-  installs the live feed kept accepting the old key for up to 10 hours and left
-  its connections open (GHSA-99qw-p3w3-g75w). Your own programs on the live feed
-  need the new key after a change.
-- **Stops, strategies and Sandbox orders keep their prices** after a key change.
-  OpenAlgo's own connection signs in again with the new key, with the same short
-  pause as after a broker login.
-- **A login from before the daily 3 AM expiry no longer gets the API key.** A
-  copied old login cookie could still read it, directly or through a broker
-  login (GHSA-w68v-6xcm-mq57).
-- **Open pages reconnect by themselves** after a key change or a new broker
-  login. Reload `/charts` after a key change.
-
-Both were reported by Lukasz Mikula of Monethic.
-
-### Security: a visitor's own headers no longer decide their address
-
+- **A replaced API key stops working in the live feed too** (#3041). On Docker
+  and server installs the live feed kept accepting the old key for up to 10
+  hours and left its connections open (GHSA-99qw-p3w3-g75w). Stops, strategies
+  and Sandbox orders keep their prices: OpenAlgo's own connection signs in again
+  with the new key, with the same short pause as after a broker login.
+- **A login from before the daily 3 AM expiry no longer gets the API key**
+  (#3041). A copied old login cookie could still read it, directly or through a
+  broker login (GHSA-w68v-6xcm-mq57).
 - **On server installs, a visitor can no longer pass the IP ban list or the
-  webhook IP allowlist with a header of their own.** It could name any address,
-  and the login records showed that one (GHSA-c33p-3pm9-m7pm, reported by Vivek
-  Vardhan). The limits that stay are in
-  [IP Security](design/23-ip-security/README.md).
-- **Cloudflare keeps working without a new setting**, and so does a tunnel that
-  runs on the same machine as nginx.
-- **Check your server if something else stands in front of nginx**, such as a
-  load balancer or a tunnel in its own container: name it in nginx, or every
-  visitor is seen as that one address. See
-  [IP Security](design/23-ip-security/README.md).
+  webhook IP allowlist with a header of their own** (#3040). It could name any
+  address, and the login records showed that one (GHSA-c33p-3pm9-m7pm). The
+  limits that stay are in [IP Security](design/23-ip-security/README.md).
+
+### Action needed
+
+- **Your own programs on the live feed need the new key** after you replace your
+  API key. Open pages reconnect by themselves; reload `/charts`.
+- **Check your server if something other than Cloudflare stands in front of
+  nginx**, such as a load balancer or a tunnel in its own container: name it in
+  nginx, or every visitor is seen as that one address. A tunnel on the same
+  machine as nginx needs nothing.
 - **If you set up your own reverse proxy**, it must send `X-Real-IP` itself, as
   the nginx configuration of the install scripts does.
+- There are no migrations and no new settings.
 
-### Fyers live prices beside an index
+### Brokers
 
-- **A symbol subscribed together with an index gets its live prices on Fyers.**
-  When an index and other symbols were subscribed at the same moment, such as
-  NIFTY with its options, some of the others could stay without any live price
-  while OpenAlgo reported the subscription as successful. They now get their
-  first price and every change after it.
-- The live price of an index is unchanged.
+- **Fyers:** a symbol subscribed together with an index gets its live prices
+  (#2932). Some could stay without any while OpenAlgo reported success. The live
+  price of an index is unchanged.
+- **Angel One:** the trade book shows the quantity of a fill again (#3044). It
+  showed 0 for every fill.
+
+### Agent
+
+- **SerpApi is a web search provider** in Agent settings, Web search (#3029). It
+  finds pages through Google and does not read a page or answer a question. It is
+  asked after Tavily, Exa, Firecrawl and TinyFish unless you choose it, and not
+  used until you store a SerpApi key.
+
+### Dependencies
+
+- No dependencies changed.
+
+### Contributors
+
+- **@marketcalls**, **@rahuldhangar** (#2932), **@ilyazub** (#3029) and
+  **@Shreyasss91** (#3044). **@Sadhanandhann** and **@patelharsh9044** found the
+  Fyers fault first (#2274, #2357).
+- **@0xluk3** (Lukasz Mikula of Monethic) and **@VivekVardhanArrabelli** (Vivek
+  Vardhan) reported the security issues.
 
 ## [3.0.0.0] - 2027-01-01
 
