@@ -37,6 +37,7 @@ class IiflWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.running = False
         self.lock = threading.Lock()
         self._reconnect_thread_active = False  # Guard against duplicate reconnect threads
+        self._reconnect_thread: threading.Thread | None = None
 
         # Log the ZMQ port being used
         self.logger.info(f"Iifl adapter initialized with ZMQ port: {self.zmq_port}")
@@ -186,13 +187,28 @@ class IiflWebSocketAdapter(BaseBrokerWebSocketAdapter):
             self.logger.info(f"Using fallback user ID: {fallback_user_id}")
             return fallback_user_id
 
+    def _spawn_reconnect_thread(self) -> None:
+        """Start at most one reconnect thread, joining any prior one first."""
+        with self.lock:
+            if not self.running or self._reconnect_thread_active:
+                return
+            previous = self._reconnect_thread
+        if previous is not None and previous.is_alive() and previous is not threading.current_thread():
+            previous.join(timeout=5)
+        with self.lock:
+            if not self.running or self._reconnect_thread_active:
+                return
+            thread = threading.Thread(target=self._connect_with_retry, daemon=True)
+            self._reconnect_thread = thread
+            thread.start()
+
     def connect(self) -> None:
         """Establish connection to Iifl XTS WebSocket"""
         if not self.ws_client:
             self.logger.error("WebSocket client not initialized. Call initialize() first.")
             return
 
-        threading.Thread(target=self._connect_with_retry, daemon=True).start()
+        self._spawn_reconnect_thread()
 
     def _connect_with_retry(self) -> None:
         """Connect to Iifl XTS WebSocket with retry logic"""
@@ -274,6 +290,15 @@ class IiflWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
         # Set connected flag to False
         self.connected = False
+
+        reconnect_thread = self._reconnect_thread
+        self._reconnect_thread = None
+        if (
+            reconnect_thread is not None
+            and reconnect_thread.is_alive()
+            and reconnect_thread is not threading.current_thread()
+        ):
+            reconnect_thread.join(timeout=5)
         self.logger.info("Set connected flag to False")
 
         # Clean up ZeroMQ resources
@@ -525,15 +550,17 @@ class IiflWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
     def _resubscribe_all(self):
         """Resubscribe to all stored subscriptions"""
+        # Snapshot under the lock so broker subscribe calls never run while holding it.
         with self.lock:
-            for correlation_id, sub in self.subscriptions.items():
-                try:
-                    self.ws_client.subscribe(correlation_id, sub["mode"], sub["instruments"])
-                    self.logger.info(f"Resubscribed to {sub['symbol']}.{sub['exchange']}")
-                except Exception as e:
-                    self.logger.error(
-                        f"Error resubscribing to {sub['symbol']}.{sub['exchange']}: {e}"
-                    )
+            pending = [(cid, dict(sub)) for cid, sub in self.subscriptions.items()]
+        for correlation_id, sub in pending:
+            try:
+                self.ws_client.subscribe(correlation_id, sub["mode"], sub["instruments"])
+                self.logger.info(f"Resubscribed to {sub['symbol']}.{sub['exchange']}")
+            except Exception as e:
+                self.logger.error(
+                    f"Error resubscribing to {sub['symbol']}.{sub['exchange']}: {e}"
+                )
 
     def _on_error(self, wsapp, error) -> None:
         """Callback for WebSocket errors"""
@@ -545,8 +572,7 @@ class IiflWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.connected = False
 
         # Attempt to reconnect if we're still running
-        if self.running:
-            threading.Thread(target=self._connect_with_retry, daemon=True).start()
+        self._spawn_reconnect_thread()
 
     def _on_message(self, wsapp, message) -> None:
         """Callback for text messages from the WebSocket"""
