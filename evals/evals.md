@@ -859,7 +859,6 @@ Known failures on main (each with its file and line in `evals/thresholds/login.j
 | `rollover-stale-cookie-spares-a-fresher-device` | between midnight and the rollover a stale cookie revokes a fresh device's broker token |
 | `sessions-capped-at-five` | a device dropped from Active Sessions stays signed in |
 | `old-password-refused-after-change` | the 30-second password hash cache survives a change |
-| `rotated-key-refused-by-feed-proxy` | the proxy is never told a key changed (#765) |
 | `wrong-api-key-flood-is-bounded` | each wrong key costs an Argon2 check per stored key, with no ban by default |
 | `session-rollover` | /api/ calls after the rollover use the dead token, then answer "Invalid openalgo apikey" (#707, #1858) |
 | `credential-schema` | Shoonya, TradeSmart and Zebu keys are not checked at entry (#173) |
@@ -926,7 +925,7 @@ file names the function that checks it (`"run": "evals.cache.<module>:<function>
 
 Events that publish nothing over ZeroMQ: analyzer mode, order mode, password
 change and a second device (no other process holds what they change, so
-this is right), and API key rotation (a bug: the proxy keeps the old key).
+this is right).
 
 ### Cases
 
