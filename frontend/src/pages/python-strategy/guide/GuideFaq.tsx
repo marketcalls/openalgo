@@ -461,10 +461,9 @@ export function GuideFaq({ className }: { className?: string }) {
               <Info className="h-4 w-4" />
               <AlertTitle>TA-Lib Installation Note</AlertTitle>
               <AlertDescription>
-                TA-Lib requires the underlying C library to be installed first. On Mac:{' '}
-                <code>brew install ta-lib</code>
-                {' | '}
-                On Ubuntu: <code>sudo apt-get install libta-lib-dev</code>
+                Add <code>TA-Lib</code> like any other library. You do not need to install the C
+                library first: the Python package already includes it on 64-bit Windows, macOS and
+                Linux.
               </AlertDescription>
             </Alert>
           </AccordionContent>
