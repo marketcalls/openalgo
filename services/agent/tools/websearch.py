@@ -609,7 +609,10 @@ def host_matches(url: str, domain: str) -> bool:
 def _is_google_redirect(url: str) -> bool:
     """Whether a URL is Google's ``/goto`` link, which hides the page behind it."""
     try:
-        return host_matches(url, "google.com") and urlsplit(url.strip()).path == "/goto"
+        return (
+            host_matches(url, "google.com")
+            and urlsplit(url.strip()).path.rstrip("/").lower() == "/goto"
+        )
     except ValueError:
         return False
 
@@ -719,6 +722,15 @@ def check_fetch_url(
         return FetchUrlCheck(False, reason=f"That address is not fetched because {blocked}.")
 
     clean = parts._replace(fragment="").geturl()
+    if _is_google_redirect(clean):
+        return FetchUrlCheck(
+            False,
+            reason=(
+                "That is a Google redirect, which does not open as the page itself. Use the "
+                "result's snippet and the site its title may name, fetch another result, or ask "
+                "the operator for the page's own address."
+            ),
+        )
 
     haystack = operator_message.lower()
     bare = clean.split("://", 1)[1].lower().rstrip("/")
@@ -738,15 +750,6 @@ def check_fetch_url(
 
     returned = seen_urls.get(url_key(clean))
     if returned is not None:
-        if _is_google_redirect(returned):
-            return FetchUrlCheck(
-                False,
-                reason=(
-                    "That result is a Google redirect, which does not open as the page itself. "
-                    "Use its snippet and the site named in its title, fetch another result, or "
-                    "ask the operator for the page's own address."
-                ),
-            )
         return FetchUrlCheck(True, url=returned, source="search")
 
     for domain in preferred_sources:

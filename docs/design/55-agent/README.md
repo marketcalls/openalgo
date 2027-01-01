@@ -2769,9 +2769,10 @@ key field and is the default, so search works out of the box with nothing
 configured and nothing leaving the machine to a paid API.
 
 Some SearchApi results carry a Google redirect (`google.com/goto`) instead of the
-page's address. The title then names the site, `web_fetch` refuses the link
-without spending a call, and a preferred-source search skips it because the
-address is not on that source.
+page's address. The title then names the site, when SearchApi gives one.
+`web_fetch` refuses the link without spending a call, even when the operator
+pasted it, and a preferred-source search skips it because the address is not on
+that source.
 
 `web_research` is not the same kind of tool as `web_search`. It returns a
 synthesised answer with citations rather than a list of links, so it is a

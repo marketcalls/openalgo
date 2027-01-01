@@ -336,6 +336,7 @@ jobs:
             test/test_agent_viz_tool_arguments.py \
             test/test_agent_voice.py \
             test/test_agent_webfetch.py \
+            test/test_agent_websearch_searchapi.py \
             test/test_agent_websearch_settings.py \
             test/test_agent_websearch_transport.py \
             test/test_alerts_api.py \
@@ -818,6 +819,7 @@ jobs:
           test/test_agent_viz_tool_arguments.py
           test/test_agent_voice.py
           test/test_agent_webfetch.py
+          test/test_agent_websearch_searchapi.py
           test/test_agent_websearch_settings.py
           test/test_agent_websearch_transport.py
           test/test_alerts_api.py

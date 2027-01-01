@@ -14,8 +14,8 @@ each fix, live in [docs/releases](releases/).
   pages through Google. It does not read a page or answer a question.
 - **When several providers have a key**, SearchApi is asked last, after SerpApi,
   unless you choose it as the search provider.
-- **Some results are Google redirect links.** Their title names the site, and
-  `web_fetch` cannot open them.
+- **Some results are Google redirect links.** Their title names the site, when
+  SearchApi gives one, and `web_fetch` cannot open them.
 - **Upgrade from 3.0.0.0:** there is nothing to set. Your provider and keys stay
   as they are, and SearchApi is not used until you store a SearchApi key.
 
