@@ -52,7 +52,8 @@ def test_ltp_commodity_precision_two(mapper):
 
 
 def test_index_feed_without_scale_fields_stays_at_hundred(mapper):
-    # The index feed carries no multiplier or precision; it was /100 before.
+    # An index tick without multiplier or precision (a first answer cut short
+    # before them) keeps the defaults, so it stays at /100.
     data = {"type": "if", "symbol": "NSE:NIFTY50-INDEX", "ltp": 2512345, "open_price": 2500000}
     quote = mapper.map_to_openalgo_quote(data)
     assert quote["ltp"] == 25123.45

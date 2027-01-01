@@ -57,6 +57,15 @@ Both were reported by Lukasz Mikula of Monethic.
 - **If you set up your own reverse proxy**, it must send `X-Real-IP` itself, as
   the nginx configuration of the install scripts does.
 
+### Fyers live prices beside an index
+
+- **A symbol subscribed together with an index gets its live prices on Fyers.**
+  When an index and other symbols were subscribed at the same moment, such as
+  NIFTY with its options, some of the others could stay without any live price
+  while OpenAlgo reported the subscription as successful. They now get their
+  first price and every change after it.
+- The live price of an index is unchanged.
+
 ## [3.0.0.0] - 2027-01-01
 
 ### Strategy Books, Chat Apps and Engines Release

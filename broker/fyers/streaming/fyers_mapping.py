@@ -31,7 +31,8 @@ class FyersDataMapper:
         precision is per instrument: 2 for equity, F&O and commodity, 4 for
         currency (USDINR ticks in 0.0025), so a fixed /100 left CDS/BCD prices
         100x too large (USDINR 9574.25 on the socket vs 95.7425 from REST).
-        The index feed carries neither field, so the defaults keep it at /100.
+        A tick that lacks them (an index first answer cut short before them)
+        keeps the defaults, so it stays at /100.
         """
         precision = fyers_data.get("precision", 2)
         multiplier = fyers_data.get("multiplier", 1)
