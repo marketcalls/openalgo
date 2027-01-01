@@ -16,7 +16,7 @@ This is the first release after 3.0.0.0, with 6 commits since that release, excl
 **Security**
 
 - **A replaced API key stops working in the live feed too (#3041)**: on Docker and server installs the live feed kept accepting the old key for up to 10 hours and left its connections open (GHSA-99qw-p3w3-g75w). They are now closed at once. Stops, strategies and Sandbox orders keep their prices: OpenAlgo's own connection signs in again with the new key, with the same short pause as after a broker login.
-- **A login from before the daily 3 AM expiry no longer gets the API key (#3041)**: a copied old login cookie could still read it, directly or through a broker login (GHSA-w68v-6xcm-mq57).
+- **A login from before the daily 3 AM IST expiry no longer gets the API key (#3041)**: a copied old login cookie could still read it, directly or through a broker login (GHSA-w68v-6xcm-mq57).
 - **A visitor can no longer pass as another address (#3040)**: on server installs a header sent by the visitor could get past the IP ban list and the webhook IP allowlist, and the login records showed the address it named (GHSA-c33p-3pm9-m7pm). Cloudflare keeps working without a new setting, and so does a tunnel on the same machine as nginx. The limits that stay are in [IP Security](../design/23-ip-security/README.md).
 
 **Brokers and agent**

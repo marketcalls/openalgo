@@ -20,7 +20,7 @@ each fix, live in [docs/releases](releases/).
   hours and left its connections open (GHSA-99qw-p3w3-g75w). Stops, strategies
   and Sandbox orders keep their prices: OpenAlgo's own connection signs in again
   with the new key, with the same short pause as after a broker login.
-- **A login from before the daily 3 AM expiry no longer gets the API key**
+- **A login from before the daily 3 AM IST expiry no longer gets the API key**
   (#3041). A copied old login cookie could still read it, directly or through a
   broker login (GHSA-w68v-6xcm-mq57).
 - **On server installs, a visitor can no longer pass the IP ban list or the
