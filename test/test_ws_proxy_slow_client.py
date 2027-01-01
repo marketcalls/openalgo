@@ -174,3 +174,50 @@ def test_cleanup_client_tolerates_missing_queue_registries() -> None:
         assert 1 not in proxy.clients
 
     asyncio.run(run())
+
+
+def test_unsubscribe_orders_clears_queued_order_updates() -> None:
+    """Unsubscribing from order updates must purge already-queued order frames."""
+
+    async def run() -> None:
+        proxy = _make_proxy()
+        ws = _FastWebSocket()
+        proxy.clients[1] = ws
+        proxy.user_mapping = {1: "u1"}
+        proxy.order_subscribers = {"u1": {1}}
+        order_q: asyncio.Queue[str] = asyncio.Queue(maxsize=4)
+        proxy._client_order_queues[1] = order_q
+        order_q.put_nowait(json.dumps({"type": "order_update", "id": 1}))
+
+        await proxy.unsubscribe_orders_client(1, {"request_id": "r1"})
+
+        assert order_q.empty()
+        assert "u1" not in proxy.order_subscribers
+
+    asyncio.run(run())
+
+
+def test_drop_unallowed_subscriptions_clears_queued_frames() -> None:
+    """Narrowing device scopes must purge queued market and order frames."""
+
+    async def run() -> None:
+        proxy = _make_proxy()
+        proxy.user_mapping = {1: "u1"}
+        proxy.broker_adapters = {}
+        proxy.subscriptions = {1: {("SBIN", "NSE", 1)}}
+        proxy.order_subscribers = {"u1": {1}}
+        market_q: asyncio.Queue[str] = asyncio.Queue(maxsize=4)
+        order_q: asyncio.Queue[str] = asyncio.Queue(maxsize=4)
+        proxy._client_send_queues[1] = market_q
+        proxy._client_order_queues[1] = order_q
+        market_q.put_nowait(json.dumps({"type": "market_data", "seq": 1}))
+        order_q.put_nowait(json.dumps({"type": "order_update", "id": 1}))
+
+        with patch.object(proxy, "_purge_client_subscription_ownership", return_value=None):
+            dropped = await proxy._drop_unallowed_subscriptions(1, frozenset())
+
+        assert dropped == ["read:market", "read:account"]
+        assert market_q.empty()
+        assert order_q.empty()
+
+    asyncio.run(run())

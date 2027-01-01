@@ -731,7 +731,6 @@ class WebSocketProxy:
             self.order_subscribers[user_id].discard(client_id)
             if not self.order_subscribers[user_id]:
                 del self.order_subscribers[user_id]
-
         has_other_live_client = bool(
             user_id
             and any(
@@ -1449,12 +1448,14 @@ class WebSocketProxy:
                 # the shared adapter reclaims it at last-client teardown.
                 self._purge_client_subscription_ownership(client_id)
                 self.subscriptions[client_id] = set()
+            self._clear_client_queue("_client_send_queues", client_id)
             dropped.append(READ_MARKET)
         order_subscribers = self.order_subscribers.get(user_id)
         if READ_ACCOUNT not in scopes and order_subscribers and client_id in order_subscribers:
             order_subscribers.discard(client_id)
             if not order_subscribers:
                 self.order_subscribers.pop(user_id, None)
+            self._clear_client_queue("_client_order_queues", client_id)
             dropped.append(READ_ACCOUNT)
         if dropped:
             logger.info(
@@ -2164,6 +2165,7 @@ class WebSocketProxy:
             self.order_subscribers[user_id].discard(client_id)
             if not self.order_subscribers[user_id]:
                 del self.order_subscribers[user_id]
+        self._clear_client_queue("_client_order_queues", client_id)
 
         response = {
             "type": "unsubscribe_orders",
@@ -2223,6 +2225,17 @@ class WebSocketProxy:
             logger.info(f"Connection closed while sending message to client {client_id}")
         except Exception as e:
             logger.exception(f"Unexpected error sending message to client {client_id}: {e}")
+
+    def _clear_client_queue(self, queue_map_name: str, client_id: int) -> None:
+        """Drain buffered frames for a client after its subscription is removed."""
+        queue = getattr(self, queue_map_name, {}).get(client_id)
+        if queue is None:
+            return
+        while True:
+            try:
+                queue.get_nowait()
+            except aio.QueueEmpty:
+                break
 
     async def _close_slow_client(self, client_id: int, websocket) -> None:
         """Close a client whose dedicated order update queue overflowed."""
@@ -2457,6 +2470,8 @@ class WebSocketProxy:
         for client_id in list(client_ids):
             if client_id in self.clients:
                 self._enqueue_client_message(client_id, message, priority=True)
+        # Yield so sender tasks can drain even when ZeroMQ returns completed Futures.
+        await aio.sleep(0)
 
     def _is_auth_error_exception(self, error_message: str) -> bool:
         """
@@ -2723,6 +2738,9 @@ class WebSocketProxy:
 
                 # METRICS: Track message count for health monitoring
                 self._messages_processed += 1
+
+                # Yield so sender tasks can drain even when ZeroMQ returns completed Futures.
+                await aio.sleep(0)
 
             except Exception as e:
                 logger.exception(f"Error in ZeroMQ listener: {e}")
