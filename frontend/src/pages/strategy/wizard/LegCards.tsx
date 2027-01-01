@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import {
   ATM_OFFSETS,
+  type PremiumComparison,
   batchQuantityLabelFor,
   defaultQtyMode,
   derivativeExchangeFor,
@@ -227,6 +228,10 @@ export function LegCard({
                 strike_mode: strikeMode,
                 atm_offset: strikeMode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
                 strike: strikeMode === 'strike' ? (leg.strike ?? null) : null,
+                straddle_premium_percent:
+                  strikeMode === 'straddle_premium' ? (leg.straddle_premium_percent ?? 50) : null,
+                premium_comparison:
+                  strikeMode === 'straddle_premium' ? (leg.premium_comparison ?? 'closest') : null,
               })
             }}
             className={SELECT_CLASS}
@@ -321,25 +326,27 @@ export function LegCard({
             </Field>
 
             <Field label="Strike mode" className="col-span-2 @[47.5rem]:col-span-1">
-              <div className={SEG_GROUP}>
-                {(['atm', 'strike'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      onChange({
-                        ...leg,
-                        strike_mode: mode,
-                        atm_offset: mode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
-                        strike: mode === 'strike' ? (leg.strike ?? null) : null,
-                      })
-                    }
-                    className={segItem(leg.strike_mode === mode, 'px-1 text-xs')}
-                  >
-                    {mode === 'atm' ? 'ATM-relative' : 'Direct strike'}
-                  </button>
-                ))}
-              </div>
+              <select
+                value={leg.strike_mode ?? 'atm'}
+                onChange={(event) => {
+                  const mode = event.target.value as 'atm' | 'straddle_premium' | 'strike'
+                  onChange({
+                    ...leg,
+                    strike_mode: mode,
+                    atm_offset: mode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
+                    straddle_premium_percent:
+                      mode === 'straddle_premium' ? (leg.straddle_premium_percent ?? 50) : null,
+                    premium_comparison:
+                      mode === 'straddle_premium' ? (leg.premium_comparison ?? 'closest') : null,
+                    strike: mode === 'strike' ? (leg.strike ?? null) : null,
+                  })
+                }}
+                className={SELECT_CLASS}
+              >
+                <option value="atm">ATM-relative</option>
+                <option value="straddle_premium">Straddle premium</option>
+                <option value="strike">Direct strike</option>
+              </select>
             </Field>
 
             {leg.strike_mode === 'atm' ? (
@@ -356,6 +363,33 @@ export function LegCard({
                   ))}
                 </select>
               </Field>
+            ) : leg.strike_mode === 'straddle_premium' ? (
+              <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+                <select
+                  value={leg.premium_comparison ?? 'closest'}
+                  onChange={(event) =>
+                    update('premium_comparison', event.target.value as PremiumComparison)
+                  }
+                  className={SELECT_CLASS}
+                >
+                  <option value="closest">Close to</option>
+                  <option value="higher">Higher than</option>
+                  <option value="lower">Lower than</option>
+                </select>
+                <Input
+                  type="number"
+                  min={0.01}
+                  step={1}
+                  value={leg.straddle_premium_percent ?? ''}
+                  onChange={(event) =>
+                    update(
+                      'straddle_premium_percent',
+                      event.target.value === '' ? null : Number(event.target.value)
+                    )
+                  }
+                  className="h-9 font-mono"
+                />
+              </div>
             ) : (
               <Field label="Strike value" className="col-span-2 @xl:col-span-1">
                 <div className="flex flex-wrap gap-2">
