@@ -89,6 +89,7 @@ smart_order_queue = queue.Queue()  # For placesmartorder (1/sec)
 
 # Order processor state
 order_processor_running = False
+_order_processor_thread: threading.Thread | None = None
 order_processor_lock = threading.Lock()
 
 # Rate limiting state for regular orders
@@ -225,13 +226,18 @@ def process_orders():
 
 def ensure_order_processor():
     """Ensure order processor is running"""
-    global order_processor_running
+    global order_processor_running, _order_processor_thread
 
     with order_processor_lock:
-        if not order_processor_running:
+        # Check thread liveness as well as the flag so a crashed processor restarts.
+        if (
+            not order_processor_running
+            or _order_processor_thread is None
+            or not _order_processor_thread.is_alive()
+        ):
             order_processor_running = True
-            thread = threading.Thread(target=process_orders, daemon=True)
-            thread.start()
+            _order_processor_thread = threading.Thread(target=process_orders, daemon=True)
+            _order_processor_thread.start()
 
 
 def queue_order(endpoint, payload):
