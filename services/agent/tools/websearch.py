@@ -2176,6 +2176,7 @@ def _perplexity_research(question: str, model: str, api_key: str) -> ProviderOut
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
+                "X-Pplx-Integration": "openalgo",
             },
             timeout=RESEARCH_TIMEOUT_SECONDS,
         )
