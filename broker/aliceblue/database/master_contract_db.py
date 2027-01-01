@@ -419,19 +419,27 @@ def process_aliceblue_bfo_csv(path):
     df = pd.read_csv(file_path)
 
     # Convert 'Expiry Date' column to datetime format
-    df["Expiry Date"] = pd.to_datetime(df["Expiry Date"])
+    df["Expiry Date"] = pd.to_datetime(df["Expiry Date"], errors="coerce")
+
+    def format_bfo_symbol(row):
+        if pd.notna(row["Expiry Date"]):
+            date_str = row["Expiry Date"].strftime("%d%b%y").upper()
+        else:
+            date_str = "NOEXP"
+
+        opt_type = row["Option Type"]
+        if opt_type == "XX":
+            return f"{row['Symbol']}{date_str}FUT"
+
+        strike_val = row["Strike Price"]
+        strike_str = int(strike_val) if float(strike_val).is_integer() else float(strike_val)
+        return f"{row['Symbol']}{date_str}{strike_str}{opt_type}"
 
     df.loc[df["Instrument Type"] == "SF", "Option Type"] = "XX"
     df.loc[df["Instrument Type"] == "IF", "Option Type"] = "XX"
 
-    # Apply the function to rows where 'Option Type' is 'XX'
-    df.loc[df["Option Type"] == "XX", "symbol"] = df["Formatted Ins Name"].str.replace(" ", "")
-
-    # Apply the function to rows where 'Option Type' is 'CE'
-    df.loc[df["Option Type"] == "CE", "symbol"] = df["Formatted Ins Name"].str.replace(" ", "")
-
-    # Apply the function to rows where 'Option Type' is 'PE'
-    df.loc[df["Option Type"] == "PE", "symbol"] = df["Formatted Ins Name"].str.replace(" ", "")
+    mask = df["Option Type"].isin(["XX", "CE", "PE"])
+    df.loc[mask, "symbol"] = df.loc[mask].apply(format_bfo_symbol, axis=1)
 
     # Create token_df with the relevant columns
     token_df = df[["symbol"]].copy()
