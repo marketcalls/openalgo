@@ -250,7 +250,12 @@ class MstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
         token = token_info["token"]
         brexchange = token_info["brexchange"]
-        exchange_type = MstockExchangeMapper.get_exchange_type(brexchange)
+        exchange_type = MstockExchangeMapper.get_exchange_type(exchange)
+        if exchange_type is None:
+            return self._create_error_response(
+                "UNSUPPORTED_EXCHANGE",
+                f"Exchange {exchange} is not supported for mStock streaming",
+            )
         correlation_id = f"{symbol}_{exchange}_{mode}"
 
         needs_ws_subscribe = False
