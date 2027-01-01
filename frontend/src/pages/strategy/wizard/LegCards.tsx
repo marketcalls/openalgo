@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import {
   ATM_OFFSETS,
+  ATM_PERCENT_VALUES,
   batchQuantityLabelFor,
   defaultQtyMode,
   derivativeExchangeFor,
@@ -227,6 +228,7 @@ export function LegCard({
                 strike_mode: strikeMode,
                 atm_offset: strikeMode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
                 strike: strikeMode === 'strike' ? (leg.strike ?? null) : null,
+                atm_percent: strikeMode === 'atm_percent' ? (leg.atm_percent ?? 0.5) : null,
               })
             }}
             className={SELECT_CLASS}
@@ -321,25 +323,24 @@ export function LegCard({
             </Field>
 
             <Field label="Strike mode" className="col-span-2 @[47.5rem]:col-span-1">
-              <div className={SEG_GROUP}>
-                {(['atm', 'strike'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      onChange({
-                        ...leg,
-                        strike_mode: mode,
-                        atm_offset: mode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
-                        strike: mode === 'strike' ? (leg.strike ?? null) : null,
-                      })
-                    }
-                    className={segItem(leg.strike_mode === mode, 'px-1 text-xs')}
-                  >
-                    {mode === 'atm' ? 'ATM-relative' : 'Direct strike'}
-                  </button>
-                ))}
-              </div>
+              <select
+                value={leg.strike_mode ?? 'atm'}
+                onChange={(event) => {
+                  const mode = event.target.value as 'atm' | 'atm_percent' | 'strike'
+                  onChange({
+                    ...leg,
+                    strike_mode: mode,
+                    atm_offset: mode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
+                    atm_percent: mode === 'atm_percent' ? (leg.atm_percent ?? 0.5) : null,
+                    strike: mode === 'strike' ? (leg.strike ?? null) : null,
+                  })
+                }}
+                className={SELECT_CLASS}
+              >
+                <option value="atm">ATM-relative</option>
+                <option value="atm_percent">ATM %</option>
+                <option value="strike">Direct strike</option>
+              </select>
             </Field>
 
             {leg.strike_mode === 'atm' ? (
@@ -356,6 +357,22 @@ export function LegCard({
                   ))}
                 </select>
               </Field>
+            ) : leg.strike_mode === 'atm_percent' ? (
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label className="text-xs uppercase">ATM +/- percentage</Label>
+                <select
+                  value={leg.atm_percent ?? 0.5}
+                  onChange={(event) => update('atm_percent', Number(event.target.value))}
+                  className={SELECT_CLASS}
+                >
+                  {ATM_PERCENT_VALUES.map((percent) => (
+                    <option key={percent} value={percent}>
+                      ATM{percent > 0 ? '+' : ''}
+                      {percent}%
+                    </option>
+                  ))}
+                </select>
+              </div>
             ) : (
               <Field label="Strike value" className="col-span-2 @xl:col-span-1">
                 <div className="flex flex-wrap gap-2">

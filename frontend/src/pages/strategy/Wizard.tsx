@@ -39,6 +39,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import {
+  ATM_PERCENT_VALUES,
   allowedProductsForLegs,
   convertLegKind,
   DIRECTION_ACCEPTS,
@@ -387,6 +388,13 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
         if (leg.strike == null || leg.strike <= 0) {
           return `Leg ${leg.id}: pick a strike, or switch the leg to ATM-relative`
         }
+      }
+      if (
+        leg.segment === 'options' &&
+        leg.strike_mode === 'atm_percent' &&
+        (leg.atm_percent == null || !ATM_PERCENT_VALUES.includes(leg.atm_percent))
+      ) {
+        return `Leg ${leg.id}: select an ATM percentage between -5% and +5% in 0.5% steps`
       }
       // Shares on cash, lots on a derivative. They are not the same number.
       const cap = maxBatchQuantityFor(leg.segment)

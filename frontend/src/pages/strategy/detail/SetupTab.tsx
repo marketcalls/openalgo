@@ -86,6 +86,8 @@ function batchInstrument(leg: Leg, strategy: Strategy): string {
 function batchStrikeText(leg: Leg): string {
   if (leg.segment !== 'options') return '--'
   if (leg.strike_mode === 'strike') return leg.strike != null ? `${leg.strike}` : '--'
+  if (leg.strike_mode === 'atm_percent')
+    return `ATM ${Number(leg.atm_percent ?? 0) >= 0 ? '+' : ''}${leg.atm_percent ?? '—'}%`
   return `ATM (${leg.atm_offset ?? 'ATM'})`
 }
 
