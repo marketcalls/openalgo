@@ -6,6 +6,15 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind
 each fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Cancel all and an unread order book
+
+- **Cancel all no longer reports success when the broker's order book could not
+  be read.** With an expired session, a broker error or a timeout, affected
+  brokers previously answered "Canceled 0 orders" while orders could still be
+  open. OpenAlgo now returns an error asking the trader to check the order book.
+
 ## [3.0.0.1] - 2027-01-02
 
 ### Security Update

@@ -1,13 +1,16 @@
 import copy
 import importlib
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
-from events import AnalyzerErrorEvent, AllOrdersCancelledEvent, OrderFailedEvent
+from events import AllOrdersCancelledEvent, AnalyzerErrorEvent, OrderFailedEvent
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
+from utils.httpx_client import watch_for_answers
 from utils.logging import get_logger
+from utils.order_outcome import failed_order_book_read
+from utils.position_read import broker_display_name
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -129,9 +132,10 @@ def cancel_all_orders_with_auth(
 
     try:
         # Use the dynamically imported module's function to cancel all orders
-        canceled_orders, failed_cancellations = broker_module.cancel_all_orders_api(
-            order_data, auth_token
-        )
+        with watch_for_answers() as answers:
+            canceled_orders, failed_cancellations = broker_module.cancel_all_orders_api(
+                order_data, auth_token
+            )
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
@@ -162,6 +166,32 @@ def cancel_all_orders_with_auth(
             error_message=str(e),
         ))
         return False, error_response, 500
+
+    # Most plugins answer a failed order book read with two empty lists, which
+    # is also what "no open orders" looks like. The broker's own answer tells
+    # them apart, so fail closed before reporting a successful no-op.
+    if (
+        not canceled_orders
+        and not failed_cancellations
+        and failed_order_book_read(answers, broker)
+    ):
+        logger.warning("Cancel all could not read order book from broker %s", broker)
+        message = (
+            f"OpenAlgo could not read your order book from {broker_display_name(broker)}, "
+            "so open orders may not have been cancelled. Check your orders and try again."
+        )
+        error_response = {"status": "error", "message": message}
+        bus.publish(
+            OrderFailedEvent(
+                mode="live",
+                api_type=API_TYPE,
+                request_data=order_request_data,
+                response_data=error_response,
+                api_key=original_data.get("apikey", ""),
+                error_message=message,
+            )
+        )
+        return False, error_response, 502
 
     # Prepare response data
     response_data = {

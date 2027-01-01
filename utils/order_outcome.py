@@ -250,6 +250,22 @@ def failed_position_read(answers: Sequence[BrokerAnswer], broker: str) -> bool:
     )
 
 
+def failed_order_book_read(answers: Sequence[BrokerAnswer], broker: str) -> bool:
+    """Whether a cancel-all call failed to read the broker's order book.
+
+    Cancel-all plugins commonly turn an unreadable order book into ``([], [])``,
+    which is indistinguishable from a successfully read empty book at the
+    service boundary. The most recent answer for each request is authoritative
+    because a plugin may retry a read. A successful empty list or empty success
+    envelope is accepted by ``_read(..., is_book=True)``; failed answers are
+    not. If no answer was recorded, this returns ``False``: a plugin that
+    bypasses the shared HTTP client remains fail-open, as it was before this
+    classifier existed.
+    """
+    latest = {answer.target: answer for answer in answers}
+    return any(_read(answer, is_book=True)[0] is not _Reading.OK for answer in latest.values())
+
+
 def _is_empty_book(answer: BrokerAnswer, broker: str) -> bool:
     try:
         payload = json.loads(answer.body)
