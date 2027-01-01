@@ -1638,8 +1638,6 @@ declined alerts; findings that assumed either were re-evaluated.
 - M-5's 90-day limit on Trading grants is new: a phone used daily must be
   approved again once a quarter (no authenticator code; session, fresh
   password and the tick). Keep it, change the period, or drop it?
-- Two pre-existing issues the review found are outside this feature and are
-  reported separately: `GET /auth/profile-data` returns the TOTP secret to any
-  signed-in session, and `utils/ip_helper.get_real_ip()` trusts
-  `CF-Connecting-IP` and `True-Client-IP` that the installers' nginx passes
-  through, which affects the existing IP bans (fixed since).
+- A pre-existing issue the review found is outside this feature and is reported
+  separately: `GET /auth/profile-data` returns the TOTP secret to any signed-in
+  session.
