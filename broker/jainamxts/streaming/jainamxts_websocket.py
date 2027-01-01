@@ -88,7 +88,8 @@ class JainamXTSWebSocketClient:
     def _setup_socketio(self):
         """Setup Socket.IO client with event handlers"""
         # Disable verbose Socket.IO logging (set to True for debugging)
-        self.sio = socketio.Client(logger=False, engineio_logger=False)
+        # Disable built-in reconnection so the adapter remains the sole retry owner.
+        self.sio = socketio.Client(logger=False, engineio_logger=False, reconnection=False)
 
         # Register event handlers
         self.sio.on("connect", self._on_connect)
