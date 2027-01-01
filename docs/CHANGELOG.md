@@ -8,6 +8,11 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Angel trade book
+
+- **The trade book shows the quantity of an Angel fill again.** It showed 0 for
+  every fill, so a strategy that checks its fill there read it as not filled.
+
 ### Security: a replaced API key and an old login
 
 - **A replaced API key stops working in the live feed too.** On Docker and server
