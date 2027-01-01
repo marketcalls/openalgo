@@ -960,6 +960,7 @@ WEBSEARCH_DUCKDUCKGO = "duckduckgo"
 WEBSEARCH_EXA = "exa"
 WEBSEARCH_FIRECRAWL = "firecrawl"
 WEBSEARCH_PERPLEXITY = "perplexity"
+WEBSEARCH_SEARCHAPI = "searchapi"
 WEBSEARCH_SERPAPI = "serpapi"
 WEBSEARCH_TAVILY = "tavily"
 WEBSEARCH_TINYFISH = "tinyfish"
@@ -1119,6 +1120,17 @@ WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
         description=(
             "Answers a question from current sources and cites them. It returns no links, so it "
             "answers web_research and leaves web_search to another provider."
+        ),
+    ),
+    WebSearchProviderSpec(
+        id=WEBSEARCH_SEARCHAPI,
+        label="SearchApi",
+        needs_key=True,
+        result_kind="links",
+        tool="web_search",
+        description=(
+            "Returns Google search results through an API. It answers web_search only. Some results "
+            "are Google redirect links, which name their site but cannot be opened by web_fetch."
         ),
     ),
     WebSearchProviderSpec(

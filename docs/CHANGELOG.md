@@ -8,6 +8,17 @@ each fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### SearchApi for the agent's web search
+
+- **SearchApi is a web search provider** in Agent settings, Web search. It finds
+  pages through Google. It does not read a page or answer a question.
+- **When several providers have a key**, SearchApi is asked last, after SerpApi,
+  unless you choose it as the search provider.
+- **Some results are Google redirect links.** Their title names the site, and
+  `web_fetch` cannot open them.
+- **Upgrade from 3.0.0.0:** there is nothing to set. Your provider and keys stay
+  as they are, and SearchApi is not used until you store a SearchApi key.
+
 ### SerpApi for the agent's web search
 
 - **SerpApi is a web search provider** in Agent settings, Web search. It finds

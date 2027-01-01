@@ -231,6 +231,7 @@ def test_the_providers_are_listed_by_name():
         "Exa",
         "Firecrawl",
         "Perplexity",
+        "SearchApi",
         "SerpApi",
         "Tavily",
         "TinyFish",

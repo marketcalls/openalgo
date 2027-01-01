@@ -2732,7 +2732,7 @@ browser against a running instance rather than asserted in a test:
 
 ## Web search
 
-Seven providers, configured in the same database-backed settings UI as the LLM
+Eight providers, configured in the same database-backed settings UI as the LLM
 providers. **No web search key ever goes in `.env`**, including Perplexity's.
 
 | provider | key | shape of result | tools |
@@ -2741,6 +2741,7 @@ providers. **No web search key ever goes in `.env`**, including Perplexity's.
 | Exa | required | links, the text of a page, and a synthesised answer with citations | `web_search`, `web_fetch`, `web_research` |
 | Firecrawl | required | links, and the text of a page | `web_search`, `web_fetch` |
 | Perplexity | required | a synthesised answer with citations | `web_research` |
+| SearchApi | required | links, from Google | `web_search` |
 | SerpApi | [required](https://serpapi.com/manage-api-key) | Google search results | `web_search` |
 | Tavily | required | links | `web_search` |
 | TinyFish | required | links, and the text of a page | `web_search`, `web_fetch` |
@@ -2749,7 +2750,7 @@ providers. **No web search key ever goes in `.env`**, including Perplexity's.
 One key serves every tool its provider offers. The settings page lists the
 providers by name. The search provider (`websearch_provider`) and the page
 provider (`webfetch_provider`) are chosen separately. The chosen provider is asked
-first, then the others that have a key: Tavily, Exa, Firecrawl, TinyFish, SerpApi
+first, then the others that have a key: Tavily, Exa, Firecrawl, TinyFish, SerpApi, SearchApi
 for links, Exa, Firecrawl, TinyFish for a page, and Perplexity, Exa for `web_research`.
 DuckDuckGo answers a link search when none of them did. A page is read from this
 server (`webfetch_direct`, on by default) after them, or alone when no key is
@@ -2766,6 +2767,11 @@ returned to the UI as a fingerprint and a boolean, and testable with the
 same cheapest-real-call pattern as a model. DuckDuckGo appears in the UI with no
 key field and is the default, so search works out of the box with nothing
 configured and nothing leaving the machine to a paid API.
+
+Some SearchApi results carry a Google redirect (`google.com/goto`) instead of the
+page's address. The title then names the site, `web_fetch` refuses the link
+without spending a call, and a preferred-source search skips it because the
+address is not on that source.
 
 `web_research` is not the same kind of tool as `web_search`. It returns a
 synthesised answer with citations rather than a list of links, so it is a
