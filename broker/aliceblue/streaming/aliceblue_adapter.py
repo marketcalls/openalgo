@@ -191,7 +191,6 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     return None
 
                 self.running = True
-                self.reconnect_attempts = 0
 
             # AliceBlue V2 WebSocket session flow:
             # STAGE 1: Invalidate any previous WebSocket session
@@ -898,6 +897,7 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 if status == "OK":
                     self.logger.info("WebSocket authentication successful")
                     self.connected = True
+                    self.reconnect_attempts = 0
                     self._auth_event.set()
                     # Resubscribe to any existing subscriptions after successful connection
                     self._resubscribe_after_auth()
@@ -912,6 +912,7 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 if data.get("k") == "OK":
                     self.logger.info("WebSocket authentication successful")
                     self.connected = True
+                    self.reconnect_attempts = 0
                     self._auth_event.set()
                 else:
                     self.logger.error(f"WebSocket authentication failed: {data}")
@@ -1026,7 +1027,11 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # Cancel any previously scheduled reconnect and wait for it to exit
         if self._reconnect_cancel:
             self._reconnect_cancel.set()
-        if self._reconnect_thread and self._reconnect_thread.is_alive():
+        if (
+            self._reconnect_thread
+            and self._reconnect_thread.is_alive()
+            and self._reconnect_thread is not threading.current_thread()
+        ):
             self._reconnect_thread.join(timeout=5)
 
         delay = min(self.reconnect_delay * (2**self.reconnect_attempts), self.max_reconnect_delay)
@@ -1056,10 +1061,14 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         self.logger.warning(
                             "Could not fetch fresh auth token on reconnect; using existing session_id"
                         )
-                success = self.connect()
-                if success:
+                result = self.connect()
+                if result is None:
                     # Resubscribe to all previous subscriptions
                     self._resubscribe_all()
+                elif not cancel.is_set():
+                    # Retry after a failed connect (including REST session errors)
+                    # instead of stopping the feed permanently.
+                    self._schedule_reconnect()
 
         t = threading.Thread(target=reconnect, daemon=True)
         self._reconnect_thread = t

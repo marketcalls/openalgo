@@ -206,3 +206,104 @@ def test_quote_omits_fields_the_feed_never_sent(adapter):
     assert data["volume"] == 469
     for key in ("open", "high", "low", "average_price"):
         assert key not in data
+
+
+# --- reconnect behaviour -------------------------------------------------------
+
+
+def _reconnect_adapter(max_attempts=3):
+    ad = AliceblueWebSocketAdapter.__new__(AliceblueWebSocketAdapter)
+    ad.logger = logging.getLogger("test_aliceblue_reconnect")
+    ad.lock = threading.Lock()
+    ad.running = False
+    ad.connected = False
+    ad.user_id = None
+    ad.session_id = "test-session"
+    ad.client_id = "12345"
+    ad.subscriptions = {}
+    ad.reconnect_delay = 0
+    ad.max_reconnect_delay = 0
+    ad.reconnect_attempts = 0
+    ad.max_reconnect_attempts = max_attempts
+    ad._reconnect_cancel = None
+    ad._reconnect_thread = None
+    ad._auth_event = threading.Event()
+    return ad
+
+
+def test_failed_reconnect_retries_instead_of_stopping():
+    ad = _reconnect_adapter(max_attempts=3)
+    calls = []
+    done = threading.Event()
+
+    def fake_connect():
+        calls.append(len(calls) + 1)
+        if len(calls) == 1:
+            return {"success": False, "error": "createWsSess failed"}
+        done.set()
+        return None
+
+    resubscribed = []
+    ad.connect = fake_connect
+    ad._resubscribe_all = lambda: resubscribed.append(True)
+
+    ad._schedule_reconnect()
+    assert done.wait(timeout=2.0)
+    ad._reconnect_thread.join(timeout=2.0)
+
+    assert calls == [1, 2]
+    assert len(resubscribed) == 1
+
+
+def test_repeated_reconnect_failures_stop_at_max_attempts():
+    ad = _reconnect_adapter(max_attempts=3)
+    calls = []
+    finished = threading.Event()
+
+    def fake_connect():
+        calls.append(len(calls) + 1)
+        if len(calls) >= 3:
+            finished.set()
+        return {"success": False, "error": "server down"}
+
+    resubscribed = []
+    ad.connect = fake_connect
+    ad._resubscribe_all = lambda: resubscribed.append(True)
+
+    ad._schedule_reconnect()
+    assert finished.wait(timeout=2.0)
+    ad._reconnect_thread.join(timeout=2.0)
+
+    assert calls == [1, 2, 3]
+    assert ad.reconnect_attempts == 3
+    assert resubscribed == []
+
+
+def test_connect_does_not_reset_reconnect_attempts_but_auth_ok_does(monkeypatch):
+    import broker.aliceblue.streaming.aliceblue_adapter as mod
+
+    ad = _reconnect_adapter(max_attempts=5)
+    ad.reconnect_attempts = 4
+
+    class _FakeResponse:
+        def json(self):
+            return {"status": "Ok"}
+
+    class _FakeClient:
+        def post(self, *args, **kwargs):
+            return _FakeResponse()
+
+    monkeypatch.setattr(mod, "get_httpx_client", lambda: _FakeClient())
+    ad._start_websocket = lambda: False
+
+    result = ad.connect()
+    assert result["success"] is False
+    assert ad.reconnect_attempts == 4
+
+    ad._resubscribe_after_auth = lambda: None
+    ad._handle_message(json.dumps({"t": "ck", "s": "OK"}))
+    assert ad.reconnect_attempts == 0
+
+    ad.reconnect_attempts = 3
+    ad._handle_message(json.dumps({"t": "cf", "k": "OK"}))
+    assert ad.reconnect_attempts == 0
