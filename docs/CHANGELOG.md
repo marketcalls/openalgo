@@ -6,6 +6,24 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Security: a visitor's own headers no longer decide their address
+
+- **On server installs, a visitor can no longer pass the IP ban list or the
+  webhook IP allowlist with a header of their own.** It could name any address,
+  and the login records showed that one (GHSA-c33p-3pm9-m7pm, reported by Vivek
+  Vardhan). The limits that stay are in
+  [IP Security](design/23-ip-security/README.md).
+- **Cloudflare keeps working without a new setting**, and so does a tunnel that
+  runs on the same machine as nginx.
+- **Check your server if something else stands in front of nginx**, such as a
+  load balancer or a tunnel in its own container: name it in nginx, or every
+  visitor is seen as that one address. See
+  [IP Security](design/23-ip-security/README.md).
+- **If you set up your own reverse proxy**, it must send `X-Real-IP` itself, as
+  the nginx configuration of the install scripts does.
+
 ## [3.0.0.0] - 2027-01-01
 
 ### Strategy Books, Chat Apps and Engines Release
