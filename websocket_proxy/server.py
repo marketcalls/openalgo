@@ -77,6 +77,7 @@ class WebSocketProxy:
         self._client_order_queues: dict[int, aio.Queue[str]] = {}
         self._client_send_events: dict[int, aio.Event] = {}
         self._client_send_tasks: dict[int, aio.Task[None]] = {}
+        self._closing_slow_clients: set[int] = set()
         self.subscriptions = {}  # Maps client_id to set of subscriptions
         self.broker_adapters = {}  # Maps user_id to broker adapter
         self.user_mapping = {}  # Maps client_id to user_id
@@ -664,10 +665,14 @@ class WebSocketProxy:
             client_id: Client ID to clean up
         """
         self.clients.pop(client_id, None)
-        self._client_send_queues.pop(client_id, None)
-        self._client_order_queues.pop(client_id, None)
-        self._client_send_events.pop(client_id, None)
-        sender_task = self._client_send_tasks.pop(client_id, None)
+        for queue_name in (
+            "_client_send_queues",
+            "_client_order_queues",
+            "_client_send_events",
+        ):
+            getattr(self, queue_name, {}).pop(client_id, None)
+        getattr(self, "_closing_slow_clients", set()).discard(client_id)
+        sender_task = getattr(self, "_client_send_tasks", {}).pop(client_id, None)
         if sender_task is not None:
             sender_task.cancel()
         invalidated_clients = getattr(self, "_invalidated_clients", None)
@@ -2251,7 +2256,12 @@ class WebSocketProxy:
                     f"Order update queue full for client {client_id}; closing connection"
                 )
                 websocket = self.clients.get(client_id)
-                if websocket is not None:
+                closing = getattr(self, "_closing_slow_clients", None)
+                if closing is None:
+                    closing = set()
+                    self._closing_slow_clients = closing
+                if websocket is not None and client_id not in closing:
+                    closing.add(client_id)
                     aio.create_task(self._close_slow_client(client_id, websocket))
                 return False
             if wake is not None:
