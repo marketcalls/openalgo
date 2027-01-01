@@ -139,6 +139,7 @@ jobs:
             test/test_requirements_parity.py \
             test/test_fyers_index_hsm_mapping.py \
             test/test_fyers_option_chain_expiry.py \
+            test/test_compositedge_reconnect_lock.py \
             test/test_qty_freeze_unknown_default.py \
             test/test_migrate_qty_freeze.py \
             test/test_migrate_muhurat_2026.py \
