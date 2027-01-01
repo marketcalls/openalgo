@@ -221,3 +221,43 @@ def test_drop_unallowed_subscriptions_clears_queued_frames() -> None:
         assert order_q.empty()
 
     asyncio.run(run())
+
+
+def test_drop_unallowed_subscriptions_purges_before_unsubscribe_await() -> None:
+    """Market queue must be purged before awaiting unsubscribe_client and when unsubscribed."""
+
+    async def run() -> None:
+        proxy = _make_proxy()
+        proxy.user_mapping = {1: "u1"}
+        proxy.broker_adapters = {"u1": object()}
+        proxy.subscriptions = {1: {("SBIN", "NSE", 1)}}
+        proxy.order_subscribers = {}
+        market_q: asyncio.Queue[str] = asyncio.Queue(maxsize=4)
+        order_q: asyncio.Queue[str] = asyncio.Queue(maxsize=4)
+        proxy._client_send_queues[1] = market_q
+        proxy._client_order_queues[1] = order_q
+        market_q.put_nowait(json.dumps({"type": "market_data", "seq": 1}))
+        order_q.put_nowait(json.dumps({"type": "order_update", "id": 1}))
+        queue_empty_during_unsubscribe: list[bool] = []
+
+        async def fake_unsubscribe(_cid: int, _data: dict[str, object]) -> None:
+            queue_empty_during_unsubscribe.append(market_q.empty())
+            # Simulate a late frame enqueued while awaiting unsubscribe_client.
+            market_q.put_nowait(json.dumps({"type": "market_data", "seq": 2}))
+            proxy.subscriptions[1] = set()
+
+        with patch.object(proxy, "unsubscribe_client", side_effect=fake_unsubscribe):
+            await proxy._drop_unallowed_subscriptions(1, frozenset())
+
+        assert queue_empty_during_unsubscribe == [True]
+        assert market_q.empty()
+        assert order_q.empty()
+
+        # Even with no active subscriptions, stale buffered frames must be cleared.
+        market_q.put_nowait(json.dumps({"type": "market_data", "seq": 3}))
+        order_q.put_nowait(json.dumps({"type": "order_update", "id": 2}))
+        await proxy._drop_unallowed_subscriptions(1, frozenset())
+        assert market_q.empty()
+        assert order_q.empty()
+
+    asyncio.run(run())

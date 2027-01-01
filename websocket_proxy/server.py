@@ -1438,6 +1438,8 @@ class WebSocketProxy:
         """Drop the socket's subscriptions its scopes no longer allow; return those scopes."""
         dropped = []
         user_id = self.user_mapping.get(client_id)
+        if READ_MARKET not in scopes:
+            self._clear_client_queue("_client_send_queues", client_id)
         if READ_MARKET not in scopes and self.subscriptions.get(client_id):
             if user_id in self.broker_adapters:
                 # Released through the broker as unsubscribe_all does, and
@@ -1448,14 +1450,16 @@ class WebSocketProxy:
                 # the shared adapter reclaims it at last-client teardown.
                 self._purge_client_subscription_ownership(client_id)
                 self.subscriptions[client_id] = set()
+            # Clear again in case zmq_listener enqueued during the await above.
             self._clear_client_queue("_client_send_queues", client_id)
             dropped.append(READ_MARKET)
+        if READ_ACCOUNT not in scopes:
+            self._clear_client_queue("_client_order_queues", client_id)
         order_subscribers = self.order_subscribers.get(user_id)
         if READ_ACCOUNT not in scopes and order_subscribers and client_id in order_subscribers:
             order_subscribers.discard(client_id)
             if not order_subscribers:
                 self.order_subscribers.pop(user_id, None)
-            self._clear_client_queue("_client_order_queues", client_id)
             dropped.append(READ_ACCOUNT)
         if dropped:
             logger.info(
