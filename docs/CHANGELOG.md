@@ -6,6 +6,17 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Fyers live prices beside an index
+
+- **A symbol subscribed together with an index gets its live prices on Fyers.**
+  When an index and other symbols were subscribed at the same moment, such as
+  NIFTY with its options, some of the others could stay without any live price
+  while OpenAlgo reported the subscription as successful. They now get their
+  first price and every change after it.
+- The live price of an index is unchanged.
+
 ## [3.0.0.0] - 2027-01-01
 
 ### Strategy Books, Chat Apps and Engines Release
@@ -1007,15 +1018,6 @@ by venugopalreddy22169-a11y (#2903).
   for the 366 days Fyers allows. The Standard plan still allows 50 market data
   requests a minute, so loading many symbols at once can still wait, and
   AmiBroker may give up before the wait ends.
-
-### Fyers live prices beside an index
-
-- **A symbol subscribed together with an index gets its live prices on Fyers.**
-  When an index and other symbols were subscribed at the same moment, such as
-  NIFTY with its options, some of the others could stay without any live price
-  while OpenAlgo reported the subscription as successful. They now get their
-  first price and every change after it.
-- The live price of an index is unchanged.
 
 ### Exa for the agent's web search
 
