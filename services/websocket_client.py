@@ -9,7 +9,8 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from queue import Queue
 from typing import Any
 
@@ -1229,6 +1230,38 @@ def get_websocket_client(
             if _pending_connects.get(api_key) is pending:
                 del _pending_connects[api_key]
         pending.done.set()
+
+
+@contextmanager
+def moving_to_new_key(replaced_key: str | None, new_key: str) -> Iterator[None]:
+    """Keep the client of a replaced API key across the change, which the body saves.
+
+    The proxy closes its connection, and it comes back as it does after a
+    broker login: the same client, with its callbacks and its subscriptions. A
+    new client would hold neither, so while the change is saved a caller with
+    either key gets this one.
+    """
+    with _client_lock:
+        client = _client_instances.get(replaced_key) if replaced_key else None
+        if client is None or new_key in _client_instances:
+            client = None
+        else:
+            _client_instances[new_key] = client
+    try:
+        yield
+    except BaseException:
+        if client is not None:
+            _forget_client(new_key, client)
+        raise
+    if client is not None and replaced_key:
+        client.api_key = new_key
+        _forget_client(replaced_key, client)
+
+
+def _forget_client(api_key: str, client: WebSocketClient) -> None:
+    with _client_lock:
+        if _client_instances.get(api_key) is client:
+            del _client_instances[api_key]
 
 
 def close_websocket_client(api_key: str) -> bool:

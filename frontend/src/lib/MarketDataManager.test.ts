@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MarketDataManager } from './MarketDataManager'
 
 interface Deferred<T> {
@@ -99,5 +99,107 @@ describe('MarketDataManager fallback sequencing', () => {
       data: { ltp: 200 },
       updateSource: 'websocket',
     })
+  })
+})
+
+describe('MarketDataManager reconnect', () => {
+  class FakeSocket {
+    static OPEN = 1
+    static CONNECTING = 0
+    static made: FakeSocket[] = []
+    readyState = 1
+    sent: string[] = []
+    onopen: (() => Promise<void>) | null = null
+    onclose: ((event: { code: number; wasClean: boolean }) => void) | null = null
+    onmessage: ((event: { data: string }) => void) | null = null
+    constructor() {
+      FakeSocket.made.push(this)
+    }
+    send(message: string) {
+      this.sent.push(message)
+    }
+    close() {}
+    accept() {
+      this.onmessage?.({ data: JSON.stringify({ type: 'auth', status: 'success' }) })
+    }
+    subscribed() {
+      const sent = this.sent.map((message) => JSON.parse(message))
+      return sent.filter((message) => message.action === 'subscribe')
+    }
+  }
+
+  let currentKey = ''
+
+  async function openSocket(): Promise<FakeSocket> {
+    await vi.waitFor(() => expect(FakeSocket.made.at(-1)?.onopen).toBeTruthy())
+    const socket = FakeSocket.made.at(-1) as FakeSocket
+    await socket.onopen?.()
+    return socket
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    FakeSocket.made = []
+    currentKey = 'old-key'
+    vi.stubGlobal('WebSocket', FakeSocket)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const answers: Record<string, object> = {
+          '/auth/csrf-token': { csrf_token: 'csrf' },
+          '/api/websocket/config': { status: 'success', websocket_url: 'ws://127.0.0.1:1' },
+          '/api/websocket/apikey': { status: 'success', api_key: currentKey },
+        }
+        return Promise.resolve(new Response(JSON.stringify(answers[String(input)])))
+      })
+    )
+  })
+
+  afterEach(() => {
+    MarketDataManager.resetInstance()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('signs in with the current key and its symbols after the feed ends a replaced one', async () => {
+    const manager = MarketDataManager.getInstance()
+    manager.subscribe('SBIN', 'NSE', 'LTP', () => {})
+    void manager.connect()
+    const first = await openSocket()
+    expect(JSON.parse(first.sent[0])).toMatchObject({ api_key: 'old-key' })
+    first.accept()
+    expect(first.subscribed()).toHaveLength(1)
+
+    currentKey = 'new-key'
+    first.onclose?.({ code: 1012, wasClean: true })
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const second = await openSocket()
+    expect(FakeSocket.made).toHaveLength(2)
+    expect(JSON.parse(second.sent[0])).toMatchObject({ api_key: 'new-key' })
+    second.accept()
+    expect(second.subscribed()).toEqual(first.subscribed())
+  })
+
+  it('stays closed when the page disconnected before the feed closed it', async () => {
+    const manager = MarketDataManager.getInstance()
+    void manager.connect()
+    const first = await openSocket()
+
+    manager.disconnect()
+    first.onclose?.({ code: 1012, wasClean: true })
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(FakeSocket.made).toHaveLength(1)
+  })
+
+  it('stays closed after an ordinary clean close', async () => {
+    void MarketDataManager.getInstance().connect()
+    const first = await openSocket()
+
+    first.onclose?.({ code: 1000, wasClean: true })
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(FakeSocket.made).toHaveLength(1)
   })
 })

@@ -8,6 +8,23 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Security: a replaced API key and an old login
+
+- **A replaced API key stops working in the live feed too.** On Docker and server
+  installs the live feed kept accepting the old key for up to 10 hours and left
+  its connections open (GHSA-99qw-p3w3-g75w). Your own programs on the live feed
+  need the new key after a change.
+- **Stops, strategies and Sandbox orders keep their prices** after a key change.
+  OpenAlgo's own connection signs in again with the new key, with the same short
+  pause as after a broker login.
+- **A login from before the daily 3 AM expiry no longer gets the API key.** A
+  copied old login cookie could still read it, directly or through a broker
+  login (GHSA-w68v-6xcm-mq57).
+- **Open pages reconnect by themselves** after a key change or a new broker
+  login. Reload `/charts` after a key change.
+
+Both were reported by Lukasz Mikula of Monethic.
+
 ### Security: a visitor's own headers no longer decide their address
 
 - **On server installs, a visitor can no longer pass the IP ban list or the

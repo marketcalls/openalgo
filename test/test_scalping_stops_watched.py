@@ -1165,6 +1165,22 @@ def test_a_refused_client_without_stops_starts_no_retry(desk, server):
     assert desk.monitor._sync_thread is None
 
 
+def test_a_client_that_moves_to_the_new_key_meanwhile_keeps_delivering(desk, monkeypatch):
+    desk.feed.api_key = "key"
+    desk.save(LIVE, "live")
+    desk.start()
+    monkeypatch.setattr(desk.monitor, "_resolve_api_key", lambda: "new key")
+
+    desk.monitor.request_sync()
+    desk.settle()
+    desk.feed.api_key = "new key"
+    desk.monitor.request_sync()
+    desk.settle()
+
+    for kind in ("market_data", "auth", "unsubscribe", "error"):
+        assert len(desk.feed.callbacks[kind]) == 1, kind
+
+
 def test_the_client_of_the_old_key_is_used_until_the_new_one_is_there(desk, monkeypatch):
     desk.feed.api_key = "key"
     desk.start()
