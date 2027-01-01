@@ -1,7 +1,8 @@
 """Web search and page fetch for the agent.
 
-Links come from DuckDuckGo, Exa, Firecrawl, SerpApi, Tavily or TinyFish, cited answers
-from Exa or Perplexity, and the text of one page from Exa, Firecrawl or TinyFish.
+Links come from DuckDuckGo, Exa, Firecrawl, SearchApi, SerpApi, Tavily or TinyFish,
+cited answers from Exa or Perplexity, and the text of one page from Exa, Firecrawl
+or TinyFish.
 
 Three tools, not one
 --------------------
@@ -130,6 +131,7 @@ __all__ = [
     "PROVIDER_EXA",
     "PROVIDER_FIRECRAWL",
     "PROVIDER_PERPLEXITY",
+    "PROVIDER_SEARCHAPI",
     "PROVIDER_SERPAPI",
     "PROVIDER_TAVILY",
     "PROVIDER_TINYFISH",
@@ -150,6 +152,7 @@ PROVIDER_DUCKDUCKGO = "duckduckgo"
 PROVIDER_EXA = "exa"
 PROVIDER_FIRECRAWL = "firecrawl"
 PROVIDER_PERPLEXITY = "perplexity"
+PROVIDER_SEARCHAPI = "searchapi"
 PROVIDER_SERPAPI = "serpapi"
 PROVIDER_TAVILY = "tavily"
 PROVIDER_TINYFISH = "tinyfish"
@@ -163,6 +166,7 @@ LINK_PROVIDERS: frozenset[str] = frozenset(
         PROVIDER_DUCKDUCKGO,
         PROVIDER_EXA,
         PROVIDER_FIRECRAWL,
+        PROVIDER_SEARCHAPI,
         PROVIDER_SERPAPI,
         PROVIDER_TAVILY,
         PROVIDER_TINYFISH,
@@ -178,6 +182,7 @@ KEYED_LINK_PROVIDERS: tuple[str, ...] = (
     PROVIDER_FIRECRAWL,
     PROVIDER_TINYFISH,
     PROVIDER_SERPAPI,
+    PROVIDER_SEARCHAPI,
 )
 
 #: Providers that answer ``web_fetch`` with the text of a page, in the order one
@@ -197,6 +202,7 @@ PROVIDER_LABELS: Mapping[str, str] = MappingProxyType(
         PROVIDER_EXA: "Exa",
         PROVIDER_FIRECRAWL: "Firecrawl",
         PROVIDER_PERPLEXITY: "Perplexity",
+        PROVIDER_SEARCHAPI: "SearchApi",
         PROVIDER_SERPAPI: "SerpApi",
         PROVIDER_TAVILY: "Tavily",
         PROVIDER_TINYFISH: "TinyFish",
@@ -239,6 +245,7 @@ DEFAULT_DAILY_CAP = 200
 EXA_SEARCH_URL = "https://api.exa.ai/search"
 EXA_CONTENTS_URL = "https://api.exa.ai/contents"
 EXA_ANSWER_URL = "https://api.exa.ai/answer"
+SEARCHAPI_URL = "https://www.searchapi.io/api/v1/search"
 SERPAPI_SEARCH_URL = "https://serpapi.com/search.json"
 TAVILY_URL = "https://api.tavily.com/search"
 FIRECRAWL_SEARCH_URL = "https://api.firecrawl.dev/v2/search"
@@ -599,6 +606,20 @@ def host_matches(url: str, domain: str) -> bool:
     return host == domain or host.endswith(f".{domain}")
 
 
+def _is_google_redirect(url: str) -> bool:
+    """Whether a URL is Google's ``/goto`` link, which hides the page behind it."""
+    try:
+        parts = urlsplit(url.strip())
+        # "google.com." is the same host, written with the DNS root's dot.
+        host = (parts.hostname or "").rstrip(".")
+        return (
+            host_matches(f"https://{host}", "google.com")
+            and parts.path.rstrip("/").lower() == "/goto"
+        )
+    except ValueError:
+        return False
+
+
 @dataclass(frozen=True)
 class FetchUrlCheck:
     """Whether a URL may be fetched, and the reason when it may not.
@@ -704,6 +725,15 @@ def check_fetch_url(
         return FetchUrlCheck(False, reason=f"That address is not fetched because {blocked}.")
 
     clean = parts._replace(fragment="").geturl()
+    if _is_google_redirect(clean):
+        return FetchUrlCheck(
+            False,
+            reason=(
+                "That is a Google redirect, which does not open as the page itself. Use the "
+                "result's snippet and the site its title may name, fetch another result, or ask "
+                "the operator for the page's own address."
+            ),
+        )
 
     haystack = operator_message.lower()
     bare = clean.split("://", 1)[1].lower().rstrip("/")
@@ -2062,12 +2092,103 @@ def _serpapi_search(query: str, max_results: int, api_key: str) -> ProviderOutco
     return ProviderOutcome(ok=True, provider=PROVIDER_SERPAPI, results=tuple(results))
 
 
+#: How SearchApi says, in the ``error`` of a 200 answer, that Google found nothing.
+_SEARCHAPI_NO_RESULTS = "didn't return any results"
+
+
+def _searchapi_row(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Shape one SearchApi result, field by field.
+
+    Only text is copied. A result also carries a favicon and sometimes a
+    thumbnail as base64 images, which would fill the model's context.
+
+    Args:
+        row: One entry of ``organic_results``.
+
+    Returns:
+        ``{title, url, snippet}`` and ``published`` when known, or None when the
+        row has no web address. A Google redirect names its site in the title,
+        because its address does not.
+    """
+    url = _text(row.get("link"), MAX_URL_CHARS)
+    if not url.lower().startswith(("https://", "http://")):
+        return None
+    site = _text(row.get("domain"), MAX_TITLE_CHARS // 2)
+    suffix = f" ({site})" if site and _is_google_redirect(url) else ""
+    title = _text(row.get("title"), MAX_TITLE_CHARS - len(suffix))
+    shaped = {
+        "title": f"{title}{suffix}" if title else site or _text(url, MAX_TITLE_CHARS),
+        "url": url,
+        "snippet": _text(row.get("snippet"), MAX_SNIPPET_CHARS),
+    }
+    if published := _text(row.get("date"), MAX_TITLE_CHARS):
+        shaped["published"] = published
+    return shaped
+
+
+def _searchapi_search(query: str, max_results: int, api_key: str) -> ProviderOutcome:
+    """Search Google through SearchApi.
+
+    Args:
+        query: The already-constructed outgoing query. Google reads a ``site:``
+            term in it.
+        max_results: How many results to keep. Google decides the page size, so
+            this trims what comes back.
+        api_key: The decrypted SearchApi key. Never logged and never returned.
+
+    Returns:
+        A :class:`ProviderOutcome`. SearchApi reports both an empty search and a
+        failed one inside a 200 answer, and only the first is a success here.
+    """
+    started = time.monotonic()
+    payload, failure = _provider_json(
+        PROVIDER_SEARCHAPI,
+        "Web search",
+        lambda: _get(
+            SEARCHAPI_URL,
+            params={"engine": "google", "q": query},
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=SEARCH_TIMEOUT_SECONDS,
+        ),
+        SEARCH_TIMEOUT_SECONDS,
+    )
+    if failure is not None:
+        return failure
+
+    body = payload if isinstance(payload, dict) else {}
+    error = body.get("error")
+    rows = body.get("organic_results")
+    metadata = body.get("search_metadata")
+    finished = isinstance(metadata, dict) and metadata.get("status") == "Success"
+    if error:
+        answered = isinstance(error, str) and _SEARCHAPI_NO_RESULTS in error
+    else:
+        answered = isinstance(rows, list) or (rows is None and finished)
+    if not answered:
+        logger.warning("SearchApi answered HTTP 200 without completing the search")
+        return ProviderOutcome(
+            ok=False, provider=PROVIDER_SEARCHAPI, error="SearchApi could not complete the search."
+        )
+
+    shaped = [result for row in _rows_of(rows) if (result := _searchapi_row(row))]
+    results = shaped[:max_results]
+
+    _mark_key_used(PROVIDER_SEARCHAPI)
+    logger.info(
+        "SearchApi answered with %d result(s) in %d ms",
+        len(results),
+        int((time.monotonic() - started) * 1000),
+    )
+    return ProviderOutcome(ok=True, provider=PROVIDER_SEARCHAPI, results=tuple(results))
+
+
 #: Link search by provider, so the toolkit and the settings probe dispatch from
 #: one table instead of a chain of ``if`` branches that grows with each provider.
 _LINK_SEARCH = MappingProxyType(
     {
         PROVIDER_EXA: _exa_search,
         PROVIDER_FIRECRAWL: _firecrawl_search,
+        PROVIDER_SEARCHAPI: _searchapi_search,
         PROVIDER_SERPAPI: _serpapi_search,
         PROVIDER_TAVILY: _tavily_search,
         PROVIDER_TINYFISH: _tinyfish_search,
