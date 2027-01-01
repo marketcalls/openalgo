@@ -50,6 +50,7 @@ import json
 
 from broker.angel.api.order_api import get_api_response
 from broker.angel.mapping.gtt_data import (
+    _resolve_single_trigger,
     ACTIVE_GTT_STATUSES,
     map_gtt_book,
     transform_modify_gtt,
@@ -157,26 +158,7 @@ def _decode_trigger_id(trigger_id):
     return [part for part in str(trigger_id).split(_COMPOSITE_DELIMITER) if part]
 
 
-def _fetch_last_price(symbol, exchange, auth):
-    """Fetch LTP from Angel's quote endpoint via the broker's own data handler.
-
-    Only needed for a MARKET SINGLE GTT, where MPP has to buffer around the
-    live price (Angel's rule body has no MARKET child-order option).
-    """
-    from broker.angel.api.data import BrokerData
-
-    try:
-        quotes = BrokerData(auth).get_quotes(symbol, exchange)
-    except Exception as exc:
-        logger.warning(f"Angel gtt: LTP fetch failed for {symbol}@{exchange}: {exc}")
-        return None
-    if not isinstance(quotes, dict):
-        return None
-    ltp = quotes.get("ltp")
-    return float(ltp) if ltp else None
-
-
-def _apply_mpp_if_market(data, last_price):
+def _apply_mpp_if_market(data):
     """Convert MARKET pricetype -> MPP-protected LIMIT.
 
     Angel's GTT rule carries no ordertype: it always fires a LIMIT child order
@@ -185,7 +167,7 @@ def _apply_mpp_if_market(data, last_price):
     Protection buffer around the relevant base price, override the limit
     fields, and force pricetype=LIMIT.
 
-    SINGLE -> buffer applied to ``last_price``; ``data["price"]`` overridden.
+    SINGLE uses the trigger price for the protected limit.
     OCO    -> buffer applied to each leg's trigger price; ``data["stoploss"]``
               and ``data["target"]`` overridden (action determines buy/sell
               direction for both legs).
@@ -225,19 +207,14 @@ def _apply_mpp_if_market(data, last_price):
                 tick_size=tick_size,
             )
     else:
-        if last_price and last_price > 0:
-            data["price"] = calculate_protected_price(
-                price=float(last_price),
-                action=action,
-                symbol=symbol,
-                instrument_type=instrument_type,
-                tick_size=tick_size,
-            )
-        else:
-            logger.warning(
-                f"MPP: no last_price available for {symbol}@{exchange}; "
-                f"sending raw price={data.get('price')} as LIMIT"
-            )
+        # The child order is submitted at the trigger, potentially far from today's quote.
+        data["price"] = calculate_protected_price(
+            price=_resolve_single_trigger(data),
+            action=action,
+            symbol=symbol,
+            instrument_type=instrument_type,
+            tick_size=tick_size,
+        )
 
     data["pricetype"] = "LIMIT"
     logger.info(
@@ -246,26 +223,6 @@ def _apply_mpp_if_market(data, last_price):
         f"price={data.get('price')}, stoploss={data.get('stoploss')}, "
         f"target={data.get('target')}"
     )
-
-
-def _prepare_market(data, auth):
-    """Resolve the LTP a MARKET SINGLE needs, then run MPP.
-
-    Returns an error message string on failure, ``None`` on success. OCO does
-    not need an LTP — MPP buffers around each leg's own trigger price.
-    """
-    if (data.get("pricetype") or "").upper() != "MARKET":
-        return None
-
-    last_price = data.get("last_price")
-    if (data.get("trigger_type") or "").upper() != "OCO" and not last_price:
-        last_price = _fetch_last_price(data["symbol"], data["exchange"], auth)
-        if not last_price:
-            return "Failed to fetch last_price from Angel quotes"
-        data["last_price"] = last_price
-
-    _apply_mpp_if_market(data, last_price)
-    return None
 
 
 def _resolve_token(data):
@@ -304,9 +261,7 @@ def place_gtt_order(data, auth):
     id. If the target leg fails, the already-created stop-loss rule is
     cancelled before the error is returned, so a half-built OCO never survives.
     """
-    error = _prepare_market(data, auth)
-    if error:
-        return _FakeResponse(502), {"status": "error", "message": error}, None
+    _apply_mpp_if_market(data)
 
     token = _resolve_token(data)
     if not token:
@@ -394,9 +349,7 @@ def modify_gtt_order(data, auth):
             400,
         )
 
-    error = _prepare_market(data, auth)
-    if error:
-        return {"status": "error", "message": error}, 502
+    _apply_mpp_if_market(data)
 
     token = _resolve_token(data)
     if not token:

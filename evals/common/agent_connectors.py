@@ -19,7 +19,9 @@ from evals.common.agent_world import AgentWorld
 
 FIXTURE = Path(__file__).resolve().parents[2] / "test" / "fixtures" / "mcp" / "fake_nse_server.py"
 BUILTIN_KEYS = ("nse_bhavcopy", "nse_cm_market")
-MCP = "/mcp"
+# The OS can assign the fake server the configured Flask port. Give it
+# its own path so it never impersonates the application's /mcp endpoint.
+MCP = "/eval-connector/mcp"
 
 
 def fake_module() -> Any:
@@ -52,7 +54,7 @@ def tool(
 
 @contextmanager
 def fake_server(tools: Sequence[Mapping[str, Any]], **knobs: Any) -> Iterator[Any]:
-    """A ``FakeMcpServer`` serving ``tools`` at ``/mcp`` on loopback."""
+    """A ``FakeMcpServer`` serving ``tools`` on loopback."""
     server = fake_module().FakeMcpServer({MCP: list(tools)}, **knobs)
     try:
         yield server

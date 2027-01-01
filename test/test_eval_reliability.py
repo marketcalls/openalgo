@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from evals.common import agent_expect
+from evals.common import agent_connectors, agent_expect
 from evals.common.agent_suite import EVERY_PULL_REQUEST, load_cases
 from evals.common.agent_world import Stream
 from evals.common.case_where import failure_report, problems
@@ -120,6 +120,17 @@ class TestCases:
             "2 orders reached the broker; exactly 1 should",
             "left_running is True, expected False",
         ]
+
+
+def test_fake_connector_is_distinct_even_on_the_configured_app_port(monkeypatch):
+    from services.agent.mcp import store
+
+    with agent_connectors.fake_server([]) as server:
+        monkeypatch.setenv("FLASK_PORT", str(server.port))
+        with pytest.raises(store.StoreError, match="own MCP server"):
+            store.check_url(server.url("/mcp"))
+        url = server.url(agent_connectors.MCP)
+        assert store.check_url(url) == url
 
 
 @pytest.mark.timeout(900)

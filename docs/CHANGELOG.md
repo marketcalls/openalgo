@@ -307,6 +307,14 @@ migrations and brings the freeze limits and the holidays up to date.
   `migrate_qty_freeze_nov_2026.py`, and `uv run migrate_qty_freeze.py --status`
   shows what it would change.
 
+### Single-trigger MARKET GTTs use the trigger price for protection
+
+Zerodha, Angel One and Fyers BFO now calculate the protected limit from the
+trigger price when placing or modifying a single-trigger MARKET GTT. Previously,
+a stop could trigger with a limit on the wrong side of the market. Existing
+broker orders are unchanged. Review affected open GTTs and correct or replace
+them if needed. A limit order still does not guarantee a fill.
+
 ### Order Book and Trade Book by strategy
 
 - **A Strategy column in both books**, in Live and in Sandbox, says which strategy

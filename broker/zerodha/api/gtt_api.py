@@ -5,6 +5,7 @@ import json
 import urllib.parse
 
 from broker.zerodha.mapping.gtt_data import (
+    _resolve_single_trigger,
     map_gtt_book,
     transform_modify_gtt,
     transform_place_gtt,
@@ -61,7 +62,7 @@ def _fetch_last_price(symbol, exchange, auth):
     return float(ltp) if ltp else None
 
 
-def _apply_mpp_if_market(data, last_price):
+def _apply_mpp_if_market(data):
     """Convert MARKET pricetype → MPP-protected LIMIT.
 
     Kite GTT only accepts ``order_type=LIMIT`` (see Kite Connect v3 GTT docs),
@@ -69,7 +70,7 @@ def _apply_mpp_if_market(data, last_price):
     fetch tick_size, compute a Market-Price-Protection buffer around the
     relevant base price, override the limit fields, and force pricetype=LIMIT.
 
-    SINGLE → buffer applied to ``last_price``; ``data["price"]`` overridden.
+    SINGLE uses the trigger price for the protected limit.
     OCO    → buffer applied to each leg's trigger price; ``data["stoploss"]``
              and ``data["target"]`` overridden (action determines buy/sell
              direction for both legs).
@@ -109,19 +110,14 @@ def _apply_mpp_if_market(data, last_price):
                 tick_size=tick_size,
             )
     else:
-        if last_price and last_price > 0:
-            data["price"] = calculate_protected_price(
-                price=float(last_price),
-                action=action,
-                symbol=symbol,
-                instrument_type=instrument_type,
-                tick_size=tick_size,
-            )
-        else:
-            logger.warning(
-                f"MPP: no last_price available for {symbol}@{exchange}; "
-                f"sending raw price={data.get('price')} as LIMIT"
-            )
+        # The child order is submitted at the trigger, potentially far from today's quote.
+        data["price"] = calculate_protected_price(
+            price=_resolve_single_trigger(data),
+            action=action,
+            symbol=symbol,
+            instrument_type=instrument_type,
+            tick_size=tick_size,
+        )
 
     data["pricetype"] = "LIMIT"
     logger.info(
@@ -177,7 +173,7 @@ def place_gtt_order(data, auth):
             )
         data["last_price"] = ltp
 
-    _apply_mpp_if_market(data, data.get("last_price"))
+    _apply_mpp_if_market(data)
 
     try:
         transformed = transform_place_gtt(data)
@@ -224,7 +220,7 @@ def modify_gtt_order(data, auth):
             return {"status": "error", "message": "Failed to fetch last_price from Zerodha quotes"}, 502
         data["last_price"] = ltp
 
-    _apply_mpp_if_market(data, data.get("last_price"))
+    _apply_mpp_if_market(data)
 
     try:
         transformed = transform_modify_gtt(data)

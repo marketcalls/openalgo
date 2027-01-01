@@ -29,6 +29,7 @@ from broker.fyers.api.rate_limiter import (
     retry_delay_from_headers,
 )
 from broker.fyers.mapping.gtt_data import (
+    _resolve_single_trigger,
     map_gtt_book,
     transform_cancel_gtt,
     transform_modify_gtt,
@@ -145,28 +146,7 @@ def _order_tag(data):
     return cleaned or "openalgo"
 
 
-def _fetch_last_price(symbol, exchange, auth):
-    """Fetch the LTP through Fyers' own quote handler.
-
-    Only needed for the SINGLE + MARKET case (see ``_apply_mpp_if_market``);
-    the Fyers GTT payload itself never carries a last price, unlike Kite's
-    ``condition.last_price``.
-    """
-    try:
-        from broker.fyers.api.data import BrokerData
-
-        quotes = BrokerData(auth).get_quotes(symbol, exchange)
-    except Exception:
-        logger.exception(f"Fyers GTT: failed to fetch LTP for {exchange}:{symbol}")
-        return None
-
-    if not isinstance(quotes, dict):
-        return None
-    ltp = quotes.get("ltp")
-    return float(ltp) if ltp else None
-
-
-def _apply_mpp_if_market(data, auth):
+def _apply_mpp_if_market(data):
     """Convert a BFO MARKET GTT -> MPP-protected LIMIT.
 
     Since 18 Nov 2026 a Fyers GTT leg takes ``type: 2`` (Market), so every
@@ -176,8 +156,7 @@ def _apply_mpp_if_market(data, auth):
     the relevant base price, override the limit fields, and force
     pricetype=LIMIT.
 
-    SINGLE -> buffer applied to the LTP (fetched here, since OpenAlgo clients
-              no longer send ``last_price``); ``data["price"]`` overridden.
+    SINGLE uses the trigger price for the protected limit.
     OCO    -> buffer applied to each leg's trigger price; ``data["stoploss"]``
               and ``data["target"]`` overridden (the single ``action`` gives the
               buy/sell direction for both legs).
@@ -219,21 +198,14 @@ def _apply_mpp_if_market(data, auth):
                 tick_size=tick_size,
             )
     else:
-        last_price = data.get("last_price") or _fetch_last_price(symbol, exchange, auth)
-        if last_price and float(last_price) > 0:
-            data["last_price"] = float(last_price)
-            data["price"] = calculate_protected_price(
-                price=float(last_price),
-                action=action,
-                symbol=symbol,
-                instrument_type=instrument_type,
-                tick_size=tick_size,
-            )
-        else:
-            logger.warning(
-                f"MPP: no last_price available for {symbol}@{exchange}; "
-                f"sending raw price={data.get('price')} as LIMIT"
-            )
+        # The child order is submitted at the trigger, potentially far from today's quote.
+        data["price"] = calculate_protected_price(
+            price=_resolve_single_trigger(data),
+            action=action,
+            symbol=symbol,
+            instrument_type=instrument_type,
+            tick_size=tick_size,
+        )
 
     data["pricetype"] = "LIMIT"
     logger.info(
@@ -256,7 +228,7 @@ def place_gtt_order(data, auth):
     order-type field.
     """
     try:
-        _apply_mpp_if_market(data, auth)
+        _apply_mpp_if_market(data)
 
         payload = transform_place_gtt(data, order_tag=_order_tag(data))
         logger.info(f"Fyers place_gtt payload: {json.dumps(payload)}")
@@ -300,7 +272,7 @@ def modify_gtt_order(data, auth):
         return {"status": "error", "message": "trigger_id is required"}, 400
 
     try:
-        _apply_mpp_if_market(data, auth)
+        _apply_mpp_if_market(data)
 
         payload = transform_modify_gtt(data)
         logger.info(f"Fyers modify_gtt payload ({trigger_id}): {json.dumps(payload)}")
