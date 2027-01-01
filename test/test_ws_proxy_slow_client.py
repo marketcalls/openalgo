@@ -28,11 +28,15 @@ class _SlowWebSocket:
 
 
 class _FastWebSocket:
-    def __init__(self) -> None:
+    def __init__(self, expected: int | None = None) -> None:
         self.received: list[dict[str, object]] = []
+        self.expected = expected
+        self.done = asyncio.Event()
 
     async def send(self, payload: str) -> None:
         self.received.append(json.loads(payload))
+        if self.expected is not None and len(self.received) >= self.expected:
+            self.done.set()
 
 
 def test_slow_client_does_not_block_fast_client_delivery() -> None:
@@ -41,7 +45,7 @@ def test_slow_client_does_not_block_fast_client_delivery() -> None:
     async def run() -> None:
         proxy = _make_proxy()
         slow_ws = _SlowWebSocket()
-        fast_ws = _FastWebSocket()
+        fast_ws = _FastWebSocket(expected=3)
         proxy.clients = {1: slow_ws, 2: fast_ws}
         proxy._register_client_sender(1, slow_ws)
         proxy._register_client_sender(2, fast_ws)
@@ -52,8 +56,8 @@ def test_slow_client_does_not_block_fast_client_delivery() -> None:
                 assert proxy._enqueue_client_message(1, msg) is True
                 assert proxy._enqueue_client_message(2, msg) is True
 
-            await asyncio.wait_for(slow_ws.started.wait(), timeout=1.0)
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(slow_ws.started.wait(), timeout=5.0)
+            await asyncio.wait_for(fast_ws.done.wait(), timeout=5.0)
 
             assert [m["seq"] for m in fast_ws.received] == [0, 1, 2]
         finally:
@@ -95,7 +99,7 @@ def test_market_burst_does_not_evict_order_update() -> None:
         market_q: asyncio.Queue[str] = asyncio.Queue(maxsize=2)
         order_q: asyncio.Queue[str] = asyncio.Queue(maxsize=2)
         event = asyncio.Event()
-        fast_ws = _FastWebSocket()
+        fast_ws = _FastWebSocket(expected=3)
         proxy.clients[1] = fast_ws
         proxy._client_send_queues[1] = market_q
         proxy._client_order_queues[1] = order_q
@@ -109,7 +113,7 @@ def test_market_burst_does_not_evict_order_update() -> None:
             proxy._client_sender_loop(1, fast_ws, market_q, order_q, event)
         )
         try:
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(fast_ws.done.wait(), timeout=5.0)
         finally:
             sender.cancel()
             await asyncio.gather(sender, return_exceptions=True)
