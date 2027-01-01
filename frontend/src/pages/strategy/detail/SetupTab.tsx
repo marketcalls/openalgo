@@ -86,6 +86,8 @@ function batchInstrument(leg: Leg, strategy: Strategy): string {
 function batchStrikeText(leg: Leg): string {
   if (leg.segment !== 'options') return '--'
   if (leg.strike_mode === 'strike') return leg.strike != null ? `${leg.strike}` : '--'
+  if (leg.strike_mode === 'premium')
+    return `${leg.premium_comparison ?? 'closest'} ₹${leg.premium ?? '—'}${leg.premium_strike_filter === 'liquid' ? ' · liquid multiples' : ''}`
   return `ATM (${leg.atm_offset ?? 'ATM'})`
 }
 

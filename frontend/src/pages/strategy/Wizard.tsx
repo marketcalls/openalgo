@@ -388,6 +388,11 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
           return `Leg ${leg.id}: pick a strike, or switch the leg to ATM-relative`
         }
       }
+      if (leg.segment === 'options' && leg.strike_mode === 'premium') {
+        if (leg.premium == null || leg.premium <= 0) {
+          return `Leg ${leg.id}: enter a premium greater than zero`
+        }
+      }
       // Shares on cash, lots on a derivative. They are not the same number.
       const cap = maxBatchQuantityFor(leg.segment)
       if ((leg.lots ?? 1) > cap) {

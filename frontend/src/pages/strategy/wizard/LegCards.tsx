@@ -227,6 +227,11 @@ export function LegCard({
                 strike_mode: strikeMode,
                 atm_offset: strikeMode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
                 strike: strikeMode === 'strike' ? (leg.strike ?? null) : null,
+                premium: strikeMode === 'premium' ? (leg.premium ?? null) : null,
+                premium_comparison:
+                  strikeMode === 'premium' ? (leg.premium_comparison ?? 'closest') : null,
+                premium_strike_filter:
+                  strikeMode === 'premium' ? (leg.premium_strike_filter ?? 'none') : null,
               })
             }}
             className={SELECT_CLASS}
@@ -321,25 +326,28 @@ export function LegCard({
             </Field>
 
             <Field label="Strike mode" className="col-span-2 @[47.5rem]:col-span-1">
-              <div className={SEG_GROUP}>
-                {(['atm', 'strike'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      onChange({
-                        ...leg,
-                        strike_mode: mode,
-                        atm_offset: mode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
-                        strike: mode === 'strike' ? (leg.strike ?? null) : null,
-                      })
-                    }
-                    className={segItem(leg.strike_mode === mode, 'px-1 text-xs')}
-                  >
-                    {mode === 'atm' ? 'ATM-relative' : 'Direct strike'}
-                  </button>
-                ))}
-              </div>
+              <select
+                value={leg.strike_mode ?? 'atm'}
+                onChange={(event) => {
+                  const mode = event.target.value as NonNullable<typeof leg.strike_mode>
+                  onChange({
+                    ...leg,
+                    strike_mode: mode,
+                    atm_offset: mode === 'atm' ? (leg.atm_offset ?? 'ATM') : null,
+                    strike: mode === 'strike' ? (leg.strike ?? null) : null,
+                    premium: mode === 'premium' ? (leg.premium ?? null) : null,
+                    premium_comparison:
+                      mode === 'premium' ? (leg.premium_comparison ?? 'closest') : null,
+                    premium_strike_filter:
+                      mode === 'premium' ? (leg.premium_strike_filter ?? 'none') : null,
+                  })
+                }}
+                className={SELECT_CLASS}
+              >
+                <option value="atm">ATM-relative</option>
+                <option value="strike">Direct strike</option>
+                <option value="premium">By premium</option>
+              </select>
             </Field>
 
             {leg.strike_mode === 'atm' ? (
@@ -356,7 +364,7 @@ export function LegCard({
                   ))}
                 </select>
               </Field>
-            ) : (
+            ) : leg.strike_mode === 'strike' ? (
               <Field label="Strike value" className="col-span-2 @xl:col-span-1">
                 <div className="flex flex-wrap gap-2">
                   <Input
@@ -380,6 +388,63 @@ export function LegCard({
                   Filtered by underlying + resolved expiry rank ({leg.expiry}).
                 </p>
               </Field>
+            ) : (
+              <div className="grid gap-3 sm:col-span-2 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs uppercase">Premium value</Label>
+                  <Input
+                    type="number"
+                    min={0.01}
+                    step={0.05}
+                    value={leg.premium ?? ''}
+                    onChange={(event) =>
+                      update(
+                        'premium',
+                        event.target.value === '' ? null : Number(event.target.value)
+                      )
+                    }
+                    className="h-9 font-mono"
+                    placeholder="e.g. 100"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs uppercase">Premium match</Label>
+                  <select
+                    value={leg.premium_comparison ?? 'closest'}
+                    onChange={(event) =>
+                      update(
+                        'premium_comparison',
+                        event.target.value as NonNullable<typeof leg.premium_comparison>
+                      )
+                    }
+                    className={SELECT_CLASS}
+                  >
+                    <option value="closest">Closest to</option>
+                    <option value="higher">Higher than</option>
+                    <option value="lower">Lower than</option>
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs uppercase">Strike selection</Label>
+                  <select
+                    value={leg.premium_strike_filter ?? 'none'}
+                    onChange={(event) =>
+                      update(
+                        'premium_strike_filter',
+                        event.target.value as NonNullable<typeof leg.premium_strike_filter>
+                      )
+                    }
+                    className={SELECT_CLASS}
+                  >
+                    <option value="none">All strikes</option>
+                    <option value="liquid">Liquid multiples</option>
+                  </select>
+                </div>
+                <p className="text-xs text-muted-foreground sm:col-span-3">
+                  Scans the selected expiry's live option chain. Liquid multiples restricts NIFTY to
+                  100-point and BANKNIFTY to 500-point strikes.
+                </p>
+              </div>
             )}
           </>
         )}
