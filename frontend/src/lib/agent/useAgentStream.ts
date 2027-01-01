@@ -7,13 +7,12 @@
  *
  * **The one rule that matters most here: React state is not committed per
  * token.** Deltas are folded into a mutable draft held in a ref and the draft
- * is committed on an animation frame, so a burst of a hundred tokens produces
- * one render rather than a hundred. The reason is the renderer, not the hook: a
- * markdown parse of the accumulated answer on every token is quadratic in the
- * length of the answer, and a generated strategy is long. The final flush is
- * synchronous rather than scheduled, because an animation frame never fires in
- * a background tab and the tail of a turn must not wait for the tab to come
- * back.
+ * is committed from a timer, so a burst of a hundred tokens produces one render
+ * rather than a hundred. The reason is the renderer, not the hook: a markdown
+ * parse of the accumulated answer on every token is quadratic in the length of
+ * the answer, and a generated strategy is long. The final flush is synchronous
+ * rather than scheduled, because a background tab delays timers and the tail of
+ * a turn must not wait for one.
  *
  * Two behaviours of the backend the hook is built around:
  *
@@ -82,19 +81,13 @@ import {
   vizItemFromFrame,
 } from './viz'
 
-/** Fallback cadence where `requestAnimationFrame` is missing, in ms. */
-const FRAME_MS = 16
-
-const hasAnimationFrame = typeof requestAnimationFrame === 'function'
-
-function requestFrame(callback: () => void): number {
-  return hasAnimationFrame ? requestAnimationFrame(callback) : setTimeout(callback, FRAME_MS)
-}
-
-function cancelFrame(handle: number): void {
-  if (hasAnimationFrame) cancelAnimationFrame(handle)
-  else clearTimeout(handle)
-}
+/**
+ * How often a streaming answer is committed, in ms. A timer and not an animation
+ * frame: a frame callback runs ahead of React's next task, so an answer that
+ * takes longer than a frame to redraw would hold back every page change until it
+ * finished streaming.
+ */
+const FLUSH_MS = 50
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -496,13 +489,13 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
   // written message and memoized children still see a new identity per flush.
   const draftRef = useRef<AgentMessage | null>(null)
   const dirtyRef = useRef(false)
-  const frameHandleRef = useRef<number | null>(null)
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   /** Commit the draft now, cancelling any flush already scheduled. */
   const flushNow = useCallback(() => {
-    if (frameHandleRef.current !== null) {
-      cancelFrame(frameHandleRef.current)
-      frameHandleRef.current = null
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current)
+      flushTimerRef.current = null
     }
     const draft = draftRef.current
     if (!draft || !dirtyRef.current) return
@@ -523,14 +516,14 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     setMessages((prev) => prev.map((item) => (item.id === snapshot.id ? snapshot : item)))
   }, [])
 
-  /** Ask for a commit on the next animation frame, at most one per frame. */
+  /** Ask for a commit, at most one per `FLUSH_MS`. */
   const scheduleFlush = useCallback(() => {
     dirtyRef.current = true
-    if (frameHandleRef.current !== null) return
-    frameHandleRef.current = requestFrame(() => {
-      frameHandleRef.current = null
+    if (flushTimerRef.current !== null) return
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null
       flushNow()
-    })
+    }, FLUSH_MS)
   }, [flushNow])
 
   const handleFrame = useCallback(
@@ -855,8 +848,8 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         // the run that conversation started may already be using them.
         if (draftRef.current === draft) {
           dirtyRef.current = true
-          // Synchronous, not scheduled: an animation frame does not fire in a
-          // background tab, and the tail of the answer must not wait for one.
+          // Synchronous, not scheduled: a background tab delays timers, and the
+          // tail of the answer must not wait for one.
           flushNow()
           if (dropIfSilent && !delivered) {
             setMessages((prev) => prev.filter((item) => item.id !== draft.id))
@@ -975,9 +968,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     dirtyRef.current = false
     runningRef.current = false
     setRunning(false)
-    if (frameHandleRef.current !== null) {
-      cancelFrame(frameHandleRef.current)
-      frameHandleRef.current = null
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current)
+      flushTimerRef.current = null
     }
   }, [])
 
@@ -1014,7 +1007,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
   useEffect(
     () => () => {
       abortRef.current?.abort()
-      if (frameHandleRef.current !== null) cancelFrame(frameHandleRef.current)
+      if (flushTimerRef.current !== null) clearTimeout(flushTimerRef.current)
     },
     []
   )

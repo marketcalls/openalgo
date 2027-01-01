@@ -25,7 +25,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
 
 import { RETURN_COLORS } from '@/lib/trading/returnTone'
-import { feed } from '@/test/marketDataHarness'
+import { feed, published } from '@/test/marketDataHarness'
 import { driftText, LiveComboCard } from './LiveComboCard'
 import { BUDGET } from './live'
 
@@ -256,13 +256,14 @@ describe('LiveComboCard value', () => {
     expect(screen.getByText('23,875.25')).toBeInTheDocument()
   })
 
-  it('moves the headline by exactly what the leg moved', () => {
+  it('moves the headline by exactly what the leg moved', async () => {
     render(<LiveComboCard spec={STRADDLE} />)
     expect(screen.getByText('215.75')).toBeInTheDocument()
 
     act(() => {
       feed.push('NIFTY08SEP2623850CE', 'NFO', { ltp: 130.5 })
     })
+    await published()
 
     // The call rose ten rupees, so the straddle did.
     expect(screen.getByText('225.75')).toBeInTheDocument()
@@ -270,11 +271,12 @@ describe('LiveComboCard value', () => {
     expect(screen.queryByText('215.75')).toBeNull()
   })
 
-  it('is only as live as its stalest leg', () => {
+  it('is only as live as its stalest leg', async () => {
     render(<LiveComboCard spec={STRADDLE} />)
     act(() => {
       feed.push('NIFTY08SEP2623850CE', 'NFO', { ltp: 130.5 })
     })
+    await published()
 
     // One leg ticked and one did not, so the number built from both is still
     // a snapshot and is labelled as one.
@@ -296,7 +298,7 @@ describe('LiveComboCard value', () => {
 })
 
 describe('LiveComboCard roll', () => {
-  it('says the strike is no longer at the money once spot walks past half an interval', () => {
+  it('says the strike is no longer at the money once spot walks past half an interval', async () => {
     render(<LiveComboCard spec={STRADDLE} />)
     // 23,873.45 is 23.45 from the strike, inside the 25 point threshold.
     expect(screen.queryByText(/no longer the ATM strike/)).toBeNull()
@@ -304,6 +306,7 @@ describe('LiveComboCard roll', () => {
     act(() => {
       feed.push('NIFTY', 'NSE_INDEX', { ltp: 23920 })
     })
+    await published()
 
     expect(screen.getByText(/23,850 is no longer the ATM strike/)).toBeInTheDocument()
     // And it keeps showing this combination rather than relabelling it or
@@ -313,7 +316,7 @@ describe('LiveComboCard roll', () => {
     expect(feed.live()).toHaveLength(3)
   })
 
-  it('shows the drift without the stale label warning when nothing claimed the money', () => {
+  it('shows the drift without the stale label warning when nothing claimed the money', async () => {
     render(
       <LiveComboCard
         spec={{
@@ -327,6 +330,7 @@ describe('LiveComboCard roll', () => {
     act(() => {
       feed.push('NIFTY', 'NSE_INDEX', { ltp: 23920 })
     })
+    await published()
 
     expect(screen.queryByText(/no longer the ATM strike/)).toBeNull()
     expect(screen.getByText(/Spot has moved to 23,920.00/)).toBeInTheDocument()
@@ -404,12 +408,13 @@ describe('LiveComboCard malformed frames', () => {
 })
 
 describe('LiveComboCard trend line', () => {
-  it('is green while the premium is at or above its previous close and turns red in place below it', () => {
+  it('is green while the premium is at or above its previous close and turns red in place below it', async () => {
     const { container } = render(<LiveComboCard spec={STRADDLE} />)
 
     act(() => {
       feed.push('NIFTY08SEP2623850CE', 'NFO', { ltp: 130.5 })
     })
+    await published()
     const line = container.querySelector('svg[data-tone]') as SVGSVGElement
     // 225.75 against a previous close of 118.00 + 99.50 = 217.50.
     expect(line.dataset.tone).toBe('up')
@@ -418,6 +423,7 @@ describe('LiveComboCard trend line', () => {
     act(() => {
       feed.push('NIFTY08SEP2623850CE', 'NFO', { ltp: 110 })
     })
+    await published()
     expect(container.querySelector('svg[data-tone]')).toBe(line)
     expect(line.dataset.tone).toBe('down')
     expect(line.style.color).toBe(rgb(RETURN_COLORS.light.down))
@@ -425,6 +431,7 @@ describe('LiveComboCard trend line', () => {
     act(() => {
       feed.push('NIFTY08SEP2623850CE', 'NFO', { ltp: 122.25 })
     })
+    await published()
     // 122.25 + 95.25 is the previous close exactly: flat reads as up.
     expect(line.dataset.tone).toBe('up')
   })

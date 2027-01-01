@@ -37,6 +37,7 @@ import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
 import { useUnderWay } from '@/hooks/useUnderWay'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import { MarketDataManager } from '@/lib/MarketDataManager'
 import { clearStopNotice } from '@/lib/orderNotice'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows, readPositions } from '@/lib/scalpingRows'
@@ -723,6 +724,15 @@ export default function Scalping() {
     stateRef.current = entryState
   })
 
+  // The price an order or its stop is built on: the newest tick received. What is
+  // on screen can be a quarter second behind it.
+  const newestLtp = useCallback(
+    ({ symbol, exchange }: SelectedLeg): number | undefined =>
+      MarketDataManager.getInstance().getCachedData(symbol, exchange)?.data?.ltp ??
+      marketDataRef.current.get(`${exchange}:${symbol}`)?.data?.ltp,
+    []
+  )
+
   // Min gap between two order fires. Bounds the rate (prevents accidental
   // double-taps and held-key bursts) while still allowing deliberate fast
   // scalping. Held-key auto-repeat is additionally filtered via e.repeat below.
@@ -734,7 +744,7 @@ export default function Scalping() {
     (leg: SelectedLeg, action: ScalpingAction, quantity: number, prod: ScalpingProduct) => {
       const cfg = predefRef.current
       if (!cfg.slOn && !cfg.tgtOn) return
-      const ltp = marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
+      const ltp = newestLtp(leg)
       if (!ltp || ltp <= 0) return
       const toPts = (val: string, unit: 'PTS' | 'PCT') => {
         const n = Number(val)
@@ -766,7 +776,7 @@ export default function Scalping() {
         active: true,
       })
     },
-    [setSL]
+    [setSL, newestLtp]
   )
 
   const submitOrder = useCallback(
@@ -803,7 +813,7 @@ export default function Scalping() {
       // emits no socket event on failure, or on a transport error (no response).
       // The live LTP from the WS feed — sent so the sandbox engine can price the fill
       // without its own (slow, retry-prone) per-order quote fetch. Ignored in live mode.
-      const legLtp = marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
+      const legLtp = newestLtp(leg)
       try {
         const res = await scalpingApi.placeOrder({
           symbol: leg.symbol,
@@ -828,7 +838,7 @@ export default function Scalping() {
         if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
       }
     },
-    [attachPredefinedSL]
+    [attachPredefinedSL, newestLtp]
   )
 
   // Note: close-all / cancel-all (F6/F7) and the trailing-SL auto-exit are

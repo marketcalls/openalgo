@@ -29,7 +29,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
 
-import { feed } from '@/test/marketDataHarness'
+import { feed, published } from '@/test/marketDataHarness'
 import { LiveQuotesCard } from './LiveQuotesCard'
 import { BUDGET, MAX_LIVE_CARDS } from './live'
 
@@ -215,12 +215,13 @@ describe('LiveQuotesCard honesty', () => {
     expect(screen.getByText('Waiting')).toBeInTheDocument()
   })
 
-  it('updates a value on a tick and marks that value as a tick', () => {
+  it('updates a value on a tick and marks that value as a tick', async () => {
     render(<LiveQuotesCard spec={spec('LTP')} />)
 
     act(() => {
       feed.push('RELIANCE', 'NSE', { ltp: 1310.25 })
     })
+    await published()
 
     expect(screen.getByText('1,310.25')).toBeInTheDocument()
     expect(screen.queryByText('1,302.50')).toBeNull()
@@ -233,13 +234,14 @@ describe('LiveQuotesCard honesty', () => {
     expect(screen.getByText('snapshot 2026-09-03 12:44 IST')).toBeInTheDocument()
   })
 
-  it('stops calling a value live once it has stopped arriving', () => {
+  it('stops calling a value live once it has stopped arriving', async () => {
     render(<LiveQuotesCard spec={spec('LTP')} />)
     act(() => {
       // Connected, subscribed, market open, and the last thing the feed said
       // about this instrument was three minutes ago.
       feed.push('RELIANCE', 'NSE', { ltp: 1310.25 }, 'websocket', Date.now() - 180_000)
     })
+    await published()
 
     expect(screen.getByText('Delayed')).toBeInTheDocument()
     expect(screen.getByText(/the last update was 3m ago/)).toBeInTheDocument()
@@ -256,12 +258,13 @@ describe('LiveQuotesCard honesty', () => {
     expect(screen.getByText(/nothing here is moving/)).toBeInTheDocument()
   })
 
-  it('calls a REST poll a poll and not a tick', () => {
+  it('calls a REST poll a poll and not a tick', async () => {
     render(<LiveQuotesCard spec={spec('LTP')} />)
     act(() => {
       feed.setState({ isFallbackMode: true })
       feed.push('RELIANCE', 'NSE', { ltp: 1310.25 }, 'rest')
     })
+    await published()
 
     expect(screen.getByText('Polling')).toBeInTheDocument()
     expect(screen.getByText(/REST polls rather than ticks/)).toBeInTheDocument()
