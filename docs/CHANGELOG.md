@@ -8,14 +8,6 @@ each fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### Installing TA-Lib
-
-- **The Python strategy guide no longer asks for the TA-Lib C library.** The
-  TA-Lib Python package already includes it on 64-bit Windows, macOS and Linux,
-  so you add `TA-Lib` like any other library.
-
-## [Unreleased]
-
 ### SerpApi for the agent's web search
 
 - **SerpApi is a web search provider** in Agent settings, Web search. It finds
