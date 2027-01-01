@@ -1167,6 +1167,28 @@ GUIDES = {
         "Interactive and Market Data keys.",
         "redirect_hint": "",
     },
+    "xt": {
+        "name": "XT.com",
+        "sign_in": "saved_keys",
+        "fields": (
+            {
+                "hint": "An API key from your XT.com account (API management).",
+                "key": "api_key",
+                "label": "API Key",
+                "required": True,
+                "secret": False,
+            },
+            {
+                "hint": "The secret of that API key.",
+                "key": "api_secret",
+                "label": "API Secret",
+                "required": True,
+                "secret": True,
+            },
+        ),
+        "banner": "Login with XT.com signs you in with one click using the API key and secret you saved; there is nothing to type.",
+        "redirect_hint": "",
+    },
     "zebu": {
         "name": "Zebu",
         "sign_in": "redirect",
