@@ -10,8 +10,8 @@ Figures marked "measured" were taken in November 2026 on Linux (x86-64, Python 3
 |---|---|---|---|
 | Memory (address space) | 1024 MB | Yes, `STRATEGY_MEMORY_LIMIT_MB` in `.env` | The strategy gets a `MemoryError` and exits. The error is in its log. |
 | CPU time | 3600 CPU-seconds per run | No | The strategy is ended at once. Nothing is written to its log. |
-| Open files | 256 | Yes, `STRATEGY_NOFILE_LIMIT` in `.env` (`0` skips the limit) | The strategy gets "Too many open files". |
-| Processes and threads | 4096, counted across the whole user | Yes, `STRATEGY_NPROC_LIMIT` in `.env` (`0` skips the limit) | The strategy gets "can't start new thread". |
+| Open files | 256 (clamped to inherited hard limit) | Yes, `STRATEGY_NOFILE_LIMIT` in `.env` (`<= 0` skips the limit) | The strategy gets "Too many open files". |
+| Processes and threads | 4096, counted across the whole user (clamped to inherited hard limit) | Yes, `STRATEGY_NPROC_LIMIT` in `.env` (`<= 0` skips the limit) | The strategy gets "can't start new thread". |
 
 All four apply on Linux. None applies on Windows. For macOS see [Platform differences](#platform-differences).
 
@@ -107,7 +107,7 @@ The strategy is ended immediately. Measured: it receives no warning signal it ca
 
 ## Open files
 
-A strategy may hold 256 open files by default, sockets included (override with `STRATEGY_NOFILE_LIMIT`; set to `0` to leave the inherited limit unchanged). Measured with the default of 256: a strategy could open 253 more files after its standard input, output and error, and the next attempt raised `OSError: [Errno 24] Too many open files`, which the strategy can catch.
+A strategy may hold 256 open files by default, sockets included (override with `STRATEGY_NOFILE_LIMIT`; set to `<= 0` to leave the inherited limit unchanged). Each positive value is clamped to the inherited finite hard limit. Measured with the default of 256: a strategy could open 253 more files after its standard input, output and error, and the next attempt raised `OSError: [Errno 24] Too many open files`, which the strategy can catch.
 
 A strategy that has imported the SDK and opened nothing else holds 3. An HTTP connection and a WebSocket connection add a few. The limit only matters for a script that opens files or connections in a loop without closing them.
 
@@ -115,7 +115,7 @@ Each strategy has its own count, so one strategy's files do not count against an
 
 ## Processes and threads
 
-The default limit is 4096 (override with `STRATEGY_NPROC_LIMIT`; set to `0` to leave the inherited limit unchanged), and on Linux it is not a count per strategy. It counts every thread of every process that runs under the same user ID as OpenAlgo: OpenAlgo itself (64 request threads under the gthread web server), the WebSocket proxy, every running strategy, and the numeric library threads inside each of them. Measured with the earlier limit of 256: with another process of the same user holding 200 threads, a strategy could start only 5 of its own.
+The default limit is 4096 (override with `STRATEGY_NPROC_LIMIT`; set to `<= 0` to leave the inherited limit unchanged), clamped to the inherited finite hard limit, and on Linux it is not a count per strategy. It counts every thread of every process that runs under the same user ID as OpenAlgo: OpenAlgo itself (64 request threads under the gthread web server), the WebSocket proxy, every running strategy, and the numeric library threads inside each of them. Measured with the earlier limit of 256: with another process of the same user holding 200 threads, a strategy could start only 5 of its own.
 
 The count is kept by the server's kernel, not per container. Every OpenAlgo container runs as user ID 1000, so several instances on one server share the one count, together with anything else on that server that runs as user ID 1000. Measured: 100 threads held inside one container left a strategy outside it, under the same user ID, able to start 81 threads instead of 209.
 
@@ -182,8 +182,8 @@ All of these go in `.env`. Restart OpenAlgo after changing one.
 
 ```
 STRATEGY_MEMORY_LIMIT_MB = '1024'    # address space per strategy, see Memory
-STRATEGY_NOFILE_LIMIT = '256'        # open files per strategy (0 skips limit)
-STRATEGY_NPROC_LIMIT = '4096'        # processes/threads across the UID (0 skips limit)
+STRATEGY_NOFILE_LIMIT = '256'        # open files per strategy (<= 0 skips limit)
+STRATEGY_NPROC_LIMIT = '4096'        # processes/threads across the UID (<= 0 skips limit)
 OPENBLAS_NUM_THREADS = '2'           # numeric library threads, see Processes and threads
 STRATEGY_LOG_MAX_FILES = '10'
 STRATEGY_LOG_MAX_SIZE_MB = '50'
