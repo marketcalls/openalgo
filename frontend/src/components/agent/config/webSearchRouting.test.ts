@@ -49,6 +49,9 @@ describe('searchRoutingState', () => {
       'Link searches run on Exa, because its key is stored. DuckDuckGo answers when no key does.'
     )
     expect(webSearchStatus(config('duckduckgo', ['exa'])).text).toBe('Exa · Reads whole pages')
+    expect(searchRoutingState(config('duckduckgo', ['serpapi'])).text).toBe(
+      'Link searches run on SerpApi, because its key is stored. DuckDuckGo answers when no key does.'
+    )
   })
 
   it('names the chosen provider before the others', () => {

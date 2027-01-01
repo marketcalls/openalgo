@@ -130,6 +130,7 @@ __all__ = [
     "PROVIDER_EXA",
     "PROVIDER_FIRECRAWL",
     "PROVIDER_PERPLEXITY",
+    "PROVIDER_SERPAPI",
     "PROVIDER_TAVILY",
     "PROVIDER_TINYFISH",
     "ProviderOutcome",
