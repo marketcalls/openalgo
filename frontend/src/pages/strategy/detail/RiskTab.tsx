@@ -99,6 +99,7 @@ export function RiskTab({ strategy }: { strategy: Strategy }) {
             label="Trail-SL-to-entry"
             value={strategy.trail_sl_to_entry ? 'enabled' : 'off'}
           />
+          <RiskRow label="Move-SL-to-cost" value={strategy.move_sl_to_cost ? 'enabled' : 'off'} />
         </div>
         <div className="border-grid flex flex-col max-md:border-t [--tw-border-style:var(--rule-style)]">
           {strategy.lock_profit ? (
