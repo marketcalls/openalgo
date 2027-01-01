@@ -7,13 +7,17 @@
 Client-IP resolution is deliberately gated by `TRUST_PROXY_HEADERS`:
 
 - Default `FALSE`: use only the immediate peer (`REMOTE_ADDR` / `request.remote_addr`).
-- `TRUE`: accept `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, the first `X-Forwarded-For` value, then `X-Client-IP`.
+- `TRUE`: use the address the reverse proxy names: `X-Real-IP`, which the installers' nginx overwrites, or else the last `X-Forwarded-For` entry. When that address is Cloudflare (its published ranges are listed in `utils/ip_helper.py`) or a tunnel on the same machine, the client is the one `X-Forwarded-For` entry before it, which Cloudflare or the tunnel appended. Nothing further left is read, and `CF-Connecting-IP`, `True-Client-IP` and `X-Client-IP` never are: nginx passes a visitor's own copy of them on.
+
+The proxy must set `X-Real-IP` itself. One that only appends to `X-Forwarded-For` (Caddy and ngrok, by default) passes a visitor's own `X-Real-IP` on; in Caddy, add `header_up X-Real-IP {remote_host}`.
+
+One gap stays: a request made from inside Cloudflare's network straight to the server's own address, without passing the site's Cloudflare zone, can name its client. Cloudflare's Authenticated Origin Pulls close it.
 
 Enable forwarded headers only when a controlled reverse proxy is the sole route to Gunicorn/Flask. Otherwise a direct client can spoof those headers and evade per-IP controls.
 
 ## Device Sign-in Has Its Own Resolver
 
-Device sign-in never uses `get_real_ip()`, because with `TRUST_PROXY_HEADERS=TRUE` it prefers `CF-Connecting-IP` and `True-Client-IP`, which the official nginx blocks pass through from the client, and a request from the internet could then claim to come from the trader's own network. `utils/device_auth/client_ip.py` reads two settings from **Admin, Device sign-in, Advanced** instead (stored in the database, applied without a restart):
+Device sign-in does not use `get_real_ip()`: it must tell the trader's own network from the internet and answers `unknown` when it cannot. `utils/device_auth/client_ip.py` reads two settings from **Admin, Device sign-in, Advanced** instead (stored in the database, applied without a restart):
 
 | Setting | Default | Meaning |
 |---|---|---|

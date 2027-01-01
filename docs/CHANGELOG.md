@@ -6,6 +6,19 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Security: a visitor's address cannot be invented
+
+- **The IP ban list and the webhook IP allowlist hold on server installs.** A
+  visitor could name any address in a header of their own and pass both, and the
+  login records showed the invented address (GHSA-c33p-3pm9-m7pm, reported by
+  Vivek Vardhan Arrabelli).
+- **Cloudflare keeps working without a new setting**, and so does a tunnel in
+  front of nginx.
+- **If you set up your own reverse proxy**, it must send `X-Real-IP` itself, as
+  the nginx configuration of the install scripts does.
+
 ## [3.0.0.0] - 2027-01-01
 
 ### Strategy Books, Chat Apps and Engines Release
