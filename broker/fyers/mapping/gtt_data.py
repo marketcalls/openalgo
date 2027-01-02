@@ -4,9 +4,11 @@
 
 from broker.fyers.mapping.order_data import get_exchange
 from broker.fyers.mapping.transform_data import (
+    from_fyers_qty,
     map_action,
     map_product_type,
     reverse_map_product_type,
+    to_fyers_qty,
 )
 from database.token_db import get_br_symbol, get_oa_symbol
 from utils.logging import get_logger
@@ -98,7 +100,7 @@ def build_order_info(data):
     rule is an OCO-only constraint, so a SINGLE trigger below the LTP is fine
     in leg1.
     """
-    quantity = data["quantity"]
+    quantity = to_fyers_qty(data["quantity"], data.get("symbol"), data.get("exchange"))
     trigger_type = (data.get("trigger_type") or "").upper()
     market = (data.get("pricetype") or "").upper() == "MARKET"
 
@@ -263,6 +265,9 @@ def map_gtt_book(gtt_data):
 
         trigger_prices = [trigger for trigger, _ in pairs]
         legs = [leg for _, leg in pairs]
+
+        for leg in legs:
+            leg["quantity"] = from_fyers_qty(leg["quantity"], oa_symbol, exchange)
 
         normalised.append(
             {

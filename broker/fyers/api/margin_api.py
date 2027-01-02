@@ -2,6 +2,7 @@ import json
 import os
 
 from broker.fyers.mapping.margin_data import parse_margin_response, transform_margin_positions
+from broker.fyers.mapping.transform_data import LotQuantityError
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -30,13 +31,14 @@ def calculate_margin_api(positions, auth):
     BROKER_API_KEY = os.getenv("BROKER_API_KEY")
 
     # Transform positions to Fyers format
-    transformed_positions = transform_margin_positions(positions)
+    message = "No valid positions to calculate margin. Check if symbols are valid."
+    try:
+        transformed_positions = transform_margin_positions(positions)
+    except LotQuantityError as e:
+        transformed_positions, message = [], str(e)
 
     if not transformed_positions:
-        error_response = {
-            "status": "error",
-            "message": "No valid positions to calculate margin. Check if symbols are valid.",
-        }
+        error_response = {"status": "error", "message": message}
 
         # Create a mock response object
         class MockResponse:
