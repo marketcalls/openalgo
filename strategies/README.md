@@ -276,3 +276,8 @@ See `examples/simple_ema_strategy.py` for a complete working example that:
 - Integrates with OpenAlgo API
 - Handles errors gracefully
 - Uses environment parameters
+
+See `examples/assetfeed_flow_webhook.py` for a script that sends outside data to Flow:
+- Reads daily mention counts and a sentiment index for one asset from the [AssetFeed API](https://assetfeed.com/market-data/api?utm_source=github&utm_medium=pr&utm_campaign=integrations&utm_content=openalgo) (needs an AssetFeed API key)
+- Posts the latest values and their averages to a Flow webhook, then exits (7 days by default, `ASSETFEED_DAYS` to change)
+- Places no orders
