@@ -24,6 +24,8 @@ The React app reads `/auth/session-status`. For logged-in sessions, that request
 
 The default daily expiry time is 03:00 IST. `DISABLE_SESSION_EXPIRY=true` supports 24/7 crypto deployments. Request guards apply expiry and revoke broker access according to this policy.
 
+While a crypto broker is logged in, only logins to that broker run past the expiry. A browser logged in to the broker before it, or signed in without a broker, is signed out at the daily expiry, and the crypto broker's token stays.
+
 Broker expiry does not necessarily invalidate the local app session. When `/auth/session-status` finds an authenticated browser but no usable broker token, it preserves `logged_in` and returns `broker_session_expired: true`. The UI can then render broker reconnect and `/auth/broker` can admit the user.
 
 ## Multi-Device Resume

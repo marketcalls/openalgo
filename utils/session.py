@@ -10,6 +10,11 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _expiry_turned_off() -> bool:
+    """Whether the operator turned the daily expiry off for every login."""
+    return os.getenv("DISABLE_SESSION_EXPIRY", "false").lower() == "true"
+
+
 def is_session_expiry_disabled():
     """Check if session expiry is disabled (e.g., for crypto brokers with 24/7 markets).
 
@@ -18,7 +23,7 @@ def is_session_expiry_disabled():
     keys are in use is a crypto broker by its plugin.json. One broker is logged
     in at a time, so this follows whichever it is.
     """
-    if os.getenv("DISABLE_SESSION_EXPIRY", "false").lower() == "true":
+    if _expiry_turned_off():
         return True
     # The installer sets the flag when a crypto broker is chosen at install
     # time. A crypto broker whose keys are saved in OpenAlgo was never seen by
@@ -31,6 +36,23 @@ def is_session_expiry_disabled():
         return broker_type(logged_in_broker()) == "crypto"
     except Exception:
         return False
+
+
+def _login_outlives_rollover() -> bool:
+    """Whether this browser's own login runs past the daily rollover.
+
+    Security: the broker logged in now need not be the one this browser logged
+    in to. After a change to a crypto broker, a login to the broker before it
+    has ended, however long the crypto login runs, and so has a sign-in that
+    never reached a broker.
+    """
+    if _expiry_turned_off():
+        return True
+    if not is_session_expiry_disabled():
+        return False
+    from utils.broker_keys import logged_in_broker
+
+    return session.get("broker") == logged_in_broker()
 
 
 def get_session_expiry_time(broker=None):
@@ -169,7 +191,7 @@ def end_session_if_signed_out():
         signed_in = _parse_instant(session.get("auth_at"))
         if signed_in is None:
             reason = "has no sign-in time"
-        elif not is_session_expiry_disabled() and signed_in < last_rollover_boundary():
+        elif not _login_outlives_rollover() and signed_in < last_rollover_boundary():
             reason = "is from before the daily rollover"
     if reason is None:
         return False
@@ -194,7 +216,7 @@ def is_session_valid():
         return False
 
     # Skip expiry check for crypto brokers (24/7 markets)
-    if is_session_expiry_disabled():
+    if _login_outlives_rollover():
         logger.debug("Session expiry disabled (crypto broker / 24/7 market)")
         return True
 
@@ -368,12 +390,17 @@ def revoke_user_tokens(revoke_db_tokens=True):
             # fresh token, tear down its WebSocket feed (the ZeroMQ invalidation
             # below reaches the proxy and disconnects the adapter), and force-logout
             # every device. Suppress it: drop only THIS device's session row and
-            # return, leaving the caller to clear just this cookie.
-            if revoke_db_tokens and _has_fresher_session(username, session.get("session_id")):
+            # return, leaving the caller to clear just this cookie. The same holds
+            # while a crypto broker is logged in: its token does not end at the
+            # rollover, so a cookie that did is from an earlier broker.
+            if revoke_db_tokens and (
+                is_session_expiry_disabled()
+                or _has_fresher_session(username, session.get("session_id"))
+            ):
                 logger.info(
-                    f"Auto-expiry: a newer session for {username} is active past the "
-                    f"daily rollover — logging out only this stale device, preserving "
-                    f"the shared broker token and other devices"
+                    f"Auto-expiry: the broker login of {username} is newer than this "
+                    f"device's or runs past the daily rollover. Logging out only this "
+                    f"device; the shared broker token and the other devices stay"
                 )
                 current_sid = session.get("session_id")
                 if current_sid:

@@ -6,6 +6,25 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind
 each fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Security
+
+- **On server installs, the sign-in and API limits count each visitor on their
+  own.** All visitors shared one limit there, so failed sign-ins by one could
+  keep the trader out until the limit ran off. An IPv6 /64 network counts as
+  one visitor.
+- **After you change to a crypto broker, logins to the broker before it end at
+  the daily expiry.** They stayed signed in for as long as the crypto broker
+  was. The crypto broker's own login still runs past the expiry, and ending an
+  old one never ends it.
+
+### Action needed
+
+- **If two computers send orders through the same server**, each now has its own
+  `ORDER_RATE_LIMIT` (10 per second by default), where they shared one before.
+  Lower it if your broker counts them together.
+
 ## [3.0.0.1] - 2027-01-02
 
 ### Security Update

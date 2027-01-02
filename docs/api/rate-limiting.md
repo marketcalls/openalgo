@@ -235,7 +235,7 @@ Rate limit counters are stored in memory (`memory://`), which means:
 
 ### Key Function
 
-Rate limits are applied per IP address using `get_remote_address` as the key function. Each unique IP address has its own rate limit counter. The device sign-in and chart sync endpoints above are the exception: they use their own keys.
+Rate limits are applied per IP address using `rate_limit_address` (`utils/ip_helper.py`) as the key function. Each unique IP address has its own rate limit counter, also behind the reverse proxy the install scripts set up. An IPv6 /64 network counts as one address. The device sign-in and chart sync endpoints above are the exception: they use their own keys.
 
 ## Recommendations
 

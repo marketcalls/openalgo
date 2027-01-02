@@ -30,7 +30,6 @@ import hashlib
 import json
 
 from flask import Blueprint, Response, g, jsonify, request, session
-from flask_limiter.util import get_remote_address
 
 from database.watchlist_db import (
     MAX_ITEMS_PER_LIST,
@@ -48,6 +47,7 @@ from limiter import limiter
 from services.chart_sync_service import etag_matches
 from utils.device_auth.guard import device_only
 from utils.device_auth.scopes import READ_CHARTS
+from utils.ip_helper import rate_limit_address
 from utils.logging import get_logger
 from utils.session import check_session_validity
 
@@ -222,7 +222,7 @@ def _device_rate_key() -> str:
     identity = g.get("device_identity")
     if identity is not None:
         return f"watchlist-device:{identity.grant_id}"
-    return f"watchlist-device-address:{get_remote_address()}"
+    return f"watchlist-device-address:{rate_limit_address()}"
 
 
 def _device_error(status: int, message: str, reason: str | None = None, headers=None):

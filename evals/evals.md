@@ -852,7 +852,6 @@ Known failures on main (each with its file and line in `evals/thresholds/login.j
 | case | cause |
 |---|---|
 | `unknown-user-costs-what-a-known-user-costs` | no Argon2 for a name with no account: the timing lists usernames |
-| `rate-limit-keeps-clients-apart-behind-a-proxy` | the limiter keys by the socket address, 127.0.0.1 for every client behind nginx |
 | `guesses-at-one-account-are-bounded` | no limit per account |
 | `password-change-is-rate-limited` | the two password change routes have no limit |
 | `totp-code-works-once` | a used code is not recorded |

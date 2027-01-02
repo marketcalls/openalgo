@@ -48,7 +48,6 @@ from __future__ import annotations
 import re
 
 from flask import Blueprint, Response, g, jsonify, request, session
-from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFError
 from werkzeug.exceptions import HTTPException
 
@@ -66,6 +65,7 @@ from utils.chart_sync.document import (
 )
 from utils.device_auth.guard import current_username, device_only, session_or_device
 from utils.device_auth.scopes import READ_CHARTS
+from utils.ip_helper import rate_limit_address
 from utils.logging import get_logger
 from utils.session import check_session_validity
 from utils.thread_safe_cache import LockedTTLCache
@@ -107,7 +107,7 @@ _paused_log = LockedTTLCache(maxsize=1, ttl=PAUSED_LOG_EVERY_S)
 def _rate_key() -> str:
     """Limits count per account; a request without one counts per address."""
     user = session.get("user")
-    return f"chart-sync:{user}" if user else f"chart-sync-address:{get_remote_address()}"
+    return f"chart-sync:{user}" if user else f"chart-sync-address:{rate_limit_address()}"
 
 
 def _read_rate_key() -> str:

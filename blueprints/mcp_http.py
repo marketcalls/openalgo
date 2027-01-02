@@ -59,6 +59,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from limiter import limiter
 from utils import runtime, stream_registry
+from utils.ip_helper import rate_limit_address
 from utils.logging import get_logger
 from utils.mcp_oauth_policy import (
     ORDER_PLACEMENT_OFF_MESSAGE,
@@ -345,7 +346,7 @@ def _rate_limit_key() -> str:
                 return f"jti:{jti}"
         except Exception:
             pass
-    return request.remote_addr or "unknown"
+    return rate_limit_address()
 
 
 # Pre-flight: HTTP transport refuses to register without a configured

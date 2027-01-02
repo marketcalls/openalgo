@@ -324,7 +324,7 @@ Each grant and its refresh tokens are revoked, every sign-in request not collect
 │  @limiter.limit(RESET_RATE_LIMIT) on POST /auth/reset-password              │
 │  RESET_RATE_LIMIT = os.getenv("RESET_RATE_LIMIT", "15 per hour")            │
 │                                                                             │
-│  Keyed by remote address through flask_limiter get_remote_address,          │
+│  Keyed by visitor address through utils.ip_helper rate_limit_address,       │
 │  counted in process memory, moving window.                                  │
 │                                                                             │
 │  There is no per-email counter and no global counter.                       │

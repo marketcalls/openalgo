@@ -36,6 +36,7 @@ from database.auth_db import get_api_key_for_tradingview
 from limiter import limiter
 from services.agent import bots, view_reads, views
 from services.agent.tools import SURFACE_CHAT, ToolContext
+from utils.ip_helper import rate_limit_address
 from utils.logging import get_logger
 from utils.session import check_session_validity
 
@@ -59,7 +60,7 @@ _STATE_KEY = re.compile(r"^\$[A-Za-z_][A-Za-z0-9_]{0,40}$")
 
 
 def _user_key() -> str:
-    return "agent-views:" + str(session.get("user") or request.remote_addr or "")
+    return "agent-views:" + str(session.get("user") or rate_limit_address())
 
 
 _data_limit = limiter.shared_limit(

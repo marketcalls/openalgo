@@ -133,10 +133,11 @@ RESET_RATE_LIMIT = "15 per hour"         # code default: 15 per hour
 ```python
 # limiter.py
 from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
+
+from utils.ip_helper import rate_limit_address
 
 limiter = Limiter(
-    key_func=get_remote_address,
+    key_func=rate_limit_address,
     storage_uri="memory://",
     strategy="moving-window",
 )
@@ -153,7 +154,7 @@ def login():
     ...
 ```
 
-The limiter keys on `get_remote_address`, which is Werkzeug's `request.remote_addr`, not on the `TRUST_PROXY_HEADERS`-aware `get_real_ip()` helper used by the IP-ban and audit paths. `POST /auth/login/totp` and `POST /auth/broker` carry the same two login limits.
+The limiter keys on `rate_limit_address()`, the address from the `TRUST_PROXY_HEADERS`-aware `get_real_ip()` helper that the IP-ban and audit paths use, so visitors behind the same nginx have separate limits. An IPv6 /64 network counts as one visitor. `POST /auth/login/totp` and `POST /auth/broker` carry the same two login limits.
 
 ## TOTP Two-Factor Authentication
 

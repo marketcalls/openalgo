@@ -19,7 +19,7 @@ OpenAlgo uses Flask-Limiter with a moving-window strategy to protect endpoints f
 │                                                                               │
 │  ┌─────────────────────────────────────────────────────────────────────────┐ │
 │  │                      Configuration                                       │ │
-│  │  key_func = get_remote_address   (Rate limit by IP)                     │ │
+│  │  key_func = rate_limit_address   (Rate limit by visitor)                │ │
 │  │  storage_uri = "memory://"       (In-memory storage)                    │ │
 │  │  strategy = "moving-window"      (Sliding window algorithm)             │ │
 │  └─────────────────────────────────────────────────────────────────────────┘ │
@@ -96,10 +96,11 @@ STRATEGY_RATE_LIMIT=200 per minute
 
 ```python
 from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
+
+from utils.ip_helper import rate_limit_address
 
 limiter = Limiter(
-    key_func=get_remote_address,  # Rate limit by client IP
+    key_func=rate_limit_address,  # Rate limit by visitor, also behind a proxy
     storage_uri="memory://",       # In-memory storage
     strategy="moving-window"       # Sliding window algorithm
 )
@@ -199,7 +200,7 @@ def rate_limit_exceeded(e):
     from flask import redirect, request
 
     # Log rate limit hit
-    logger.warning(f"Rate limit exceeded for {request.remote_addr}: {request.path}")
+    logger.warning(f"Rate limit exceeded for {get_real_ip()}: {request.path}")
 
     # For API requests, return JSON response
     if request.path.startswith('/api/'):
@@ -284,7 +285,7 @@ def place_order_with_retry(order_data, max_retries=3):
 
 ### Device Sign-in And Chart Sync Endpoints
 
-These limits are fixed in code, not environment variables. They do not key on `get_remote_address`, which is the same for every client behind the installers' nginx (gunicorn on a Unix socket): they use the device sign-in client-address resolver, a digest of the device code or refresh token, the signed-in user, or the device grant.
+These limits are fixed in code, not environment variables. They do not key on `rate_limit_address`, which names the proxy's address when it cannot tell who the client is: they use the device sign-in client-address resolver, a digest of the device code or refresh token, the signed-in user, or the device grant.
 
 | Endpoint | Key | Limit |
 |----------|-----|-------|
@@ -389,7 +390,7 @@ Consider using Redis for distributed rate limiting:
 ```python
 # limiter.py (with Redis)
 limiter = Limiter(
-    key_func=get_remote_address,
+    key_func=rate_limit_address,
     storage_uri="redis://localhost:6379",
     strategy="moving-window"
 )
