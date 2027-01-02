@@ -399,6 +399,8 @@ def revoke_user_tokens(revoke_db_tokens=True):
         try:
             from database.auth_db import (
                 AuthCommitRefused,
+                auth_commit_guard,
+                clear_user_sessions,
                 invalidate_user_auth_cache,
                 upsert_auth,
             )
@@ -476,8 +478,15 @@ def revoke_user_tokens(revoke_db_tokens=True):
                         return None
                     return "login_failed", "Another broker login completed meanwhile."
 
+                # The devices go in the same commit, and the slow feed teardown
+                # comes last: a login that completes meanwhile keeps its own.
+                after = []
                 try:
-                    inserted_id = upsert_auth(username, "", "", revoke=True, fence=fence)
+                    with auth_commit_guard():
+                        inserted_id = upsert_auth(
+                            username, "", "", revoke=True, fence=fence, defer=after
+                        )
+                        clear_user_sessions(username)
                 except AuthCommitRefused:
                     logger.info(f"Auto-expiry: {username} logged in again meanwhile, token kept")
                     _drop_this_device()
@@ -486,14 +495,6 @@ def revoke_user_tokens(revoke_db_tokens=True):
                     logger.info(f"Auto-expiry: Revoked auth tokens for user: {username}")
                 else:
                     logger.error(f"Auto-expiry: Failed to revoke auth tokens for user: {username}")
-
-                # Clear all active sessions for this user (tokens are invalid now)
-                try:
-                    from database.auth_db import clear_user_sessions
-                    clear_user_sessions(username)
-                    logger.info(f"Auto-expiry: Cleared active sessions for user: {username}")
-                except Exception as session_error:
-                    logger.warning(f"Error clearing active sessions: {session_error}")
 
                 try:
                     from extensions import socketio
@@ -517,6 +518,9 @@ def revoke_user_tokens(revoke_db_tokens=True):
                     logger.info(f"Auto-expiry: Broadcast force logout for user: {username}")
                 except Exception as socket_error:
                     logger.warning(f"Error broadcasting auto-expiry logout: {socket_error}")
+
+                for effect in after:
+                    effect()
             else:
                 logger.info(
                     f"Auto-expiry: Skipped DB revocation for user: {username} (Preserving API access)"

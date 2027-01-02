@@ -77,7 +77,15 @@ def _visitor_is_known() -> bool:
 
 
 def _known_browser_signer() -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(str(current_app.secret_key), salt="known-browser")
+    """Signs the mark of a known browser.
+
+    Security: a new password and turning 2FA for sign-in on or off end every
+    mark, so those of someone who knew the old password give no more guesses.
+    """
+    user = find_user_by_username()
+    account = f"{user.password_hash}:{user.is_totp_required_for('login')}" if user else ""
+    digest = hashlib.sha256(account.encode()).hexdigest()
+    return URLSafeTimedSerializer(str(current_app.secret_key), salt=f"known-browser:{digest}")
 
 
 def _known_browser_cookie() -> str:

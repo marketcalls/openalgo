@@ -54,7 +54,7 @@ def login_post_context():
 
 def _patch_login_deps(monkeypatch, *, totp_required=False):
     """Stub out everything the login view touches except the session logic."""
-    monkeypatch.setattr(auth_bp_module, "find_user_by_username", lambda *a, **k: object())
+    monkeypatch.setattr(auth_bp_module, "find_user_by_username", auth_bp_module.User)
     monkeypatch.setattr(auth_bp_module, "authenticate_user", lambda u, p: True)
     monkeypatch.setattr(
         auth_bp_module,

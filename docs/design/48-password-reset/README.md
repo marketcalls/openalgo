@@ -334,7 +334,7 @@ Each grant and its refresh tokens are revoked, every sign-in request not collect
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-While strangers use the account's limit up, a new browser at a new address gets 429 for the authenticator code. The emailed link, a browser that signed in before and a restart of OpenAlgo all still work.
+While strangers use the account's limit up, a new browser at a new address gets 429 for the authenticator code. A browser that signed in before and a restart of OpenAlgo still work, and so does the emailed link, unless the account requires the code for a password reset or no mail server is set up.
 
 The limit covers every step of the flow, because all five steps post to the same route. `RESET_RATE_LIMIT` is not in the list `utils/env_check.py` validates, so a malformed value is not caught at startup.
 

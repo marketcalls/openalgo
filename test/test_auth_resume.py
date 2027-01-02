@@ -142,7 +142,7 @@ def test_login_clears_expired_existing_session_before_password_flow(monkeypatch)
     user = SimpleNamespace(is_totp_required_for=lambda purpose: False)
     revoked = {"called": False}
 
-    monkeypatch.setattr(auth_bp_module, "find_user_by_username", lambda: object())
+    monkeypatch.setattr(auth_bp_module, "find_user_by_username", auth_bp_module.User)
     monkeypatch.setattr(auth_bp_module, "is_session_valid", lambda: False)
     monkeypatch.setattr(auth_bp_module, "revoke_user_tokens", lambda: revoked.update(called=True))
     monkeypatch.setattr(auth_bp_module, "authenticate_user", lambda username, password: True)
@@ -177,7 +177,7 @@ def test_login_get_clears_expired_existing_session(monkeypatch):
 
     revoked = {"called": False}
 
-    monkeypatch.setattr(auth_bp_module, "find_user_by_username", lambda: object())
+    monkeypatch.setattr(auth_bp_module, "find_user_by_username", auth_bp_module.User)
     monkeypatch.setattr(auth_bp_module, "is_session_valid", lambda: False)
     monkeypatch.setattr(auth_bp_module, "revoke_user_tokens", lambda: revoked.update(called=True))
 

@@ -119,7 +119,7 @@ def _events(path, name=None):
 
 
 def _login_deps(monkeypatch, *, totp_required=False):
-    monkeypatch.setattr(auth_bp_module, "find_user_by_username", lambda *a, **k: object())
+    monkeypatch.setattr(auth_bp_module, "find_user_by_username", auth_bp_module.User)
     monkeypatch.setattr(auth_bp_module, "authenticate_user", lambda u, p: True)
     monkeypatch.setattr(
         auth_bp_module,

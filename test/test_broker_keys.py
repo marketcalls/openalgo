@@ -2358,6 +2358,54 @@ def test_an_expired_device_spares_a_login_that_is_still_finishing(
     assert (row.is_revoked, auth_db.decrypt_token(row.auth)) == (False, "token-of-today")
 
 
+def test_a_login_during_the_teardown_of_an_expired_one_keeps_its_device(
+    stores, environment, commit, monkeypatch
+):
+    """Without its device on the list, the next expired one would end its token."""
+    from flask import session
+
+    from utils.session import revoke_user_tokens
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    yesterday = last_rollover_boundary() - timedelta(hours=1)
+    logins = []
+
+    def close_the_old_feed(*_args, **_options):
+        if not logins:
+            logins.append("the trader logs in meanwhile")
+            _commit("zerodha", "token-of-today")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "websocket_proxy.broker_factory",
+        SimpleNamespace(cleanup_pools_for_user=close_the_old_feed),
+    )
+
+    for _expired_device in range(2):
+        with _app().test_request_context("/"):
+            session.update(user=USER, logged_in=True, login_time=yesterday.isoformat())
+            revoke_user_tokens(revoke_db_tokens=True)
+
+    assert logins
+    row = auth_db.Auth.query.filter_by(name=USER).populate_existing().one()
+    assert (row.is_revoked, auth_db.decrypt_token(row.auth)) == (False, "token-of-today")
+    assert len(auth_db.get_active_sessions(USER)) == 1
+
+
+def test_a_crypto_login_ends_a_resumed_one_too(stores, environment, commit):
+    """A password change ended the login that was resumed afterwards."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    auth_db.revoke_all_sessions(USER)
+    auth_db.log_login_attempt(USER, status="success", login_type="resume", broker="zerodha")
+    other_device = _signed_in(_app(), logged_in=True, login_time=datetime.now(IST).isoformat())
+
+    _commit("deltaexchange", "new-token")
+
+    assert _probe(other_device) == 401
+
+
 def test_a_crypto_login_again_ends_nothing(stores, environment, commit):
     environment.write(ENV_ZERODHA)
     _logged_in("deltaexchange")

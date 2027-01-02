@@ -466,7 +466,8 @@ def last_login_broker(username: str) -> str | None:
 
     try:
         latest = (
-            LoginAttempt.query.filter_by(username=username, status="success", login_type="oauth")
+            LoginAttempt.query.filter_by(username=username, status="success")
+            .filter(LoginAttempt.login_type.in_(("oauth", "resume")))
             .order_by(LoginAttempt.timestamp.desc())
             .first()
         )

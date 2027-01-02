@@ -21,6 +21,7 @@ from test_password_reset_grants import EMAIL, TOTP_SECRET, site, users  # noqa: 
 
 import blueprints.auth as auth_module
 import database.auth_db as auth_db
+import database.user_db as user_db
 from database.engine_factory import create_db_engine
 from limiter import limiter
 
@@ -160,6 +161,21 @@ def test_a_copied_mark_gives_one_more_count_at_most(sign_ins, known_browser, att
     ]
 
     assert guesses == [wrong] * most + [429] * 5
+
+
+@pytest.mark.parametrize("change", ["a new password", "2FA for sign-in"])
+def test_the_marks_end_with_what_they_were_given_for(sign_ins, users, known_browser, change):  # noqa: F811
+    """Someone who knew the old password may have collected several."""
+    account = user_db.User.query.one()
+    if change == "a new password":
+        account.set_password("Another-Passw0rd!z")
+    else:
+        account.totp_enabled = account.totp_required_for_login = True
+    users.session.commit()
+    for address in STRANGERS[: RESET_CODES + 1]:
+        _reset_code(sign_ins, through_nginx(address))
+
+    assert _reset_code(sign_ins, through_nginx(STRANGERS[-1]), browser=known_browser) == 429
 
 
 def test_a_made_up_mark_is_no_known_browser(sign_ins):
