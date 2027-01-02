@@ -593,4 +593,13 @@ export const DEFAULT_PREFERENCES: OptionChainPreferences = {
   barStyle: 'gradient',
 }
 
+// The option-chain API accepts this many strikes on each side of ATM.
+export const MAX_STRIKE_COUNT = 100
+
+export function isStrikeCount(value: unknown): value is number {
+  return (
+    typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_STRIKE_COUNT
+  )
+}
+
 export const LOCALSTORAGE_KEY = 'openalgo_option_chain_prefs'

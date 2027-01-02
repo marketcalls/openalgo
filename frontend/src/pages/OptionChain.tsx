@@ -1,5 +1,5 @@
 import { Check, ChevronDown, CircleAlert, Ellipsis, RefreshCw, Wifi, WifiOff } from 'lucide-react'
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { oiProfileApi } from '@/api/oi-profile'
 import {
   BarSettingsDropdown,
@@ -34,6 +34,7 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command'
+import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Segmented } from '@/components/ui/segmented'
 import {
@@ -54,18 +55,103 @@ import { formatRatio } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import type { BarDataSource, BarStyle, OptionStrike } from '@/types/option-chain'
-import { COLUMN_DEFINITIONS } from '@/types/option-chain'
+import { COLUMN_DEFINITIONS, isStrikeCount, MAX_STRIKE_COUNT } from '@/types/option-chain'
 import { showToast } from '@/utils/toast'
 
 // FNO_EXCHANGES and DEFAULT_UNDERLYINGS are now provided by useSupportedExchanges() hook
 
-const STRIKE_COUNTS = [
-  { value: 5, label: '5 strikes' },
-  { value: 10, label: '10 strikes' },
-  { value: 15, label: '15 strikes' },
-  { value: 20, label: '20 strikes' },
-  { value: 25, label: '25 strikes' },
-]
+const STRIKE_COUNTS = [5, 10, 15, 20, 25, 30, 40, 50, MAX_STRIKE_COUNT]
+
+function StrikeCountPicker({
+  count,
+  onChange,
+  className,
+}: {
+  count: number
+  onChange: (count: number) => void
+  className: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const hintId = useId()
+  const custom = /^[0-9]+$/.test(draft) ? Number(draft) : NaN
+  const valid = isStrikeCount(custom)
+
+  function apply(value: number) {
+    if (!isStrikeCount(value)) return
+    onChange(value)
+    setOpen(false)
+  }
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setDraft('')
+        setOpen(next)
+      }}
+    >
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          aria-label={`Strike count, ${count} per side`}
+          className={cn('justify-between font-normal', className)}
+        >
+          {count} {count === 1 ? 'strike' : 'strikes'}
+          <ChevronDown className="size-4 text-text-3" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="Choose strike count"
+        className="max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+      >
+        <p className="mb-2 text-sm font-medium">Strikes on each side of ATM</p>
+        <div className="grid grid-cols-3 gap-1.5">
+          {STRIKE_COUNTS.map((value) => (
+            <Button
+              key={value}
+              variant={value === count ? 'default' : 'outline'}
+              aria-pressed={value === count}
+              className="max-md:h-11"
+              onClick={() => apply(value)}
+            >
+              {value}
+            </Button>
+          ))}
+        </div>
+        <form
+          className="mt-3"
+          onSubmit={(event) => {
+            event.preventDefault()
+            apply(custom)
+          }}
+        >
+          <div className="flex gap-2">
+            <Input
+              aria-label="Custom strike count"
+              inputMode="numeric"
+              placeholder="Custom"
+              className="max-md:h-11"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              aria-invalid={!!draft && !valid}
+              aria-describedby={hintId}
+            />
+            <Button type="submit" disabled={!valid} className="max-md:h-11">
+              Apply
+            </Button>
+          </div>
+          <p
+            id={hintId}
+            className={cn('mt-1.5 text-xs', draft && !valid ? 'text-loss' : 'text-text-2')}
+          >
+            Enter a whole number from 1 to {MAX_STRIKE_COUNT}.
+          </p>
+        </form>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 function convertExpiryForAPI(expiry: string): string {
   if (!expiry) return ''
@@ -471,18 +557,11 @@ export default function OptionChain() {
               </SelectContent>
             </Select>
             {/* On a phone the strike count moves into the chain settings sheet */}
-            <Select value={String(strikeCount)} onValueChange={(v) => setStrikeCount(Number(v))}>
-              <SelectTrigger className="w-30 max-md:hidden">
-                <SelectValue placeholder="Strike Count" />
-              </SelectTrigger>
-              <SelectContent>
-                {STRIKE_COUNTS.map((sc) => (
-                  <SelectItem key={sc.value} value={String(sc.value)}>
-                    {sc.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <StrikeCountPicker
+              count={strikeCount}
+              onChange={setStrikeCount}
+              className="w-30 max-md:hidden"
+            />
           </>
         }
         actions={
@@ -536,24 +615,11 @@ export default function OptionChain() {
               <div className="flex flex-col gap-4 px-4 pt-6 pb-4">
                 <div className="flex flex-col gap-2">
                   <span className={settingLabel}>Strike Count</span>
-                  <Select
-                    value={String(strikeCount)}
-                    onValueChange={(v) => setStrikeCount(Number(v))}
-                  >
-                    <SelectTrigger
-                      aria-label="Strike Count"
-                      className="w-full data-[size=default]:h-11 text-sm"
-                    >
-                      <SelectValue placeholder="Strike Count" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {STRIKE_COUNTS.map((sc) => (
-                        <SelectItem key={sc.value} value={String(sc.value)}>
-                          {sc.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <StrikeCountPicker
+                    count={strikeCount}
+                    onChange={setStrikeCount}
+                    className="h-11 w-full"
+                  />
                 </div>
                 <div className="flex flex-col gap-2">
                   <span className={settingLabel}>Bar Data</span>
