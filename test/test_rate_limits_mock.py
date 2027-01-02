@@ -9,6 +9,10 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime
 
+# A manual script: collect_ignore keeps it out of directory runs, and this keeps
+# it out when the file is named on the pytest command line.
+__test__ = False
+
 
 class MockAPI:
     """Mock API server with rate limiting"""

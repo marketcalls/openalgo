@@ -14,6 +14,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.telegram_db import get_bot_config
 from services.telegram_bot_service import TelegramBotService
 
+# A manual script: collect_ignore keeps it out of directory runs, and this keeps
+# it out when the file is named on the pytest command line.
+__test__ = False
+
 # Set up logging
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
