@@ -73,6 +73,14 @@ class WebSocketProxy:
             raise RuntimeError(error_msg)
 
         self.clients = {}  # Maps client_id to websocket connection
+        # Per-client bounded send queues and sender task so a slow reader never
+        # stalls zmq_listener() for other clients. Order updates get their own
+        # priority queue so market bursts never evict them.
+        self._client_send_queues: dict[int, aio.Queue[str]] = {}
+        self._client_order_queues: dict[int, aio.Queue[str]] = {}
+        self._client_send_events: dict[int, aio.Event] = {}
+        self._client_send_tasks: dict[int, aio.Task[None]] = {}
+        self._closing_slow_clients: set[int] = set()
         self.subscriptions = {}  # Maps client_id to set of subscriptions
         self.broker_adapters = {}  # Maps user_id to broker adapter
         self.user_mapping = {}  # Maps client_id to user_id
@@ -601,6 +609,7 @@ class WebSocketProxy:
         client_id = id(websocket)
         self.clients[client_id] = websocket
         self.subscriptions[client_id] = set()
+        self._register_client_sender(client_id, websocket)
 
         # Get path info from websocket if available
         path = getattr(websocket, "path", "/unknown")
@@ -659,6 +668,16 @@ class WebSocketProxy:
             client_id: Client ID to clean up
         """
         self.clients.pop(client_id, None)
+        for queue_name in (
+            "_client_send_queues",
+            "_client_order_queues",
+            "_client_send_events",
+        ):
+            getattr(self, queue_name, {}).pop(client_id, None)
+        getattr(self, "_closing_slow_clients", set()).discard(client_id)
+        sender_task = getattr(self, "_client_send_tasks", {}).pop(client_id, None)
+        if sender_task is not None:
+            sender_task.cancel()
         invalidated_clients = getattr(self, "_invalidated_clients", None)
         invalidated = invalidated_clients is not None and client_id in invalidated_clients
         if invalidated_clients is not None:
@@ -715,7 +734,6 @@ class WebSocketProxy:
             self.order_subscribers[user_id].discard(client_id)
             if not self.order_subscribers[user_id]:
                 del self.order_subscribers[user_id]
-
         has_other_live_client = bool(
             user_id
             and any(
@@ -1423,6 +1441,8 @@ class WebSocketProxy:
         """Drop the socket's subscriptions its scopes no longer allow; return those scopes."""
         dropped = []
         user_id = self.user_mapping.get(client_id)
+        if READ_MARKET not in scopes:
+            self._clear_client_queue("_client_send_queues", client_id)
         if READ_MARKET not in scopes and self.subscriptions.get(client_id):
             if user_id in self.broker_adapters:
                 # Released through the broker as unsubscribe_all does, and
@@ -1433,7 +1453,11 @@ class WebSocketProxy:
                 # the shared adapter reclaims it at last-client teardown.
                 self._purge_client_subscription_ownership(client_id)
                 self.subscriptions[client_id] = set()
+            # Clear again in case zmq_listener enqueued during the await above.
+            self._clear_client_queue("_client_send_queues", client_id)
             dropped.append(READ_MARKET)
+        if READ_ACCOUNT not in scopes:
+            self._clear_client_queue("_client_order_queues", client_id)
         order_subscribers = self.order_subscribers.get(user_id)
         if READ_ACCOUNT not in scopes and order_subscribers and client_id in order_subscribers:
             order_subscribers.discard(client_id)
@@ -2148,6 +2172,7 @@ class WebSocketProxy:
             self.order_subscribers[user_id].discard(client_id)
             if not self.order_subscribers[user_id]:
                 del self.order_subscribers[user_id]
+        self._clear_client_queue("_client_order_queues", client_id)
 
         response = {
             "type": "unsubscribe_orders",
@@ -2157,6 +2182,128 @@ class WebSocketProxy:
         if request_id is not None:
             response["request_id"] = request_id
         await self.send_message(client_id, response)
+
+    # Cap per-client buffered fan-out frames so one stalled reader cannot grow memory.
+    CLIENT_SEND_QUEUE_SIZE = 256
+    CLIENT_ORDER_QUEUE_SIZE = 256
+
+    def _register_client_sender(self, client_id: int, websocket) -> None:
+        """Start a dedicated sender task with separate market and order queues."""
+        market_queue: aio.Queue[str] = aio.Queue(maxsize=self.CLIENT_SEND_QUEUE_SIZE)
+        order_queue: aio.Queue[str] = aio.Queue(maxsize=self.CLIENT_ORDER_QUEUE_SIZE)
+        wake = aio.Event()
+        self._client_send_queues[client_id] = market_queue
+        self._client_order_queues[client_id] = order_queue
+        self._client_send_events[client_id] = wake
+        self._client_send_tasks[client_id] = aio.create_task(
+            self._client_sender_loop(client_id, websocket, market_queue, order_queue, wake)
+        )
+
+    async def _client_sender_loop(
+        self,
+        client_id: int,
+        websocket,
+        market_queue: aio.Queue[str],
+        order_queue: aio.Queue[str],
+        wake: aio.Event,
+    ) -> None:
+        """Drain queued JSON frames for one client without blocking other clients.
+
+        Order updates are always drained ahead of market data so price bursts
+        cannot starve or evict order updates.
+        """
+        try:
+            while True:
+                if not order_queue.empty():
+                    payload = order_queue.get_nowait()
+                elif not market_queue.empty():
+                    payload = market_queue.get_nowait()
+                else:
+                    wake.clear()
+                    # Re-check after clearing to avoid missing a concurrent put.
+                    if not order_queue.empty() or not market_queue.empty():
+                        continue
+                    await wake.wait()
+                    continue
+                await websocket.send(payload)
+        except aio.CancelledError:
+            pass
+        except websockets.exceptions.ConnectionClosed:
+            logger.info(f"Connection closed while sending message to client {client_id}")
+        except Exception as e:
+            logger.exception(f"Unexpected error sending message to client {client_id}: {e}")
+
+    def _clear_client_queue(self, queue_map_name: str, client_id: int) -> None:
+        """Drain buffered frames for a client after its subscription is removed."""
+        queue = getattr(self, queue_map_name, {}).get(client_id)
+        if queue is None:
+            return
+        while True:
+            try:
+                queue.get_nowait()
+            except aio.QueueEmpty:
+                break
+
+    async def _close_slow_client(self, client_id: int, websocket) -> None:
+        """Close a client whose dedicated order update queue overflowed."""
+        try:
+            await websocket.close(code=1013, reason="Slow consumer: order update queue full")
+        except websockets.exceptions.ConnectionClosed:
+            pass
+        except Exception as e:
+            logger.warning(f"Failed closing slow client {client_id}: {e}")
+
+    def _enqueue_client_message(
+        self, client_id: int, message: dict, *, priority: bool = False
+    ) -> bool:
+        """Queue a fan-out frame without waiting on the client's socket.
+
+        Market frames share a bounded queue that drops the oldest frame when
+        full so the client receives the freshest prices. Order updates use a
+        separate priority queue; if that queue overflows, the client is closed
+        instead of silently dropping an order update.
+        """
+        wake = self._client_send_events.get(client_id)
+        if priority:
+            order_queue = self._client_order_queues.get(client_id)
+            if order_queue is None:
+                return False
+            payload = json.dumps(message)
+            try:
+                order_queue.put_nowait(payload)
+            except aio.QueueFull:
+                logger.warning(
+                    f"Order update queue full for client {client_id}; closing connection"
+                )
+                websocket = self.clients.get(client_id)
+                closing = getattr(self, "_closing_slow_clients", None)
+                if closing is None:
+                    closing = set()
+                    self._closing_slow_clients = closing
+                if websocket is not None and client_id not in closing:
+                    closing.add(client_id)
+                    aio.create_task(self._close_slow_client(client_id, websocket))
+                return False
+            if wake is not None:
+                wake.set()
+            return True
+
+        queue = self._client_send_queues.get(client_id)
+        if queue is None:
+            return False
+        payload = json.dumps(message)
+        if queue.full():
+            try:
+                queue.get_nowait()
+            except aio.QueueEmpty:
+                pass
+        try:
+            queue.put_nowait(payload)
+            if wake is not None:
+                wake.set()
+            return True
+        except aio.QueueFull:
+            return False
 
     async def send_message(self, client_id, message):
         """
@@ -2327,13 +2474,11 @@ class WebSocketProxy:
         if not client_ids:
             return  # no WS clients currently subscribed for this user
 
-        send_tasks = [
-            self.send_message(client_id, message)
-            for client_id in list(client_ids)
-            if client_id in self.clients
-        ]
-        if send_tasks:
-            await aio.gather(*send_tasks, return_exceptions=True)
+        for client_id in list(client_ids):
+            if client_id in self.clients:
+                self._enqueue_client_message(client_id, message, priority=True)
+        # Yield so sender tasks can drain even when ZeroMQ returns completed Futures.
+        await aio.sleep(0)
 
     def _is_auth_error_exception(self, error_message: str) -> bool:
         """
@@ -2563,9 +2708,7 @@ class WebSocketProxy:
                 if not all_client_modes:
                     continue  # No WebSocket clients subscribed, skip delivery
 
-                # OPTIMIZATION 3: Batch message sends for parallel delivery
-                send_tasks = []
-
+                # OPTIMIZATION 3: Enqueue per client so a stalled reader never blocks zmq_listener.
                 # OPTIMIZATION 4: Pre-create base message (reused for all clients)
                 # This avoids creating the same dict 1000 times
                 base_message = {
@@ -2601,15 +2744,13 @@ class WebSocketProxy:
                     message["mode"] = client_mode
                     message["broker"] = broker_name if broker_name != "unknown" else client_broker
 
-                    # Add to batch
-                    send_tasks.append(self.send_message(client_id, message))
-
-                # Send all messages in parallel (non-blocking)
-                if send_tasks:
-                    await aio.gather(*send_tasks, return_exceptions=True)
+                    self._enqueue_client_message(client_id, message)
 
                 # METRICS: Track message count for health monitoring
                 self._messages_processed += 1
+
+                # Yield so sender tasks can drain even when ZeroMQ returns completed Futures.
+                await aio.sleep(0)
 
             except Exception as e:
                 logger.exception(f"Error in ZeroMQ listener: {e}")
