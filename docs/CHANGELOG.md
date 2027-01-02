@@ -6,6 +6,14 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind
 each fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Fixed
+
+- **SerpApi says when the searches are used up**: the assistant's web search
+  reported a used-up SerpApi plan as a rate limit and asked you to wait, which
+  does not help. The message now names both causes and where to look.
+
 ## [3.0.0.1] - 2027-01-02
 
 ### Security Update

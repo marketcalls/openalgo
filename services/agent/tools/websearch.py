@@ -1108,6 +1108,13 @@ def _status_message(provider: str, status: int) -> str:
             f"{label} did not answer because the account is out of credits (HTTP {status}). "
             f"Add credits or raise the key's budget at {label}."
         )
+    if status == 429 and provider == PROVIDER_SERPAPI:
+        # SerpApi answers 429 for a used-up plan as well as for its hourly limit
+        # (serpapi.com/api-status-and-error-codes, read in January 2027).
+        return (
+            f"{label} refused this request (HTTP {status}) because the account has used up its "
+            f"searches or reached its hourly limit. Check the plan at {label}, or try again later."
+        )
     if status == 429:
         return f"{label} rate limited this request (HTTP {status}). Wait before trying again."
     if status >= 500:

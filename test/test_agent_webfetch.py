@@ -519,7 +519,7 @@ def test_serpapi_empty_search_is_successful(serpapi_http, body):
 
 @pytest.mark.parametrize(
     ("status", "message"),
-    [(401, "rejected the stored key"), (429, "rate limited"), (200, "could not complete")],
+    [(401, "rejected the stored key"), (429, "used up its searches"), (200, "could not complete")],
 )
 def test_serpapi_does_not_expose_upstream_error_text(serpapi_http, caplog, status, message):
     serpapi_http(status, {"error": f"Failure for api_key={SERPAPI_KEY}"})
@@ -528,6 +528,12 @@ def test_serpapi_does_not_expose_upstream_error_text(serpapi_http, caplog, statu
 
     assert not outcome.ok and message in outcome.error
     assert "fake-serpapi-key" not in outcome.error + caplog.text
+
+
+def test_only_serpapi_reads_429_as_a_used_up_plan():
+    for provider in ("exa", "firecrawl", "tavily", "tinyfish"):
+        message = websearch._status_message(provider, 429)
+        assert "rate limited" in message and "used up" not in message
 
 
 def test_serpapi_does_not_expose_a_transport_error(serpapi_http, caplog):
