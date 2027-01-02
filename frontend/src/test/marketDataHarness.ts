@@ -22,9 +22,10 @@
  *
  * `feed.push` delivers a tick the way the real manager does, by merging into
  * the cache line and calling every callback registered for that instrument.
- * Wrap it in `act`.
+ * Wrap it in `act`, then `await published()` before reading the screen.
  */
 
+import { act } from '@testing-library/react'
 import type {
   ConnectionState,
   MarketData,
@@ -135,6 +136,14 @@ export const feed = {
       }
     }
   },
+}
+
+/**
+ * Wait for pushed ticks to reach the screen: `useMarketData` publishes them from
+ * a timer, at most once per throttle window.
+ */
+export async function published(): Promise<void> {
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 260)))
 }
 
 /** The manager the application imports, replaced. */

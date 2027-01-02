@@ -108,6 +108,8 @@ export function ScalpChart({
     mode: 'Quote',
     enabled,
     autoReconnect: true,
+    // Every tick: the candle's high and low are built from them
+    throttleMs: 0,
   })
 
   // Volume as /charts draws it by default: the candle pair, half way to the

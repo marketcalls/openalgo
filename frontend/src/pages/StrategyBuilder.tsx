@@ -139,6 +139,10 @@ function queuedFetch<T>(fn: () => Promise<T>): Promise<T> {
   return next
 }
 
+// Each batch of ticks reprices the chain and redraws the payoff plot, about
+// 100 ms of work, so this page publishes half as often as the default.
+const LIVE_TICK_THROTTLE_MS = 500
+
 export default function StrategyBuilder() {
   const { apiKey, user } = useAuthStore()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
@@ -246,7 +250,12 @@ export default function StrategyBuilder() {
     requestIdentity.exchange,
     requestIdentity.expiry,
     20,
-    { enabled: liveEnabled, oiRefreshInterval: 30_000, pauseWhenHidden: true }
+    {
+      enabled: liveEnabled,
+      oiRefreshInterval: 30_000,
+      pauseWhenHidden: true,
+      tickThrottleMs: LIVE_TICK_THROTTLE_MS,
+    }
   )
 
   useEffect(() => {
@@ -453,6 +462,7 @@ export default function StrategyBuilder() {
     symbols: supplementalWsSymbols,
     mode: 'Depth',
     enabled: liveEnabled && supplementalWsSymbols.length > 0,
+    throttleMs: LIVE_TICK_THROTTLE_MS,
   })
   const currentSupplementalMarketData = useMemo(
     () =>

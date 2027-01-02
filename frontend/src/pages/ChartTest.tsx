@@ -316,6 +316,8 @@ function LiveChart({
     mode: 'Quote',
     enabled: true,
     autoReconnect: true,
+    // Every tick: the candle's high and low are built from them
+    throttleMs: 0,
   })
 
   // Create the chart once per symbol/exchange. Data (and timeframe changes) are

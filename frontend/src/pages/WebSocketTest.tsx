@@ -113,11 +113,17 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
   const socketRef = useRef<WebSocket | null>(null)
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(false)
+  // Messages waiting to be handled. They are handled from a timer, a batch at a
+  // time: setting state inside the socket handler leaves React no gap in which to
+  // start a pending page change.
+  const inboxRef = useRef<string[]>([])
+  const inboxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      if (inboxTimerRef.current) clearTimeout(inboxTimerRef.current)
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current)
         reconnectTimeoutRef.current = null
@@ -228,6 +234,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       socket.onclose = (event) => {
         if (!mountedRef.current || socketRef.current !== socket) return
         socketRef.current = null
+        drainInbox()
         setIsConnected(false)
         setIsConnecting(false)
         setIsAuthenticated(false)
@@ -246,15 +253,8 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       }
 
       socket.onmessage = (event) => {
-        setMessageCount((c) => c + 1)
-        setLastMessageTime(Date.now())
-        logRaw(event.data)
-        try {
-          const data = JSON.parse(event.data)
-          handleMessage(data)
-        } catch {
-          logEvent('Parse error', 'error')
-        }
+        inboxRef.current.push(event.data)
+        inboxTimerRef.current ??= setTimeout(drainInbox, 250)
       }
     } catch (err) {
       logEvent(`Connection failed: ${err}`, 'error')
@@ -271,6 +271,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       socketRef.current.close(1000, 'User disconnect')
       socketRef.current = null
     }
+    drainInbox()
     setIsConnected(false)
     setIsAuthenticated(false)
     logEvent('Disconnected by user', 'info')
@@ -395,6 +396,23 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
     },
     [logEvent]
   )
+
+  const drainInbox = () => {
+    if (inboxTimerRef.current) clearTimeout(inboxTimerRef.current)
+    inboxTimerRef.current = null
+    const batch = inboxRef.current.splice(0)
+    if (batch.length === 0) return
+    setMessageCount((c) => c + batch.length)
+    setLastMessageTime(Date.now())
+    for (const raw of batch) {
+      logRaw(raw)
+      try {
+        handleMessage(JSON.parse(raw))
+      } catch {
+        logEvent('Parse error', 'error')
+      }
+    }
+  }
 
   // Order-update stream toggle (account-level, no symbols)
   const toggleOrderUpdates = () => {

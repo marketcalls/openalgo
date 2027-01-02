@@ -212,6 +212,8 @@ export default function StrategyChartTab({
     symbols: legSubscriptions,
     mode: 'LTP',
     enabled: legSubscriptions.length > 0,
+    // Every tick: the candle's high and low are built from them
+    throttleMs: 0,
   })
   const [livePremium, setLivePremium] = useState<number | null>(null)
   const live = useRef<{ interval: string; candle: CandleBuilder } | null>(null)

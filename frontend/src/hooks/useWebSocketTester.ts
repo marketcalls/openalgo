@@ -5,6 +5,7 @@ import type { LatencySample, WebSocketMessage } from '@/types/websocket'
 
 const MAX_MESSAGES = 1000
 const MAX_LATENCY_SAMPLES = 100
+const PUBLISH_INTERVAL_MS = 250
 
 interface UseWebSocketTesterReturn {
   // Connection state
@@ -57,6 +58,18 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
 
   const getCsrfToken = useCallback(async () => fetchCSRFToken(), [])
 
+  // Messages waiting to be shown. They reach state from a timer, a batch at a
+  // time: setting it inside the socket handler leaves React no gap in which to
+  // start a pending page change.
+  const pendingRef = useRef<WebSocketMessage[]>([])
+  const publishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const publishMessages = useCallback(() => {
+    publishTimerRef.current = null
+    const newestFirst = pendingRef.current.splice(0).reverse()
+    setMessages((prev) => [...newestFirst, ...prev].slice(0, MAX_MESSAGES))
+  }, [])
+
   // Add message to log
   const addMessage = useCallback(
     (direction: WebSocketMessage['direction'], data: unknown, rawData?: string) => {
@@ -67,12 +80,10 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
         data,
         rawData,
       }
-      setMessages((prev) => {
-        const updated = [message, ...prev]
-        return updated.slice(0, MAX_MESSAGES)
-      })
+      pendingRef.current.push(message)
+      publishTimerRef.current ??= setTimeout(publishMessages, PUBLISH_INTERVAL_MS)
     },
-    []
+    [publishMessages]
   )
 
   // Handle incoming WebSocket messages
@@ -292,6 +303,7 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
 
   // Clear messages
   const clearMessages = useCallback(() => {
+    pendingRef.current = []
     setMessages([])
     latencySamplesRef.current = []
     setLastLatency(null)
@@ -329,6 +341,9 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
       }
       if (socketRef.current) {
         socketRef.current.close()
+      }
+      if (publishTimerRef.current) {
+        clearTimeout(publishTimerRef.current)
       }
     }
   }, [])

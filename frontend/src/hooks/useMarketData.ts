@@ -19,7 +19,12 @@ interface UseMarketDataOptions {
   mode?: SubscriptionMode
   enabled?: boolean
   autoReconnect?: boolean
+  /** Publish ticks at most once per this many milliseconds */
+  throttleMs?: number
 }
+
+/** Four updates a second reads as live and leaves the page free for clicks. */
+const DEFAULT_TICK_THROTTLE_MS = 250
 
 interface UseMarketDataReturn {
   data: Map<string, SymbolData>
@@ -39,6 +44,7 @@ export function useMarketData({
   mode = 'LTP',
   enabled = true,
   autoReconnect = true,
+  throttleMs = DEFAULT_TICK_THROTTLE_MS,
 }: UseMarketDataOptions): UseMarketDataReturn {
   // Try to get context (may be null if used outside provider, e.g., WebSocketTest page)
   const context = useMarketDataContextOptional()
@@ -111,17 +117,33 @@ export function useMarketData({
       manager.connect()
     }
 
+    // Ticks waiting to be published, latest per symbol. They are published from a
+    // timer, never from inside the socket handler: queued socket messages run
+    // before React's next task, so publishing there leaves React no gap in which
+    // to start a pending page change.
+    const pending = new Map<string, SymbolData>()
+    let flushTimer: ReturnType<typeof setTimeout> | undefined
+    let lastFlush = 0
+    const flush = () => {
+      flushTimer = undefined
+      lastFlush = Date.now()
+      const batch = Array.from(pending)
+      pending.clear()
+      setMarketData((prev) => {
+        const updated = new Map(prev)
+        for (const [key, data] of batch) updated.set(key, data)
+        return updated
+      })
+    }
+
     // Subscribe to each symbol
     const unsubscribes: Array<() => void> = []
 
     for (const { symbol, exchange } of symbols) {
       const unsubscribe = manager.subscribe(symbol, exchange, mode, (data: SymbolData) => {
-        setMarketData((prev) => {
-          const key = `${data.exchange}:${data.symbol}`
-          const updated = new Map(prev)
-          updated.set(key, data)
-          return updated
-        })
+        pending.set(`${data.exchange}:${data.symbol}`, data)
+        // The first tick after a quiet spell goes out at once
+        flushTimer ??= setTimeout(flush, Math.max(0, lastFlush + throttleMs - Date.now()))
       })
       unsubscribes.push(unsubscribe)
 
@@ -138,11 +160,12 @@ export function useMarketData({
     }
 
     return () => {
+      clearTimeout(flushTimer)
       // Unsubscribe from all symbols
       unsubscribes.forEach((unsub) => unsub())
     }
-    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- re-subscribes only when the symbol set (symbolsKey) or mode changes; the symbols array identity changes every render, and the auto-connect check reads connectionState without re-firing
-  }, [enabled, symbolsKey, mode])
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- re-subscribes only when the symbol set (symbolsKey), mode or throttle changes; the symbols array identity changes every render, and the auto-connect check reads connectionState without re-firing
+  }, [enabled, symbolsKey, mode, throttleMs])
 
   // Connect function (for manual connection)
   const connect = useCallback(async () => {

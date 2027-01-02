@@ -197,6 +197,8 @@ interface UseOptionChainLiveOptions {
    * Defaults to 0, matching the server's DEFAULT_INTEREST_RATES.
    */
   interestRate?: number
+  /** Publish streamed ticks at most once per this many milliseconds */
+  tickThrottleMs?: number
 }
 
 /**
@@ -226,7 +228,13 @@ export function useOptionChainLive(
     pauseWhenHidden: true,
   }
 ) {
-  const { enabled, oiRefreshInterval = 30000, pauseWhenHidden = true, interestRate = 0 } = options
+  const {
+    enabled,
+    oiRefreshInterval = 30000,
+    pauseWhenHidden = true,
+    interestRate = 0,
+    tickThrottleMs,
+  } = options
 
   // Track merged data with WebSocket updates
   const [mergedData, setMergedData] = useState<OptionChainResponse | null>(null)
@@ -289,6 +297,7 @@ export function useOptionChainLive(
     symbols: wsSymbols,
     mode: 'Depth', // Get LTP + Bid/Ask depth
     enabled: enabled && wsSymbols.length > 0,
+    throttleMs: tickThrottleMs,
   })
   const currentWsData = useMemo(() => {
     const relevantKeys = new Set(
