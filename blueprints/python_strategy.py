@@ -646,8 +646,13 @@ def _limits_applied_after_exec() -> bool:
 STRATEGY_MEMORY_LIMIT_MB = int(os.environ.get("STRATEGY_MEMORY_LIMIT_MB", "1024"))
 STRATEGY_CPU_TIME_LIMIT_SEC = 3600  # Max CPU time (1 hour) - resets on each run
 # The file descriptor and process limits set_resource_limits applies.
-STRATEGY_NOFILE_LIMIT = 256
-STRATEGY_NPROC_LIMIT = 256
+# On Linux, RLIMIT_NPROC counts all processes and threads owned by the real UID
+# across the container (including OpenAlgo workers and broker websockets), so a
+# low limit like 256 prevents strategies from starting threads (WebSocket,
+# APScheduler, NumPy/OpenBLAS). Both limits can be overridden via env vars; set
+# to 0 to leave the inherited limit unchanged.
+STRATEGY_NOFILE_LIMIT = int(os.environ.get("STRATEGY_NOFILE_LIMIT", "256"))
+STRATEGY_NPROC_LIMIT = int(os.environ.get("STRATEGY_NPROC_LIMIT", "4096"))
 
 
 def apply_strategy_limits_env(env: dict) -> dict:
@@ -692,10 +697,10 @@ _RLIMIT_BOOTSTRAP = (
     "    if _cpu:\n"
     "        _limit('RLIMIT_CPU', _cpu)\n"
     "    _files = int(os.environ.get('OPENALGO_STRATEGY_NOFILE') or 0)\n"
-    "    if _files:\n"
+    "    if _files > 0:\n"
     "        _limit('RLIMIT_NOFILE', _files)\n"
     "    _procs = int(os.environ.get('OPENALGO_STRATEGY_NPROC') or 0)\n"
-    "    if _procs:\n"
+    "    if _procs > 0:\n"
     "        _limit('RLIMIT_NPROC', _procs)\n"
     "except Exception:\n"
     "    pass\n"
@@ -741,16 +746,32 @@ def set_resource_limits():
             logger.debug(f"Could not set CPU limit: {e}")
 
         # Limit number of open files - prevents file descriptor exhaustion
-        try:
-            resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
-        except (OSError, ValueError) as e:
-            logger.debug(f"Could not set file descriptor limit: {e}")
+        if STRATEGY_NOFILE_LIMIT > 0:
+            try:
+                _soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+                nofile = (
+                    STRATEGY_NOFILE_LIMIT
+                    if hard == resource.RLIM_INFINITY
+                    else min(STRATEGY_NOFILE_LIMIT, hard)
+                )
+                resource.setrlimit(resource.RLIMIT_NOFILE, (nofile, nofile))
+            except (OSError, ValueError) as e:
+                logger.debug(f"Could not set file descriptor limit: {e}")
 
-        # Limit number of processes - prevents fork bombs
-        try:
-            resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
-        except (OSError, ValueError) as e:
-            logger.debug(f"Could not set process limit: {e}")
+        # Limit number of processes/threads - prevents fork bombs while leaving
+        # headroom for the UID's existing threads (e.g. WebSocket, APScheduler,
+        # NumPy/OpenBLAS) on Linux.
+        if STRATEGY_NPROC_LIMIT > 0:
+            try:
+                _soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+                nproc = (
+                    STRATEGY_NPROC_LIMIT
+                    if hard == resource.RLIM_INFINITY
+                    else min(STRATEGY_NPROC_LIMIT, hard)
+                )
+                resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
+            except (OSError, ValueError) as e:
+                logger.debug(f"Could not set process limit: {e}")
 
     except ImportError:
         # resource module not available (Windows)
