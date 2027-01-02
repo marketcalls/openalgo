@@ -191,6 +191,46 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+describe('approximate footprint snapshots', () => {
+  it('reads native second bars for the loaded instrument and labels the chart buckets', async () => {
+    const { terminal, state } = mount()
+    const getBars = vi.fn(async () => [bar(60, 100, 6), bar(65, 100, 4)])
+    Object.assign(state, { availableIntervals: ['5s', '1m'], rest: { getBars } })
+    const snapshot = await terminal.footprintSnapshot(new AbortController().signal)
+    expect(getBars).toHaveBeenCalledWith(
+      expect.objectContaining({
+        symbol: state.sym.symbol,
+        exchange: 'NFO',
+        interval: '5s',
+        from: 60,
+        to: 299,
+      })
+    )
+    expect(snapshot?.source).toBe('5s')
+    expect(snapshot?.labels).toHaveLength(4)
+    expect(snapshot?.columns[0].samples).toBe(2)
+  })
+
+  it('discards a pending result on a symbol switch', async () => {
+    const { terminal, state } = mount()
+    const pending = deferred<Bar[]>()
+    Object.assign(state, { availableIntervals: ['1s'], rest: { getBars: () => pending.promise } })
+    const snapshot = terminal.footprintSnapshot(new AbortController().signal)
+    state.sym = { ...state.sym, symbol: 'OTHER' }
+    pending.resolve([bar(60, 100)])
+    expect(await snapshot).toBeNull()
+  })
+
+  it('never fetches future data during replay', async () => {
+    const { terminal, state } = mount()
+    const getBars = vi.fn(async () => bars)
+    Object.assign(state, { availableIntervals: ['5s'], rest: { getBars } })
+    vi.spyOn(terminal, 'replayActive').mockReturnValue(true)
+    expect(await terminal.footprintSnapshot(new AbortController().signal)).toBeNull()
+    expect(getBars).not.toHaveBeenCalled()
+  })
+})
+
 describe('workspace replay terminal ownership', () => {
   it('publishes picker availability and shades followers without giving them selection ownership', () => {
     const owner = mount()
