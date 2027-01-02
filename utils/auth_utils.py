@@ -948,9 +948,9 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
         session.permanent = True
         set_session_login_time()  # Set the login timestamp
 
-        # Register active session for multi-device tracking, in the same commit:
-        # a device whose login expired spares the stored token only when it
-        # sees that another one signed in.
+        # Register active session for multi-device tracking, under the same
+        # guard: a device whose login expired checks for it there, and spares
+        # the stored token only when it sees that another one signed in.
         session_id = secrets.token_hex(32)
         session["session_id"] = session_id  # Store in cookie for logout cleanup
         register_session(

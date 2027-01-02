@@ -130,7 +130,7 @@ def visitor_at(address: str | None) -> str:
     ip = _parse_ip(address)
     if isinstance(ip, ipaddress.IPv6Address):
         return str(ipaddress.IPv6Network((int(ip), 64), strict=False))
-    return address or "127.0.0.1"
+    return str(ip) if ip is not None else (address or "127.0.0.1")
 
 
 def rate_limit_address() -> str:

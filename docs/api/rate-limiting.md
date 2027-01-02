@@ -235,7 +235,7 @@ Rate limit counters are stored in memory (`memory://`), which means:
 
 ### Key Function
 
-Rate limits are applied per IP address using `rate_limit_address` (`utils/ip_helper.py`) as the key function. Each unique IP address has its own rate limit counter, also behind the reverse proxy the install scripts set up. An IPv6 /64 network counts as one address. Behind a reverse proxy you set up yourself this needs `TRUST_PROXY_HEADERS = 'TRUE'` and a proxy that sets `X-Real-IP`. Without them, all visitors share one counter.
+Rate limits are applied per IP address using `rate_limit_address` (`utils/ip_helper.py`) as the key function. Each unique IP address has its own rate limit counter, also behind the reverse proxy the install scripts set up. An IPv6 /64 network counts as one address. Behind a reverse proxy you set up yourself this needs `TRUST_PROXY_HEADERS = 'TRUE'` and a proxy that sets `X-Real-IP` (or adds the visitor as the last `X-Forwarded-For` entry). Without them, all visitors share one counter.
 
 Failed sign-ins also count for the account as a whole: 25 wrong passwords a minute and 100 an hour, `LOGIN_RATE_LIMIT_HOUR` wrong sign-in codes and `RESET_RATE_LIMIT` wrong password reset codes, from all addresses together. A stranger cannot use this limit to keep the trader out: a browser that signed in before has a count of its own, and the limit does not apply at an address that signed in during the last 30 days.
 

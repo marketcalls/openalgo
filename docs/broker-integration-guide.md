@@ -1029,6 +1029,8 @@ limiter = Limiter(
 )
 ```
 
+Behind a reverse proxy, each visitor has their own count only with `TRUST_PROXY_HEADERS = 'TRUE'` and a proxy that sets `X-Real-IP`, as our install scripts do. Leave it `'FALSE'` when OpenAlgo is reached directly, or a visitor could name any address.
+
 ### Rate Limit Categories
 
 | Category | Default | Environment Variable | Applied To |

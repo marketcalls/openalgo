@@ -478,7 +478,14 @@ def revoke_user_tokens(revoke_db_tokens=True):
                         return None
                     return "login_failed", "Another broker login completed meanwhile."
 
-                # The devices go in the same commit, and the slow feed teardown
+                def superseded():
+                    """Whether a login was stored since. It closes the old feed itself."""
+                    if _stored_login(username) == ended:
+                        return False
+                    logger.info(f"Auto-expiry: {username} logged in again, nothing more to end")
+                    return True
+
+                # The devices go under the same guard, and the slow feed teardown
                 # comes last: a login that completes meanwhile keeps its own.
                 after = []
                 try:
@@ -486,6 +493,7 @@ def revoke_user_tokens(revoke_db_tokens=True):
                         inserted_id = upsert_auth(
                             username, "", "", revoke=True, fence=fence, defer=after
                         )
+                        ended = _stored_login(username)
                         clear_user_sessions(username)
                 except AuthCommitRefused:
                     logger.info(f"Auto-expiry: {username} logged in again meanwhile, token kept")
@@ -496,6 +504,8 @@ def revoke_user_tokens(revoke_db_tokens=True):
                 else:
                     logger.error(f"Auto-expiry: Failed to revoke auth tokens for user: {username}")
 
+                if superseded():
+                    return
                 try:
                     from extensions import socketio
 
@@ -519,6 +529,8 @@ def revoke_user_tokens(revoke_db_tokens=True):
                 except Exception as socket_error:
                     logger.warning(f"Error broadcasting auto-expiry logout: {socket_error}")
 
+                if superseded():
+                    return
                 for effect in after:
                     effect()
             else:

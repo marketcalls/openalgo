@@ -221,3 +221,4 @@ def test_an_ipv6_network_counts_as_one_visitor(monkeypatch):
     assert counted_as("2001:db8:1:2::3") == counted_as("2001:db8:1:2:ffff::4")
     assert counted_as("2001:db8:1:2::3") != counted_as("2001:db8:1:3::3")
     assert counted_as("203.0.113.66") != counted_as("203.0.113.67")
+    assert counted_as("::ffff:203.0.113.66") == counted_as("203.0.113.66")

@@ -100,7 +100,7 @@ from flask_limiter import Limiter
 from utils.ip_helper import rate_limit_address
 
 limiter = Limiter(
-    key_func=rate_limit_address,  # Rate limit by visitor, also behind a proxy
+    key_func=rate_limit_address,  # By visitor. Behind a proxy: TRUST_PROXY_HEADERS
     storage_uri="memory://",       # In-memory storage
     strategy="moving-window"       # Sliding window algorithm
 )
@@ -198,6 +198,8 @@ five per minute # Must be number
 def rate_limit_exceeded(e):
     """Custom handler for 429 Too Many Requests"""
     from flask import redirect, request
+
+    from utils.ip_helper import get_real_ip
 
     # Log rate limit hit
     logger.warning(f"Rate limit exceeded for {get_real_ip()}: {request.path}")

@@ -2393,6 +2393,51 @@ def test_a_login_during_the_teardown_of_an_expired_one_keeps_its_device(
     assert len(auth_db.get_active_sessions(USER)) == 1
 
 
+@pytest.mark.parametrize("moment", ["before the notice", "before the old feed closes"])
+def test_a_login_stored_since_keeps_its_pages_and_its_feed(
+    stores, environment, commit, monkeypatch, moment
+):
+    """What ending an expired login still has to do would end the new one's."""
+    from flask import session
+
+    from extensions import socketio
+    from utils.session import revoke_user_tokens
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    yesterday = last_rollover_boundary() - timedelta(hours=1)
+    told, stopped = [], []
+    clear_user_sessions = auth_db.clear_user_sessions
+
+    def log_in_again():
+        monkeypatch.setattr(auth_db, "clear_user_sessions", clear_user_sessions)
+        _commit("zerodha", "token-of-today")
+
+    def clear(username):
+        clear_user_sessions(username)
+        if moment == "before the notice":
+            log_in_again()
+
+    def emit(event, *_args, **_options):
+        if event == "force_logout":
+            told.append(event)
+            log_in_again()
+
+    monkeypatch.setattr(auth_db, "clear_user_sessions", clear)
+    monkeypatch.setattr(socketio, "emit", emit)
+    monkeypatch.setattr(
+        "services.order_update_service.stop_order_update_adapter", lambda user: stopped.append(user)
+    )
+
+    with _app().test_request_context("/"):
+        session.update(user=USER, logged_in=True, login_time=yesterday.isoformat())
+        revoke_user_tokens(revoke_db_tokens=True)
+
+    assert len(told) == (0 if moment == "before the notice" else 1)
+    assert stopped == []
+    assert auth_db.get_auth_token(USER) == "token-of-today"
+
+
 def test_a_crypto_login_ends_a_resumed_one_too(stores, environment, commit):
     """A password change ended the login that was resumed afterwards."""
     environment.write(ENV_ZERODHA)
