@@ -31,6 +31,7 @@ import { useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { ensureCalendarIntervals, ensureInterval } from '@/lib/chart/intervalRegistry'
 import { buildChartTheme, volumeColor } from '@/lib/trading/chartTheme'
 import { loadCustomIndicators } from '@/lib/trading/customIndicators'
+import { volumeHistogramType } from '@/lib/trading/volumeCandles'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 
@@ -320,6 +321,7 @@ export function OpenAlgoChart({
       const startInterval = ensureInterval(p.interval) ? p.interval : FALLBACK_INTERVAL
       if (startInterval !== p.interval) p.onIntervalRejected?.(p.interval)
 
+      volumeHistogramType(p.chartType)
       const widget = createWidget(host, {
         feed,
         loading: {
@@ -401,6 +403,7 @@ export function OpenAlgoChart({
     }
   }, [feed, persistKey, topbar, rail, statusline, indicators])
 
+  const volumeChartType = chartType === 'volume-candle' ? chartType : 'candlestick'
   /**
    * The volume histogram.
    *
@@ -412,6 +415,7 @@ export function OpenAlgoChart({
     const widget = widgetRef.current
     if (!ready || !widget) return
 
+    const histogramType = volumeHistogramType(volumeChartType)
     if (!volume) {
       volumeSeries.current?.remove()
       volumeSeries.current = null
@@ -420,7 +424,7 @@ export function OpenAlgoChart({
     if (volumeSeries.current) return
 
     const theme = useThemeStore.getState()
-    const series = widget.chart.addSeries('histogram', {
+    const series = widget.chart.addSeries(histogramType, {
       paneIndex: 0,
       // '' is the hidden overlay scale: the histogram sits under the candles
       // and draws no axis of its own.
@@ -439,7 +443,7 @@ export function OpenAlgoChart({
       volumeSeries.current?.remove()
       volumeSeries.current = null
     }
-  }, [volume, ready])
+  }, [volume, ready, volumeChartType])
 
   // Theme, re-applied rather than rebuilt. `ready` is in the deps so the first
   // pass runs once the widget exists, not before.

@@ -322,6 +322,7 @@ import {
   readProfileSettings,
 } from './profileSettings'
 import { profileSettingsView } from './profileSettingsView'
+import { VOLUME_HISTOGRAM, volumeHistogramType } from './volumeCandles'
 import {
   VOLUME_DEFAULTS,
   volumeAverage,
@@ -2668,6 +2669,7 @@ export class TradingTerminal {
     })
     this.cb.onBrandingChange?.(this.brandingLink())
     const cfg = CHART_TYPES[this.ctype] || CHART_TYPES.candlestick
+    const volumeType = volumeHistogramType(this.ctype)
     const dp = this.dp()
     const style: SeriesStyle = cfg.baseline
       ? { baseValue: this.rawBars.reduce((s, b) => s + b.close, 0) / (this.rawBars.length || 1) }
@@ -2710,7 +2712,7 @@ export class TradingTerminal {
     // pane of its own: it autoscales independently but draws no axis, so the
     // right-hand column stays a clean price ladder instead of stacking a second
     // numeric scale beside it. The top margin pins the bars to the bottom fifth.
-    this.volume = this.chart.addSeries('histogram', {
+    this.volume = this.chart.addSeries(volumeType, {
       paneIndex: 0,
       priceScaleId: '',
       style: { color: volumeColor(mode, appMode) },
@@ -7942,7 +7944,9 @@ export class TradingTerminal {
       }
       const volume = report.series.find(
         (series) =>
-          series.paneIndex === 0 && series.priceScaleId === '' && series.type === 'histogram'
+          series.paneIndex === 0 &&
+          series.priceScaleId === '' &&
+          (series.type === 'histogram' || series.type === VOLUME_HISTOGRAM)
       )
       if (volume) this.volume?.applyOptions(volume.style)
       const average = report.series.find(
