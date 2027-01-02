@@ -45,6 +45,24 @@ export function formatExposure(value: number, signed = false): string {
   return `${sign}${body}`
 }
 
+/** The API returns crore values. Pick a display unit by absolute magnitude. */
+export function exposureScale(magnitude: number) {
+  if (magnitude >= 1) return { unit: 'Cr', multiplier: 1, decimals: 2 }
+  if (magnitude >= 0.01) return { unit: 'L', multiplier: 100, decimals: 1 }
+  return { unit: 'K', multiplier: 10_000, decimals: 1 }
+}
+
+export function formatExposureWithUnit(value: number): string {
+  if (!Number.isFinite(value)) return ''
+  const magnitude = Math.abs(value)
+  const { unit, multiplier, decimals } = exposureScale(magnitude)
+  const scaled = magnitude * multiplier
+  const sign = value < 0 ? '-' : value > 0 ? '+' : ''
+  const number =
+    scaled > 0 && scaled < 0.1 ? Number(scaled.toPrecision(2)) : scaled.toFixed(decimals)
+  return `${sign}${number} ${unit}`
+}
+
 /** Expiry code as the API takes it: 28-AUG-2026 or 28-AUG-26 becomes 28AUG26. */
 export function toApiExpiry(expiry: string): string {
   if (!expiry) return ''
