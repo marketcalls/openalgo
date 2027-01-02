@@ -61,6 +61,26 @@ describe('the rail keeps its size', () => {
   })
 })
 
+describe('crosshair', () => {
+  it('can be picked from the cursor menu', async () => {
+    const { onPick } = rail()
+    await userEvent.click(screen.getByRole('button', { name: 'Cursor menu' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Crosshair' }))
+    expect(onPick).toHaveBeenCalledWith('crosshair')
+  })
+
+  it('returns to Cursor from the rail button or Escape', () => {
+    const { onPick } = rail({ tool: 'crosshair' })
+    const button = screen.getByRole('button', { name: 'Crosshair' })
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(button)
+    expect(onPick).toHaveBeenCalledWith(null)
+    onPick.mockClear()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onPick).toHaveBeenCalledWith(null)
+  })
+})
+
 describe('eraser', () => {
   it('is picked from the cursor flyout and shown on the cursor button', async () => {
     const { onPick, view } = rail()

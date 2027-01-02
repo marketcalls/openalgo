@@ -8,7 +8,7 @@
  * list.
  *
  * The chart is the priority on this page, so the rail never grows a column:
- * the eraser lives in the cursor's flyout, the magnet modes in the magnet's,
+ * crosshair and eraser live in the cursor's flyout, the magnet modes in the magnet's,
  * and the actions on the selection (hide, lock, delete, select all, remove
  * all) in the trash button's. The one addition is the fold at the foot, which
  * gives the rail's width back to the chart.
@@ -27,7 +27,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { ERASER_TOOL } from '@/lib/trading/drawingActions'
+import { CROSSHAIR_TOOL, ERASER_TOOL } from '@/lib/trading/drawingActions'
 import { chartMayTakeKey, MOD_KEY } from '@/lib/trading/drawingKeys'
 import { DRAW_GROUPS, drawToolIcon } from '@/lib/trading/drawTools'
 import { ChromeIcon } from '@/lib/trading/glyphs'
@@ -208,6 +208,8 @@ export function DrawingRail({
   )
   const activeGroup = groupOf(stats.tool)
   const erasing = stats.tool === ERASER_TOOL
+  const inspecting = stats.tool === CROSSHAIR_TOOL
+  const cursorLabel = inspecting ? 'Crosshair' : erasing ? 'Eraser' : 'Cursor'
 
   // An armed tool becomes its group's last one, wherever it was armed from
   // (a flyout row, a keyboard chord), so the button shows what it will pick.
@@ -294,33 +296,42 @@ export function DrawingRail({
       )}
       data-drawing-rail
     >
-      {/* Cursor, with the eraser in its flyout */}
+      {/* Cursor, with crosshair and eraser in its flyout */}
       <DropdownMenu {...menu('cursor')}>
         <Tip
           side="right"
           disabled={open === 'cursor'}
           tip={{
-            title: erasing ? 'Eraser' : 'Cursor',
+            title: cursorLabel,
             chord: 'Esc',
-            sub: erasing
-              ? 'Click a drawing to delete it. Esc returns to the cursor.'
-              : 'Select and move drawings. Right-click for the eraser.',
+            sub: inspecting
+              ? 'Drag to inspect prices. Tap here to return to the cursor.'
+              : erasing
+                ? 'Click a drawing to delete it. Esc returns to the cursor.'
+                : 'Select and move drawings. Open the cursor menu for Crosshair or Eraser.',
           }}
         >
           <div className="oa-rail__slot">
             <button
               type="button"
-              aria-label={erasing ? 'Eraser' : 'Cursor'}
-              aria-pressed={erasing || !stats.tool}
+              aria-label={cursorLabel}
+              aria-pressed={inspecting || erasing || !stats.tool}
               onClick={() => onPick(null)}
               onContextMenu={(e) => {
                 e.preventDefault()
                 setOpen('cursor')
               }}
-              className={cn(btn, open === 'cursor' && !(erasing || !stats.tool) && OPENED)}
+              className={cn(
+                btn,
+                open === 'cursor' && !(inspecting || erasing || !stats.tool) && OPENED
+              )}
             >
               <span className="oa-rail__glyph">
-                {erasing ? chrome('eraser') : drawToolIcon('cursor')}
+                {inspecting
+                  ? chrome('crosshair')
+                  : erasing
+                    ? chrome('eraser')
+                    : drawToolIcon('cursor')}
               </span>
             </button>
             <Caret label="Cursor menu" />
@@ -336,6 +347,16 @@ export function DrawingRail({
               <span className="flex-1">Cursor</span>
               <span className={cn(CHORD, !stats.tool && CHORD_ON)}>Esc</span>
             </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => onPick(CROSSHAIR_TOOL)}
+              className={cn(ROW, inspecting && ROW_ON)}
+            >
+              <span className="grid size-5 shrink-0 place-items-center">
+                {rowChrome('crosshair', inspecting ? 'text-brand' : undefined)}
+              </span>
+              <span className="flex-1">Crosshair</span>
+            </DropdownMenuItem>
+            <p className={NOTE}>Tap or drag to inspect a candle without moving the chart.</p>
             <DropdownMenuItem
               onSelect={() => onPick(ERASER_TOOL)}
               className={cn(ROW, erasing && ROW_ON)}

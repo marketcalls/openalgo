@@ -264,6 +264,7 @@ import {
 import { CHART_TYPES, volumeUnderElements } from './chartTypes'
 import { COMPARISON_PALETTE } from './comparisonColors'
 import {
+  CROSSHAIR_TOOL,
   type DrawLevels,
   type DrawSelectionDetails,
   type DrawTier,
@@ -271,6 +272,7 @@ import {
   drawingCounts,
   drawingToolName,
   ERASER_TOOL,
+  inspectCandles,
   levelsOf,
   levelsPatches,
   selectableIds,
@@ -1172,6 +1174,7 @@ export class TradingTerminal {
   /** The draw tier's helpers the drawing actions use, once the tier is fetched. */
   private drawTier: DrawTier | null = null
   private drawTool: string | null = null
+  private releaseCrosshair: (() => void) | null = null
   private drawMagnet = false
   private drawMagnetMode: MagnetMode = 'off'
   private drawStay = false
@@ -3370,7 +3373,7 @@ export class TradingTerminal {
       return
     }
     if (draw.erasing()) draw.setEraser(false)
-    draw.setTool(tool)
+    draw.setTool(tool === CROSSHAIR_TOOL ? null : tool)
   }
 
   /**
@@ -3379,6 +3382,12 @@ export class TradingTerminal {
    * so the engine's hover hints (a grab hand over a handle) still win.
    */
   private syncToolCursor(): void {
+    if (this.drawTool === CROSSHAIR_TOOL) {
+      this.releaseCrosshair ??= inspectCandles(this.container)
+    } else {
+      this.releaseCrosshair?.()
+      this.releaseCrosshair = null
+    }
     const cursor = this.drawTier ? toolCursorValue(this.drawTier, this.drawTool) : null
     if (cursor) this.container.style.setProperty('--tool-cursor', cursor)
     else this.container.style.removeProperty('--tool-cursor')
@@ -3386,7 +3395,9 @@ export class TradingTerminal {
 
   private afterDrawChange(): void {
     if (!this.draw) return
-    const tool = this.draw.erasing() ? ERASER_TOOL : this.draw.activeTool()
+    const tool = this.draw.erasing()
+      ? ERASER_TOOL
+      : (this.draw.activeTool() ?? (this.drawTool === CROSSHAIR_TOOL ? CROSSHAIR_TOOL : null))
     const toolChanged = tool !== this.drawTool
     this.drawTool = tool
     if (toolChanged) this.syncToolCursor()
@@ -3683,7 +3694,15 @@ export class TradingTerminal {
     return pasted.length
   }
 
-  /** Arm a drawing tool, or the eraser, or pass null to return to the cursor. */
+  /** Give the next press to a replay or indicator picker, including on touch. */
+  private endInspection(): void {
+    if (this.drawTool !== CROSSHAIR_TOOL) return
+    this.drawTool = null
+    this.syncToolCursor()
+    this.cb.onDrawChange?.(this.drawStats())
+  }
+
+  /** Arm a drawing tool, crosshair or eraser, or pass null to return to the cursor. */
   async setDrawTool(id: string | null): Promise<void> {
     this.drawEnabled = true
     this.drawTool = id
@@ -5308,6 +5327,7 @@ export class TradingTerminal {
       onValue(null)
       return () => {}
     }
+    this.endInspection()
     const zone = chart.timezone()
     const clock = (time: number) =>
       `${utcSecondsToZonedDateString(time, zone)} ${formatZonedTime(time, zone)}`
@@ -6247,6 +6267,7 @@ export class TradingTerminal {
       void this.beginReplayAt(startIndex)
       return
     }
+    this.endInspection()
     this.replayPicking = true
     this.syncAlertPause()
     this.replayPickIndex = Math.floor(this.shownBars.length / 4)
@@ -8229,6 +8250,8 @@ export class TradingTerminal {
   }
 
   destroy() {
+    this.releaseCrosshair?.()
+    this.releaseCrosshair = null
     if (this.destroyed) return
     // Optional: a terminal built without its fields (a test double) has none.
     this.undoHistory?.destroy()
