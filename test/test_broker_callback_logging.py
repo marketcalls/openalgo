@@ -154,7 +154,9 @@ def test_dhan_initiation_never_logs_the_single_use_consent_app_id(monkeypatch) -
         session["user"] = "alice"
         response = initiate()
 
-    assert SENTINEL in response
+    assert response.status_code == 302
+    assert response.headers["Location"] == f"https://dhan.example/login?consentAppId={SENTINEL}"
+    assert "<script" not in response.get_data(as_text=True).lower()
     assert SENTINEL not in "\n".join(capture.messages)
 
 
