@@ -131,6 +131,7 @@ import {
   prepareSessionHours,
   sessionCalendar,
   sessionCalendarRevision,
+  sessionExchange,
 } from './sessionHours'
 import { TerminalComparisons } from './terminalComparisons'
 import { createTradingTimeframes } from './timeframeFeed'
@@ -2662,7 +2663,11 @@ export class TradingTerminal {
         : { interval: this.interval }
     )
     // Trading hours for the axis past the last bar and the bottom bar's status.
-    applySessionHours(this.chart, this.sym?.exchange ?? '', this.apiKey)
+    applySessionHours(
+      this.chart,
+      sessionExchange(this.sym?.symbol ?? '', this.sym?.exchange ?? ''),
+      this.apiKey
+    )
     this.offBranding = this.chart.on('branding:changed', () => {
       this.cb.onBrandingChange?.(this.brandingLink())
     })
