@@ -2438,6 +2438,37 @@ def test_a_login_stored_since_keeps_its_pages_and_its_feed(
     assert auth_db.get_auth_token(USER) == "token-of-today"
 
 
+def test_the_old_feed_closes_when_the_store_cannot_be_read_again(
+    stores, environment, commit, monkeypatch
+):
+    from flask import session
+
+    import utils.session as session_utils
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    yesterday = last_rollover_boundary() - timedelta(hours=1)
+    stopped = []
+    stored_login = session_utils._stored_login
+
+    def unreadable_once_ended(username):
+        stored = stored_login(username)
+        if stored[2]:
+            raise RuntimeError("database is locked")
+        return stored
+
+    monkeypatch.setattr(session_utils, "_stored_login", unreadable_once_ended)
+    monkeypatch.setattr(
+        "services.order_update_service.stop_order_update_adapter", lambda user: stopped.append(user)
+    )
+
+    with _app().test_request_context("/"):
+        session.update(user=USER, logged_in=True, login_time=yesterday.isoformat())
+        session_utils.revoke_user_tokens(revoke_db_tokens=True)
+
+    assert stopped == [USER]
+
+
 def test_a_crypto_login_ends_a_resumed_one_too(stores, environment, commit):
     """A password change ended the login that was resumed afterwards."""
     environment.write(ENV_ZERODHA)

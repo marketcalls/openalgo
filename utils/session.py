@@ -480,7 +480,12 @@ def revoke_user_tokens(revoke_db_tokens=True):
 
                 def superseded():
                     """Whether a login was stored since. It closes the old feed itself."""
-                    if _stored_login(username) == ended:
+                    try:
+                        stored = _stored_login(username)
+                    except Exception:
+                        logger.exception("Could not read whether another login was stored")
+                        return False
+                    if stored is None or stored[2]:
                         return False
                     logger.info(f"Auto-expiry: {username} logged in again, nothing more to end")
                     return True
@@ -493,7 +498,6 @@ def revoke_user_tokens(revoke_db_tokens=True):
                         inserted_id = upsert_auth(
                             username, "", "", revoke=True, fence=fence, defer=after
                         )
-                        ended = _stored_login(username)
                         clear_user_sessions(username)
                 except AuthCommitRefused:
                     logger.info(f"Auto-expiry: {username} logged in again meanwhile, token kept")
