@@ -6,6 +6,16 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind
 each fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Cancel all and an unread order book
+
+- **Cancel all now fails closed when no cancellation was reported and the shared
+  HTTP client recorded a failed order-book read.** This prevents the service
+  from reporting "Canceled 0 orders" for the unreadable-book cases covered by
+  the shared client; plugins that bypass that client or have broker-specific
+  empty-book handling remain outside this guard.
+
 ## [3.0.0.1] - 2027-01-02
 
 ### Security Update
