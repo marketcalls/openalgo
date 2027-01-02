@@ -1,9 +1,9 @@
 import json
 import os
-
-import httpx
 import threading
 import time
+
+import httpx
 
 from broker.dhan.api.baseurl import get_url
 from broker.dhan.mapping.transform_data import (
@@ -18,7 +18,11 @@ from database.auth_db import get_auth_token, get_user_id, verify_api_key
 from database.token_db import get_br_symbol, get_oa_symbol, get_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    PositionReadError,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
@@ -151,7 +155,6 @@ def _get_cached_positions(auth):
 def _invalidate_position_cache(auth):
     """Invalidate the position cache so the next queued order fetches fresh data."""
     _position_cache.invalidate(auth)
-
 
 
 def get_open_position(tradingsymbol, exchange, product, auth):
@@ -351,54 +354,56 @@ def place_smartorder_api(data, auth):
 
 
 def close_all_positions(current_api_key, auth):
-    AUTH_TOKEN = auth
-    # Fetch the current open positions
-    positions_response = get_positions(AUTH_TOKEN)
-    logger.debug(f"Positions response for closing all: {positions_response}")
+    try:
+        positions = read_position_book("dhan", lambda: get_positions(auth), _position_book_ok)
+    except PositionReadError as exc:
+        return {"status": "error", "message": str(exc)}, 500
 
-    # Check if the positions data is null or empty
-    if positions_response is None or not positions_response:
+    if not positions:
         return {"message": "No Open Positions Found"}, 200
 
-    if positions_response:
-        # Loop through each position to close
-        for position in positions_response:
-            # Skip if net quantity is zero
-            if int(position["netQty"]) == 0:
-                continue
+    failures = []
+    for position in positions:
+        net_qty = int(position["netQty"])
+        if net_qty == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if int(position["netQty"]) > 0 else "BUY"
-            quantity = abs(int(position["netQty"]))
+        exchange = map_exchange(position["exchangeSegment"])
+        symbol = get_symbol(position["securityId"], exchange)
+        payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": "SELL" if net_qty > 0 else "BUY",
+            "exchange": exchange,
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["productType"]),
+            "quantity": str(abs(net_qty)),
+        }
 
-            # print(f"Trading Symbol : {position['tradingsymbol']}")
-            # print(f"Exchange : {position['exchange']}")
+        try:
+            response, body, order_id = place_order_api(payload, auth)
+        except Exception:
+            # An order may have reached Dhan before a timeout. Never retry it here.
+            logger.exception(f"Could not confirm Dhan exit order for {exchange}:{symbol}")
+            failures.append(f"{exchange}:{symbol}")
+            continue
+        if (
+            response.status_code not in (200, 201)
+            or not order_id
+            or body.get("orderStatus") in ("REJECTED", "CANCELLED", "EXPIRED")
+        ):
+            failures.append(f"{exchange}:{symbol}")
 
-            # get openalgo symbol to send to placeorder function
-            symbol = get_symbol(position["securityId"], map_exchange(position["exchangeSegment"]))
-            logger.debug(f"The Symbol is {symbol}")
-
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": map_exchange(position["exchangeSegment"]),
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["productType"]),
-                "quantity": str(quantity),
-            }
-
-            logger.debug(f"Close position payload: {place_order_payload}")
-
-            # Place the order to close the position
-            _, api_response, _ = place_order_api(place_order_payload, AUTH_TOKEN)
-
-            logger.debug(f"Close position response: {api_response}")
-
-            # Note: Ensure place_order_api handles any errors and logs accordingly
-
+    _invalidate_position_cache(auth)
+    if failures:
+        return {
+            "status": "error",
+            "message": (
+                f"Could not confirm exit orders for {', '.join(failures)}. "
+                "Check the Dhan order book and positions before retrying."
+            ),
+        }, 500
     return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
 
 
