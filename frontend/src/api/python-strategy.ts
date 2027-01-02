@@ -1,5 +1,4 @@
 import type {
-  EnvironmentVariables,
   LogContent,
   LogFile,
   MasterContractStatus,
@@ -7,6 +6,7 @@ import type {
   PythonStrategyContent,
   ScheduleConfig,
   StrategyExchangeList,
+  StrategyParameters,
 } from '@/types/python-strategy'
 import type { ApiResponse } from '@/types/trading'
 import { webClient } from './client'
@@ -63,12 +63,14 @@ export const pythonStrategyApi = {
       stop_time: string | null
       days: string[]
       exchange?: string
+      parameters?: StrategyParameters
     }
   ): Promise<ApiResponse<{ strategy_id: string }>> => {
     const formData = new FormData()
     formData.append('strategy_name', name)
     formData.append('strategy_file', file)
     formData.append('exchange', schedule.exchange || 'NSE')
+    if (schedule.parameters) formData.append('parameters', JSON.stringify(schedule.parameters))
     // Add schedule fields
     formData.append('schedule_start', schedule.start_time)
     // Left out for a 24/7 crypto strategy: FormData would send null as the
@@ -192,11 +194,13 @@ export const pythonStrategyApi = {
   },
 
   /**
-   * Get environment variables
+   * Only the overrides saved on this card. Never request the inherited environment.
    */
-  getEnvVariables: async (strategyId: string): Promise<EnvironmentVariables> => {
-    const response = await webClient.get<EnvironmentVariables>(`/python/env/${strategyId}`)
-    return response.data
+  getEnvVariables: async (strategyId: string): Promise<StrategyParameters> => {
+    const response = await webClient.get<{ parameters: StrategyParameters }>(
+      `/python/env/${strategyId}`
+    )
+    return response.data.parameters
   },
 
   /**
@@ -204,9 +208,11 @@ export const pythonStrategyApi = {
    */
   saveEnvVariables: async (
     strategyId: string,
-    variables: EnvironmentVariables
+    parameters: StrategyParameters
   ): Promise<ApiResponse<void>> => {
-    const response = await webClient.post<ApiResponse<void>>(`/python/env/${strategyId}`, variables)
+    const response = await webClient.post<ApiResponse<void>>(`/python/env/${strategyId}`, {
+      parameters,
+    })
     return response.data
   },
 

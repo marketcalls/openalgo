@@ -270,7 +270,7 @@ EXCHANGE = os.getenv(
 STRATEGY_NAME = os.getenv("STRATEGY_NAME", "MyStrategy")
 STRATEGY_ID = os.getenv("STRATEGY_ID", "")
 
-# All custom parameters from the upload form are also available:
+# Read a custom parameter saved for this strategy.
 MY_PARAM = os.getenv("MY_PARAM", "default_value")`
 
 export const copyToClipboard = (text: string) => {

@@ -158,8 +158,12 @@ export default function PythonStrategyGuide() {
             The host injects <code>OPENALGO_API_KEY</code>, <code>STRATEGY_ID</code>,{' '}
             <code>STRATEGY_NAME</code>, and <code>OPENALGO_STRATEGY_EXCHANGE</code> into each
             strategy's environment. Your <code>.env</code> variables (like <code>HOST_SERVER</code>,{' '}
-            <code>WEBSOCKET_URL</code>) are also inherited. Custom parameters from the upload form
-            become additional env vars.
+            <code>WEBSOCKET_URL</code>) are also inherited.
+          </p>
+          <p className="text-text-2 mt-2">
+            Set custom values during upload or open <strong>Parameters</strong> under a strategy's
+            name. Changes apply only to that strategy on its next start. Remove a row to inherit the
+            host value again. Values are saved as plain text, so keep secrets out of this form.
           </p>
         </div>
         <div className="bg-raised p-3 rounded-md">

@@ -16,6 +16,12 @@ For SDK methods, request fields and complete examples, use the [Python SDK refer
 
 Scripts are stored under `strategies/scripts/`; configuration is under `strategies/strategy_configs.json`. On Docker, the `strategies` volume preserves them across container rebuilds.
 
+## Set Parameters for One Strategy
+
+During upload, choose **Add parameter** under **Environment / Parameters**. For an existing strategy, open **Parameters** under its name in the strategy list. Enter a name such as `LOT_SIZE` and a value such as `25`. Your script can read it with `os.getenv("LOT_SIZE")`.
+
+Each strategy has its own values. Saving changes affects only its next start, even when two strategies run the same script. Remove a row to inherit the host value again. An empty value sets an empty string. Parameters are saved in plain text, so keep passwords and API keys out of this form.
+
 ## Schedule and Start
 
 All schedule times are **IST**. For securities exchanges, the host follows the calendar database, including holidays, partial sessions and special sessions. A run stops at the earlier of its configured stop time or that exchange's session close. Do not assume every exchange follows NSE hours.
@@ -64,7 +70,7 @@ client = api(
 print(client.ping())
 ```
 
-Install dependencies in the environment used by OpenAlgo; the host does not create a separate virtual environment per strategy. Strategy-specific environment settings are available from the strategy list. Python files execute as programs on your server; review code before uploading it.
+Install dependencies in the environment used by OpenAlgo; the host does not create a separate virtual environment per strategy. Python files execute as programs on your server; review code before uploading it.
 
 ## Logs and Recovery
 

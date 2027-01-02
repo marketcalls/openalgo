@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Square,
   Trash2,
 } from 'lucide-react'
@@ -46,6 +47,7 @@ import { showToast } from '@/utils/toast'
 import { PyBand } from './parts/PyBand'
 import { StrategyStatusPill } from './parts/StrategyStatusPill'
 import { BAND_BUTTON, INSET, MICRO, RULE } from './parts/styles'
+import { ParametersDialog } from './StrategyParameters'
 
 /*
  * One strategy's cells. A block below 1024 (name and status, the status
@@ -90,6 +92,7 @@ export default function PythonStrategyIndex() {
   const [masterStatus, setMasterStatus] = useState<MasterContractStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const [parameterStrategy, setParameterStrategy] = useState<PythonStrategy | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [strategyToDelete, setStrategyToDelete] = useState<PythonStrategy | null>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
@@ -494,6 +497,19 @@ export default function PythonStrategyIndex() {
                     <span className="text-text-3 font-mono text-xs leading-4 [overflow-wrap:anywhere]">
                       {strategy.file_name}
                     </span>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="mt-1 h-auto min-h-11 max-w-full flex-wrap justify-start gap-y-0 self-start px-1 md:min-h-9 xl:min-h-6"
+                      aria-label={`Parameters for ${strategy.name}`}
+                      onClick={() => setParameterStrategy(strategy)}
+                    >
+                      <SlidersHorizontal aria-hidden="true" />
+                      Parameters
+                      <span className="text-text-3">
+                        {strategy.parameter_count ?? 0} configured
+                      </span>
+                    </Button>
                   </div>
 
                   <div className="max-lg:contents lg:flex lg:min-w-0 lg:flex-col lg:justify-center lg:[grid-area:status]">
@@ -679,6 +695,15 @@ export default function PythonStrategyIndex() {
           </ul>
         )}
       </div>
+
+      {parameterStrategy && (
+        <ParametersDialog
+          key={parameterStrategy.id}
+          strategy={parameterStrategy}
+          onClose={() => setParameterStrategy(null)}
+          onSaved={() => fetchData(true)}
+        />
+      )}
 
       {/* Delete Dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

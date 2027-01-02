@@ -5,6 +5,7 @@ export interface PythonStrategy {
   name: string
   file_name: string
   exchange: string
+  parameter_count?: number
   status: 'stopped' | 'running' | 'error' | 'scheduled' | 'paused' | 'manually_stopped'
   status_message?: string
   process_id: number | null
@@ -44,9 +45,23 @@ export interface LogContent {
   last_updated: string
 }
 
-export interface EnvironmentVariables {
-  regular: Record<string, string>
-  secure: Record<string, string>
+export type StrategyParameters = Record<string, string>
+
+export interface ParameterRow {
+  id: number
+  name: string
+  value: string
+}
+
+export function toParameters(rows: ParameterRow[]): StrategyParameters {
+  // Reject duplicates before converting to an object. On Windows names ignore case.
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const name = row.name.toUpperCase()
+    if (seen.has(name)) throw new Error(`Duplicate parameter name: ${row.name}.`)
+    seen.add(name)
+  }
+  return Object.fromEntries(rows.map(({ name, value }) => [name, value]))
 }
 
 export interface ScheduleConfig {

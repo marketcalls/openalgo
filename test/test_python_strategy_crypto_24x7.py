@@ -215,7 +215,7 @@ def test_upload_without_a_stop_time(ps, monkeypatch, tmp_path, exchange, stored_
 
     scheduler = FakeScheduler()
     monkeypatch.setattr(ps, "SCHEDULER", scheduler)
-    monkeypatch.setattr(ps, "save_configs", lambda: None)
+    monkeypatch.setattr(ps, "save_configs", lambda: True)
     monkeypatch.setattr(ps, "STRATEGIES_DIR", tmp_path)
 
     app = Flask(__name__)
