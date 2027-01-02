@@ -172,68 +172,73 @@ class ExecutionEngine:
                 SandboxOrders.order_status.in_(["open", "trigger pending"])
             ).all()
 
+            # No early return on an empty book (issue #2983). This used to
+            # `return` here, which also skipped the GTT check at the end of the
+            # cycle -- and a GTT is precisely what is left resting when the only
+            # thing a user still holds is a stop or a target. During a WebSocket
+            # outage the polling fallback then never fired it, so a crossed
+            # trigger waited for the feed to come back.
             if not pending_orders:
                 logger.debug("No pending orders to process")
-                return
+            else:
+                logger.info(f"Processing {len(pending_orders)} pending orders")
 
-            logger.info(f"Processing {len(pending_orders)} pending orders")
+                # Group orders by user and symbol for efficient quote fetching
+                orders_by_symbol = {}
+                for order in pending_orders:
+                    key = (order.symbol, order.exchange)
+                    if key not in orders_by_symbol:
+                        orders_by_symbol[key] = []
+                    orders_by_symbol[key].append(order)
 
-            # Group orders by user and symbol for efficient quote fetching
-            orders_by_symbol = {}
-            for order in pending_orders:
-                key = (order.symbol, order.exchange)
-                if key not in orders_by_symbol:
-                    orders_by_symbol[key] = []
-                orders_by_symbol[key].append(order)
+                # Fetch quotes using multiquotes (more efficient - single API call)
+                # Falls back to individual quotes if multiquotes fails
+                quote_cache = {}
+                symbols_list = list(orders_by_symbol.keys())
 
-            # Fetch quotes using multiquotes (more efficient - single API call)
-            # Falls back to individual quotes if multiquotes fails
-            quote_cache = {}
-            symbols_list = list(orders_by_symbol.keys())
+                # Fetch quotes using multiquotes only (no individual quote fallback to avoid rate limiting)
+                # WebSocket is the primary data source; multiquotes is the fallback
+                quote_cache = self._fetch_quotes_batch(symbols_list)
 
-            # Fetch quotes using multiquotes only (no individual quote fallback to avoid rate limiting)
-            # WebSocket is the primary data source; multiquotes is the fallback
-            quote_cache = self._fetch_quotes_batch(symbols_list)
+                # Log symbols that couldn't be fetched (don't retry individually to avoid rate limits)
+                failed_symbols = [
+                    s for s in symbols_list if s not in quote_cache or quote_cache[s] is None
+                ]
+                if failed_symbols:
+                    logger.debug(
+                        f"{len(failed_symbols)} symbols not available via multiquotes, waiting for WebSocket data"
+                    )
 
-            # Log symbols that couldn't be fetched (don't retry individually to avoid rate limits)
-            failed_symbols = [
-                s for s in symbols_list if s not in quote_cache or quote_cache[s] is None
-            ]
-            if failed_symbols:
-                logger.debug(
-                    f"{len(failed_symbols)} symbols not available via multiquotes, waiting for WebSocket data"
-                )
+                # Deliberately unpaced (issue #1768). Every quote this cycle needs
+                # was already fetched above in the single _fetch_quotes_batch call,
+                # so this loop only does dict lookups, local DB writes and async
+                # EventBus publishes -- there is no broker call left to throttle.
+                #
+                # This used to sleep 1s after every ORDER_RATE_LIMIT (10) orders,
+                # which is an *inbound API* limit being reused to rate-limit local
+                # work. That made a cycle cost ceil(N/10)-1 seconds purely as a
+                # function of queue depth -- 14s behind 150 resting orders, and it
+                # was paid even when nothing was fillable at all. Fills queued
+                # behind unrelated resting orders, and it compounded: a slower cycle
+                # stranded more orders, which slowed the next one. Measured on the
+                # old code, one order's time-to-fill went 4.6s -> 34.8s as the
+                # backlog grew from 0 to 150.
+                orders_processed = 0
+                for position, order in enumerate(pending_orders, start=1):
+                    quote = quote_cache.get((order.symbol, order.exchange))
+                    if quote:
+                        self._process_order(order, quote)
+                        orders_processed += 1
 
-            # Deliberately unpaced (issue #1768). Every quote this cycle needs
-            # was already fetched above in the single _fetch_quotes_batch call,
-            # so this loop only does dict lookups, local DB writes and async
-            # EventBus publishes -- there is no broker call left to throttle.
-            #
-            # This used to sleep 1s after every ORDER_RATE_LIMIT (10) orders,
-            # which is an *inbound API* limit being reused to rate-limit local
-            # work. That made a cycle cost ceil(N/10)-1 seconds purely as a
-            # function of queue depth -- 14s behind 150 resting orders, and it
-            # was paid even when nothing was fillable at all. Fills queued
-            # behind unrelated resting orders, and it compounded: a slower cycle
-            # stranded more orders, which slowed the next one. Measured on the
-            # old code, one order's time-to-fill went 4.6s -> 34.8s as the
-            # backlog grew from 0 to 150.
-            orders_processed = 0
-            for position, order in enumerate(pending_orders, start=1):
-                quote = quote_cache.get((order.symbol, order.exchange))
-                if quote:
-                    self._process_order(order, quote)
-                    orders_processed += 1
+                    # Yield to the hub periodically. Under gunicorn's eventlet
+                    # worker this loop shares one green thread with request
+                    # handling, so a long backlog must not hold it uninterrupted.
+                    # Under the gthread worker and the dev server this is a real
+                    # thread, and the sleep only gives up the GIL for a moment.
+                    if position % self.order_rate_limit == 0:
+                        time.sleep(0)
 
-                # Yield to the hub periodically. Under gunicorn's eventlet
-                # worker this loop shares one green thread with request
-                # handling, so a long backlog must not hold it uninterrupted.
-                # Under the gthread worker and the dev server this is a real
-                # thread, and the sleep only gives up the GIL for a moment.
-                if position % self.order_rate_limit == 0:
-                    time.sleep(0)
-
-            logger.info(f"Processed {orders_processed} orders")
+                logger.info(f"Processed {orders_processed} orders")
 
         except Exception as e:
             logger.exception(f"Error in execution engine: {e}")

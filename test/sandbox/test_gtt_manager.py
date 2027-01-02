@@ -664,6 +664,59 @@ class TestCatchUp:
         catch_up_gtts()  # must not raise
 
 
+class TestPollingFallbackTicksGtts:
+    """A GTT-only book must still be ticked by the polling cycle (issue #2983).
+
+    ``check_and_execute_pending_orders`` returned as soon as the regular book
+    was empty, and the GTT check sits after that loop - so the one order shape
+    a GTT leaves behind (a stop or a target, nothing else) was never evaluated
+    on the fallback path. With the WebSocket down, the fallback exists for
+    exactly this case, yet a crossed trigger waited for the feed to recover.
+    """
+
+    def test_gtt_fires_when_only_a_gtt_is_resting(self, clean_gtt_user, monkeypatch):
+        import sandbox.execution_engine as execution_engine
+        from database.sandbox_db import SandboxGTT, SandboxOrders
+        from sandbox.execution_engine import ExecutionEngine
+
+        payload = _single_gtt(trigger=95.0, qty=1)
+        payload["action"] = "BUY"  # a BUY fills without holdings behind it
+        ok, response, _ = GTTManager(GTT_TEST_USER).place_gtt(payload, last_price=100)
+        assert ok, response
+
+        # Replace only the engine's pending-order scan. The shape under test is
+        # "nothing resting but the GTT", and another test module may well have
+        # left a regular order behind in the shared database.
+        empty_book = mock.Mock()
+        empty_book.filter.return_value.all.return_value = []
+
+        class _EmptyRegularBook:
+            query = empty_book
+            # The real column, so the engine's filter expression still builds.
+            order_status = SandboxOrders.order_status
+
+        monkeypatch.setattr(execution_engine, "SandboxOrders", _EmptyRegularBook)
+
+        # The WebSocket feed is gone; this REST quote is all the fallback has,
+        # and it is through the trigger.
+        monkeypatch.setattr(
+            ExecutionEngine,
+            "_fetch_quotes_batch",
+            lambda self, symbols: {("ZEEL", "NSE"): {"ltp": 94.0}},
+        )
+
+        ExecutionEngine().check_and_execute_pending_orders()
+
+        from database.sandbox_db import db_session
+
+        db_session.expire_all()
+        gtt = SandboxGTT.query.filter_by(gtt_id=response["trigger_id"]).first()
+        assert gtt.gtt_status == "triggered", "the polling fallback never ticked the GTT"
+        assert gtt.legs[0].leg_status == "triggered"
+        child_orders = SandboxOrders.query.filter_by(gtt_leg_id=gtt.legs[0].id).count()
+        assert child_orders == 1, f"a fired GTT placed {child_orders} orders, expected 1"
+
+
 def _oco_gtt(sl=95.0, tg=110.0, qty=10):
     return {
         "trigger_type": "OCO",
