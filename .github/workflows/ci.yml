@@ -405,6 +405,7 @@ jobs:
             test/test_client_address_headers.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
+            test/test_options_multiorder_hedges.py \
             test/test_order_outcome.py \
             test/test_broker_http2_answers.py \
             test/test_scalping_stop_exit.py \
