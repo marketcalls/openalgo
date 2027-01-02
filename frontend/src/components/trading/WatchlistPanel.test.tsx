@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Watchlist } from '@/api/watchlist'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { WatchlistPanel } from './WatchlistPanel'
 
 /**
@@ -357,6 +357,97 @@ describe('WatchlistPanel', () => {
 
     await userEvent.click(await screen.findByLabelText('Chart RELIANCE on NSE'))
     expect(onPick).toHaveBeenCalledWith({ symbol: 'RELIANCE', exchange: 'NSE' })
+  })
+
+  describe('watchlist shortcuts', () => {
+    const space = (shiftKey = false) => fireEvent.keyDown(document.body, { key: ' ', shiftKey })
+
+    it('follows the focused chart by exchange and symbol, in visible row order', async () => {
+      const onPick = vi.fn()
+      api.list.mockResolvedValue([
+        {
+          ...LIST,
+          items: [...LIST.items, { id: 12, symbol: 'RELIANCE', exchange: 'BSE', position: 2 }],
+        },
+      ])
+      const panel = renderPanel({ activeSymbol: 'NSE_INDEX:BANKNIFTY', onPick })
+      await screen.findByLabelText('Chart RELIANCE on BSE')
+      expect(space()).toBe(false)
+      expect(onPick).toHaveBeenLastCalledWith({ symbol: 'RELIANCE', exchange: 'BSE' })
+      space(true)
+      expect(onPick).toHaveBeenLastCalledWith({ symbol: 'RELIANCE', exchange: 'NSE' })
+      panel.rerender(
+        <WatchlistPanel
+          apiKey="k"
+          activeSymbol="BSE:RELIANCE"
+          onPick={onPick}
+          search={async () => []}
+        />
+      )
+      space()
+      expect(onPick).toHaveBeenLastCalledWith({ symbol: 'RELIANCE', exchange: 'NSE' })
+      space(true)
+      expect(onPick).toHaveBeenLastCalledWith({ symbol: 'BANKNIFTY', exchange: 'NSE_INDEX' })
+      panel.unmount()
+      expect(space()).toBe(true)
+      expect(onPick).toHaveBeenCalledTimes(4)
+    })
+
+    it.each([true, false])('starts at the first row when unlisted (shift=%s)', async (shift) => {
+      const onPick = vi.fn()
+      renderPanel({ activeSymbol: 'NSE:OTHER', onPick })
+      await screen.findByLabelText('Chart RELIANCE on NSE')
+      space(shift)
+      expect(onPick).toHaveBeenCalledWith({ symbol: 'RELIANCE', exchange: 'NSE' })
+    })
+
+    it('steps from the charted row without also clicking it on keyup', async () => {
+      const onPick = vi.fn()
+      renderPanel({ activeSymbol: 'NSE:RELIANCE', onPick })
+      const row = await screen.findByLabelText('Chart RELIANCE on NSE')
+      row.focus()
+      await userEvent.keyboard(' ')
+      expect(onPick).toHaveBeenCalledTimes(1)
+      expect(onPick).toHaveBeenCalledWith({ symbol: 'BANKNIFTY', exchange: 'NSE_INDEX' })
+      expect(screen.getByLabelText('Chart BANKNIFTY on NSE_INDEX')).toHaveFocus()
+    })
+
+    it('leaves other shortcuts, controls and open surfaces alone', async () => {
+      const onPick = vi.fn()
+      const { container } = renderPanel({ onPick })
+      await screen.findByLabelText('Chart RELIANCE on NSE')
+      for (const options of [
+        { ctrlKey: true },
+        { altKey: true },
+        { metaKey: true },
+        { isComposing: true },
+      ]) {
+        expect(fireEvent.keyDown(document.body, { key: ' ', ...options })).toBe(true)
+      }
+      for (const tag of ['input', 'button', 'textarea', 'select']) {
+        const field = container.appendChild(document.createElement(tag))
+        expect(fireEvent.keyDown(field, { key: ' ' })).toBe(true)
+      }
+      const surface = container.appendChild(document.createElement('div'))
+      surface.dataset.state = 'open'
+      for (const role of ['dialog', 'menu', 'listbox']) {
+        surface.setAttribute('role', role)
+        expect(space()).toBe(true)
+      }
+      surface.removeAttribute('role')
+      surface.dataset.tradingDialogOpen = 'true'
+      expect(space(true)).toBe(true)
+      expect(onPick).not.toHaveBeenCalled()
+    })
+
+    it('leaves Space alone on an empty list', async () => {
+      api.list.mockResolvedValue([{ ...LIST, items: [] }])
+      const onPick = vi.fn()
+      renderPanel({ onPick })
+      await screen.findByText('This list is empty.')
+      expect(space()).toBe(true)
+      expect(onPick).not.toHaveBeenCalled()
+    })
   })
 
   it('reports a failed load as an error with a retry, not as an empty list', async () => {
