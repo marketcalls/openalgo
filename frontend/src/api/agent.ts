@@ -41,6 +41,7 @@ export type ProviderKind =
   | 'ollama'
   | 'openai_compatible'
   | 'litellm'
+  | 'command_code'
   | 'engine'
 
 /** The kinds `POST /agent/api/models` accepts: every kind but `engine`. */

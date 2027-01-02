@@ -52,7 +52,21 @@ PROVIDER_KINDS: tuple[str, ...] = (
     "ollama",
     "openai_compatible",
     "litellm",
+    "command_code",
 )
+
+#: Command Code's Provider API root. One key serves every model there, and
+#: the endpoint each model answers on depends on its family: Claude models
+#: only on the Anthropic Messages route, the rest on Chat Completions.
+COMMAND_CODE_BASE_URL = "https://api.commandcode.ai/provider/v1"
+#: The same root without ``/v1``, for the Anthropic transport, which appends
+#: ``/v1/messages`` itself: with ``/v1`` already present it would ask for
+#: ``/v1/v1/messages`` and get a 404 (measured against the live API).
+COMMAND_CODE_ANTHROPIC_BASE_URL = "https://api.commandcode.ai/provider"
+#: The session header Command Code's Provider API requires on GOAT, Pro and
+#: Max plans: one stable value per conversation, or the request fails with
+#: ``session_id_required`` and is not charged.
+COMMAND_CODE_SESSION_HEADER = "CommandCode-Session-Id"
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +136,13 @@ PROVIDER_SPECS: Mapping[str, ProviderSpec] = MappingProxyType(
         "litellm": ProviderSpec(
             kind="litellm",
             label="LiteLLM",
+            needs_key=True,
+            needs_base_url=False,
+            prefix="",
+        ),
+        "command_code": ProviderSpec(
+            kind="command_code",
+            label="Command Code",
             needs_key=True,
             needs_base_url=False,
             prefix="",
@@ -219,6 +240,8 @@ def litellm_model_id(kind: str, model_name: str) -> str:
     name = (model_name or "").strip()
     if not name:
         raise ValueError("A model name is required")
+    if kind == "command_code":
+        return command_code_model_id(name)
     if not spec.prefix:
         return name
     if name.startswith(f"{spec.prefix}/"):
@@ -226,7 +249,56 @@ def litellm_model_id(kind: str, model_name: str) -> str:
     return f"{spec.prefix}/{name}"
 
 
-def litellm_kwargs(row: Any, api_key: str | None = None) -> dict[str, Any]:
+def _is_claude_model(name: str) -> bool:
+    """Whether a Command Code model answers only on the Messages route.
+
+    Claude models are the only family Command Code serves exclusively over
+    Anthropic Messages; sending one to Chat Completions gets a 400 pointing
+    at ``/messages``, and the reverse for models that route cannot serve.
+    Matched on the bare name, so ``anthropic/`` and ``openai/`` prefixes an
+    operator copied from elsewhere do not hide the family.
+    """
+    bare = name.strip().lower()
+    for prefix in ("anthropic/", "openai/"):
+        if bare.startswith(prefix):
+            bare = bare[len(prefix):]
+            break
+    return bare.startswith("claude")
+
+
+def command_code_model_id(model_name: str) -> str:
+    """The LiteLLM id for a Command Code model: ``anthropic/`` for Claude
+    models (Messages route), ``openai/`` for every other family (Chat
+    Completions). Both transports then address Command Code's own endpoint
+    through ``api_base`` in :func:`litellm_kwargs`.
+    """
+    name = (model_name or "").strip()
+    bare = name
+    for prefix in ("anthropic/", "openai/"):
+        if bare.lower().startswith(prefix):
+            bare = bare[len(prefix):]
+            break
+    return f"anthropic/{bare}" if _is_claude_model(name) else f"openai/{bare}"
+
+
+def command_code_base_url(model_name: str, base_url: str | None = None) -> str:
+    """The ``api_base`` for a Command Code model.
+
+    The operator's own base URL wins, exactly as typed. Otherwise the
+    default root is used: with ``/v1`` for the OpenAI transport, which
+    appends ``/chat/completions``, and without it for the Anthropic
+    transport, which appends ``/v1/messages`` itself.
+    """
+    if base_url:
+        return normalize_base_url(base_url)
+    if _is_claude_model(model_name):
+        return COMMAND_CODE_ANTHROPIC_BASE_URL
+    return COMMAND_CODE_BASE_URL
+
+
+def litellm_kwargs(
+    row: Any, api_key: str | None = None, *, session_seed: str | None = None
+) -> dict[str, Any]:
     """Build the kwargs for `agno.models.litellm.LiteLLM` from a model row.
 
     The row is read by attribute or by key, so an `ag_provider_model` ORM
@@ -265,10 +337,41 @@ def litellm_kwargs(row: Any, api_key: str | None = None) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"id": litellm_model_id(kind, model_name)}
     if key:
         kwargs["api_key"] = key
-    if provider_spec(kind).needs_base_url:
+    if kind == "command_code":
+        kwargs["api_base"] = command_code_base_url(model_name, base_url or None)
+        kwargs["extra_headers"] = {
+            COMMAND_CODE_SESSION_HEADER: command_code_session_id(session_seed)
+        }
+        if _is_claude_model(model_name):
+            # The Anthropic transport sends `x-api-key` to a custom base by
+            # default; Command Code authenticates with Bearer like every
+            # other route, so ask for the bearer form. Both headers are
+            # accepted upstream (measured), and bearer is the one every
+            # other client of this API uses. It travels in `request_params`:
+            # agno's LiteLLM constructor has no such field (it rejects the
+            # kwarg), but it merges `request_params` into every completion
+            # call, where LiteLLM reads the flag.
+            kwargs["request_params"] = {"use_bearer_for_custom_base": True}
+    elif provider_spec(kind).needs_base_url:
         kwargs["api_base"] = base_url
     kwargs.update(sampling_kwargs())
     return kwargs
+
+
+def command_code_session_id(seed: str | None = None) -> str:
+    """One stable session value for Command Code's Provider API.
+
+    Command Code requires a session id per conversation on GOAT, Pro and
+    Max plans. The builder passes the conversation id when it has one, so
+    every turn of a chat sends the same value; a run without a conversation
+    (a model test, a quick check) gets a fresh value per call, which is
+    still one value per request and therefore always accepted.
+    """
+    if seed and str(seed).strip():
+        return f"openalgo-{seed}"[:256]
+    import uuid
+
+    return f"openalgo-{uuid.uuid4()}"
 
 
 def sampling_kwargs() -> dict[str, Any]:

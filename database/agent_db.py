@@ -144,7 +144,15 @@ _settings_cache: LockedTTLCache = LockedTTLCache(maxsize=64, ttl=300)
 # and at the API boundary, where it can return a useful error.
 # ---------------------------------------------------------------------------
 
-PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm", "engine")
+PROVIDER_KINDS = (
+    "openai",
+    "anthropic",
+    "ollama",
+    "openai_compatible",
+    "litellm",
+    "command_code",
+    "engine",
+)
 
 #: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
 #: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.

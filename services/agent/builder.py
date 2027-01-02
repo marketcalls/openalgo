@@ -643,7 +643,12 @@ def prompt_cache_points(litellm_id: str) -> list[dict[str, Any]]:
     ]
 
 
-def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None) -> LiteLLM:
+def build_model(
+    resolved: ResolvedModel,
+    *,
+    reasoning_effort: str | None = None,
+    conversation_id: int | str | None = None,
+) -> LiteLLM:
     """Construct the LiteLLM model for a resolved row.
 
     The decrypted key lives in a local for the length of this call and is
@@ -690,7 +695,11 @@ def build_model(resolved: ResolvedModel, *, reasoning_effort: str | None = None)
             )
 
     try:
-        kwargs = litellm_kwargs(resolved, api_key)
+        kwargs = litellm_kwargs(
+            resolved,
+            api_key,
+            session_seed=None if conversation_id is None else str(conversation_id),
+        )
     except ValueError as exc:
         # No traceback: this frame holds the decrypted key in `api_key` and in
         # `kwargs`, and exc_info would serialise both into the error log.
@@ -1382,7 +1391,9 @@ def build_agent(
             "choose a model that reads them."
         )
 
-    model = build_model(resolved, reasoning_effort=reasoning_effort)
+    model = build_model(
+        resolved, reasoning_effort=reasoning_effort, conversation_id=context.conversation_id
+    )
 
     state = build_session_state(context)
 

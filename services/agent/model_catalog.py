@@ -50,6 +50,7 @@ KIND_TITLES: Mapping[str, str] = {
     "ollama": "Ollama",
     "openai_compatible": "OpenAI-compatible",
     "litellm": "LiteLLM",
+    "command_code": "Command Code",
 }
 
 PLAN_KEY = "plan"

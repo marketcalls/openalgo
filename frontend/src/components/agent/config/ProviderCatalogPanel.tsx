@@ -62,6 +62,7 @@ import { ProviderIcon } from './providerIcon'
 const PINNED_PROVIDER_IDS = [
   'openai',
   'anthropic',
+  'commandcode_goat',
   'gemini',
   'xai',
   'groq',

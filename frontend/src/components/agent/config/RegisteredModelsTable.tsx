@@ -136,6 +136,7 @@ const PROVIDER_LABELS: Record<ProviderKind, string> = {
   ollama: 'Ollama',
   openai_compatible: 'OpenAI compatible',
   litellm: 'LiteLLM',
+  command_code: 'Command Code',
   engine: 'Engine',
 }
 
@@ -143,7 +144,13 @@ const PROVIDER_LABELS: Record<ProviderKind, string> = {
 const NEEDS_BASE_URL: ProviderKind[] = ['ollama', 'openai_compatible']
 
 /** The kinds that authenticate with a key. A local Ollama needs none. */
-const NEEDS_KEY: ProviderKind[] = ['openai', 'anthropic', 'openai_compatible', 'litellm']
+const NEEDS_KEY: ProviderKind[] = [
+  'openai',
+  'anthropic',
+  'openai_compatible',
+  'litellm',
+  'command_code',
+]
 
 const MINUTE = 60
 const HOUR = 60 * MINUTE

@@ -94,6 +94,7 @@ const KIND_MARKS: Record<string, LucideIcon> = {
   openai: Sparkles,
   openai_compatible: Plug,
   ollama: Cpu,
+  command_code: SquareTerminal,
 }
 
 function aiMark(ai: Pick<MenuAi, 'key' | 'section'> | null | undefined): LucideIcon {

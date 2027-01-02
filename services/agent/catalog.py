@@ -136,6 +136,7 @@ _BRANDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "codestral": ("Mistral Codestral", "mistral"),
         "cohere": ("Cohere", "cohere"),
         "cohere_chat": ("Cohere (chat)", "cohere"),
+        "commandcode_goat": ("CommandCode GOAT", "commandcode"),
         "custom": ("Custom endpoint", ""),
         "custom_openai": ("Custom OpenAI endpoint", "openai"),
         "dashscope": ("Alibaba DashScope", "alibaba"),
@@ -272,6 +273,7 @@ _BASE_URL_PROVIDERS: frozenset[str] = frozenset(
 _PROVIDER_KINDS: Mapping[str, str] = MappingProxyType(
     {
         "anthropic": "anthropic",
+        "commandcode_goat": "command_code",
         "custom": "openai_compatible",
         "custom_openai": "openai_compatible",
         "docker_model_runner": "openai_compatible",
@@ -742,7 +744,49 @@ def _build() -> None:
 
     by_provider = _read_models_by_provider(litellm, entries)
     _models = by_provider
-    _providers = _read_providers(litellm, by_provider)
+    _providers = _with_command_code(_read_providers(litellm, by_provider))
+
+
+#: Id of the synthetic Command Code provider, named after the plan the
+#: Provider API gateway sells (likewise `opencode-go` on OpenCode): LiteLLM
+#: has no such provider, so the card is contributed here and its models come
+#: from Command Code's own live list
+#: (:mod:`services.agent.command_code_models`). The stored rows still use
+#: the `command_code` kind; this is only the catalogue's id for the card.
+COMMAND_CODE_PROVIDER_ID = "commandcode_goat"
+
+
+def _with_command_code(providers: tuple[ProviderInfo, ...]) -> tuple[ProviderInfo, ...]:
+    """The LiteLLM providers plus Command Code's card, kept in display order.
+
+    The model count is the live list's length when it answers, else 0: the
+    card still shows, and its detail view carries the reason. A future
+    LiteLLM that lists ``commandcode_goat`` itself wins, and this stops adding.
+    """
+    if any(info.id == COMMAND_CODE_PROVIDER_ID for info in providers):
+        return providers
+    try:
+        from services.agent import command_code_models
+
+        listing = command_code_models.code_models()
+        count = len(listing.models)
+    except Exception:
+        logger.exception("Could not count Command Code's models for the catalogue")
+        count = 0
+    display_name, icon = _BRANDS.get(
+        COMMAND_CODE_PROVIDER_ID, ("CommandCode GOAT", "commandcode")
+    )
+    card = ProviderInfo(
+        id=COMMAND_CODE_PROVIDER_ID,
+        display_name=display_name,
+        icon=icon,
+        provider_kind="command_code",
+        needs_key=True,
+        needs_base_url=False,
+        model_count=count,
+        total_model_count=count,
+    )
+    return tuple(sorted([*providers, card], key=lambda info: info.display_name.casefold()))
 
 
 def _read_provider_ids(litellm: Any, entries: Mapping[str, Mapping[str, Any]]) -> frozenset[str]:
