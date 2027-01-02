@@ -2,9 +2,10 @@
 
 Every sign-in limit counts each visitor on their own (GHSA-c33p-3pm9-m7pm), so
 the guesses at a password or a 6-digit code would grow with the addresses a
-stranger has. The failed ones also count for the account as a whole, except
-from where the trader signed in lately: a stranger who uses that limit up must
-not lock the trader out.
+stranger has. The failed ones also count for the account as a whole. A
+browser that signed in before has a count of its own, and an address that
+signed in lately has none: a stranger who uses the limit up must not lock the
+trader out.
 """
 
 from __future__ import annotations
@@ -49,32 +50,37 @@ def sign_ins(site, tmp_path, monkeypatch):  # noqa: F811
         engine.dispose()
 
 
-def _post(app, headers, path, pending=None, **sent) -> int:
-    client = app.test_client()
+def _post(app, headers, path, pending=None, browser=None, method="POST", **sent) -> int:
+    client = browser or app.test_client()
     if pending:
         with client.session_transaction() as cookie:
             cookie["pending_totp_user"] = pending
             cookie["pending_totp_started_at"] = auth_module._utcnow_iso()
-    return client.post(
-        path, headers=headers, environ_overrides={"REMOTE_ADDR": ""}, **sent
+    return client.open(
+        path, method=method, headers=headers, environ_overrides={"REMOTE_ADDR": ""}, **sent
     ).status_code
 
 
-def _reset_code(app, headers, code="wrong", step="totp") -> int:
+def _reset_code(app, headers, code="wrong", step="totp", **how) -> int:
     return _post(
         app,
         headers,
         "/auth/reset-password",
         json={"step": step, "email": EMAIL, "totp_code": code},
+        **how,
     )
 
 
-def _sign_in_code(app, headers, code="wrong") -> int:
-    return _post(app, headers, "/auth/login/totp", pending="trader", json={"totp_code": code})
+def _sign_in_code(app, headers, code="wrong", **how) -> int:
+    return _post(
+        app, headers, "/auth/login/totp", pending="trader", json={"totp_code": code}, **how
+    )
 
 
-def _password(app, headers, password="wrong") -> int:
-    return _post(app, headers, "/auth/login", data={"username": "trader", "password": password})
+def _password(app, headers, password="wrong", **how) -> int:
+    return _post(
+        app, headers, "/auth/login", data={"username": "trader", "password": password}, **how
+    )
 
 
 def _right(attempt) -> str:
@@ -122,6 +128,63 @@ def test_only_failed_attempts_count(sign_ins, attempt, most, wrong):
 
     assert right == [200] * (most + 5)
     assert attempt(sign_ins, through_nginx(STRANGERS[-1])) == wrong
+
+
+@pytest.fixture
+def known_browser(sign_ins):
+    """The trader's browser, signed in once at home and signed out since."""
+    browser = sign_ins.test_client()
+    assert _password(sign_ins, through_nginx(HOME), "right", browser=browser) == 200
+    auth_db.clear_login_attempts()
+    assert auth_db.get_login_attempts() == []
+    browser.delete_cookie("session")
+    limiter.reset()
+    return browser
+
+
+@pytest.mark.parametrize(("attempt", "most", "wrong"), ATTEMPTS)
+def test_strangers_cannot_keep_a_known_browser_out(sign_ins, known_browser, attempt, most, wrong):
+    """On a new address, and with the login history cleared."""
+    for address in STRANGERS[: most + 1]:
+        attempt(sign_ins, through_nginx(address))
+    away = through_nginx("192.0.2.77")
+
+    assert attempt(sign_ins, away, _right(attempt)) == 429
+    assert attempt(sign_ins, away, _right(attempt), browser=known_browser) == 200
+
+
+@pytest.mark.parametrize(("attempt", "most", "wrong"), ATTEMPTS)
+def test_a_copied_mark_gives_one_more_count_at_most(sign_ins, known_browser, attempt, most, wrong):
+    guesses = [
+        attempt(sign_ins, through_nginx(a), browser=known_browser) for a in STRANGERS[: most + 5]
+    ]
+
+    assert guesses == [wrong] * most + [429] * 5
+
+
+def test_a_made_up_mark_is_no_known_browser(sign_ins):
+    for address in STRANGERS[: RESET_CODES + 1]:
+        _reset_code(sign_ins, through_nginx(address))
+    browser = sign_ins.test_client()
+    browser.set_cookie("session_known", "ImFiY2QxMjM0Ig.aTdGZw.made-up")
+
+    assert _reset_code(sign_ins, through_nginx(STRANGERS[-1]), browser=browser) == 429
+
+
+def test_the_mark_signs_nobody_in(sign_ins, known_browser):
+    assert known_browser.get_cookie("session_known").http_only
+    status = known_browser.get("/auth/session-status").get_json()
+
+    assert status["authenticated"] is False
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_a_reset_code_is_checked_by_post_only(sign_ins, method):
+    """Flask sends HEAD to every route that takes GET, and the limit counts POST."""
+    headers = through_nginx(HOME)
+
+    assert _reset_code(sign_ins, headers, "wrong", method=method) == 302
+    assert _reset_code(sign_ins, headers, _right(_reset_code), method=method) == 302
 
 
 def test_the_other_reset_steps_go_on_when_the_codes_are_used_up(sign_ins):

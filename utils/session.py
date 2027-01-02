@@ -467,10 +467,12 @@ def revoke_user_tokens(revoke_db_tokens=True):
                 logger.exception(f"Error clearing telegram cache: {cache_error}")
 
             if revoke_db_tokens:
-                # Revoke the auth token in database, unless a login stored
-                # another one since the check above
+                # Revoke the auth token in database, unless a login completed
+                # since the check above
                 def fence():
-                    if _stored_login(username) == login_to_end:
+                    if _stored_login(username) == login_to_end and not _has_fresher_session(
+                        username, session.get("session_id")
+                    ):
                         return None
                     return "login_failed", "Another broker login completed meanwhile."
 

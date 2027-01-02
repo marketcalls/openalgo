@@ -157,7 +157,7 @@ def login():
 
 The limiter keys on `rate_limit_address()`, the address from the `TRUST_PROXY_HEADERS`-aware `get_real_ip()` helper that the IP-ban and audit paths use, so visitors behind the same nginx have separate limits. An IPv6 /64 network counts as one visitor. `POST /auth/login/totp` and `POST /auth/broker` carry the same two login limits.
 
-Per visitor, guesses would grow with the addresses a stranger has. So `_account_limit` also counts the failed attempts from all visitors together: 25 wrong passwords a minute and 100 an hour, `LOGIN_RATE_LIMIT_HOUR` wrong sign-in codes, and `RESET_RATE_LIMIT` wrong codes at the password reset. It does not apply at an address a sign-in succeeded from in the last 30 days, so a stranger who uses it up cannot keep the trader out there.
+Per visitor, guesses would grow with the addresses a stranger has. So `_account_limit` also counts the failed attempts from all visitors together: 25 wrong passwords a minute and 100 an hour, `LOGIN_RATE_LIMIT_HOUR` wrong sign-in codes, and `RESET_RATE_LIMIT` wrong codes at the password reset. A stranger who uses it up cannot keep the trader out: a successful sign-in leaves a signed `<session cookie name>_known` cookie for a year, which signs nobody in but gives that browser a count of its own, and the limit does not apply at an address a sign-in succeeded from in the last 30 days.
 
 ## TOTP Two-Factor Authentication
 

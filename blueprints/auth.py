@@ -7,7 +7,9 @@ from datetime import UTC, datetime
 
 from flask import (
     Blueprint,
+    Response,
     abort,
+    after_this_request,
     current_app,
     flash,
     g,
@@ -19,6 +21,7 @@ from flask import (
     url_for,
 )
 from flask_wtf.csrf import generate_csrf
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from database.auth_db import invalidate_user_auth_cache, upsert_auth
 from database.settings_db import get_smtp_settings, set_smtp_settings
@@ -61,6 +64,7 @@ RESET_RATE_LIMIT = os.getenv("RESET_RATE_LIMIT", "15 per hour")  # Password rese
 #: single stranger can use it up.
 ACCOUNT_PASSWORD_LIMIT = "25 per minute;100 per hour"
 KNOWN_VISITOR_DAYS = 30
+KNOWN_BROWSER_SECONDS = 365 * 24 * 60 * 60
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
@@ -72,18 +76,54 @@ def _visitor_is_known() -> bool:
     return rate_limit_address() in map(visitor_at, get_sign_in_addresses(KNOWN_VISITOR_DAYS))
 
 
+def _known_browser_signer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(str(current_app.secret_key), salt="known-browser")
+
+
+def _known_browser_cookie() -> str:
+    return f"{current_app.config['SESSION_COOKIE_NAME']}_known"
+
+
+def _remember_browser() -> None:
+    """Mark the browser a sign-in just succeeded in. The mark signs nobody in."""
+    mark = _known_browser_signer().dumps(secrets.token_hex(16))
+
+    @after_this_request
+    def store(response: Response) -> Response:
+        response.set_cookie(
+            _known_browser_cookie(),
+            mark,
+            max_age=KNOWN_BROWSER_SECONDS,
+            httponly=True,
+            samesite="Lax",
+            secure=current_app.config["SESSION_COOKIE_SECURE"],
+        )
+        return response
+
+
+def _known_browser() -> str | None:
+    """The browser asking, when a sign-in succeeded in it before."""
+    try:
+        return _known_browser_signer().loads(
+            request.cookies.get(_known_browser_cookie(), ""), max_age=KNOWN_BROWSER_SECONDS
+        )
+    except BadSignature:
+        return None
+
+
 def _account_limit(limit: str, applies: Callable[[], bool] = lambda: True):
     """Limit the failed attempts at the account, counted over all visitors.
 
     Security: the limits above it count each visitor, so without this one the
     guesses at a password or a 6-digit code grow with the addresses a stranger
-    has. A route reports a failed attempt with ``_attempt_failed``. Where the
-    trader signed in before, only the visitor's own limits apply: a stranger
-    who uses this one up must not keep the trader out.
+    has. A route reports a failed attempt with ``_attempt_failed`` and accepts
+    attempts by POST only. A stranger who uses this limit up must not keep the
+    trader out: a browser that signed in before has a count of its own, and at
+    an address that signed in lately only the visitor's own limits apply.
     """
     return limiter.limit(
         limit,
-        key_func=lambda: "account",
+        key_func=lambda: _known_browser() or "account",
         exempt_when=lambda: request.method != "POST" or not applies() or _visitor_is_known(),
         deduct_when=lambda response: g.get("account_attempt_failed", False),
     )
@@ -649,6 +689,7 @@ def login():
             session["user"] = username  # Set the username in the session
             mark_signed_in()
             _stamp_password_check()
+            _remember_browser()
 
             # Try to resume existing broker session (skip OAuth if token still valid)
             resumed = _try_resume_broker_session(username)
@@ -752,6 +793,7 @@ def login_totp():
     mark_signed_in()
     _stamp_password_check()
     _clear_pending_totp()
+    _remember_browser()
 
     ip = get_real_ip()
     ua = request.headers.get("User-Agent", "")
@@ -905,8 +947,8 @@ def _sign_out_devices(username):
 @limiter.limit(RESET_RATE_LIMIT)  # Password reset rate limit
 @_account_limit(RESET_RATE_LIMIT, applies=_checks_reset_code)
 def reset_password():
-    # GET requests are handled by React frontend - redirect there
-    if request.method == "GET":
+    # The React frontend has the page. Flask also sends HEAD here.
+    if request.method != "POST":
         return redirect("/reset-password")
 
     # Handle JSON requests from React frontend

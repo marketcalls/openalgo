@@ -119,6 +119,20 @@ def test_ending_an_old_login_spares_one_stored_meanwhile(trader, monkeypatch, to
     assert auth_db.get_auth_token("trader") == token_after
 
 
+def test_ending_an_old_login_spares_one_that_is_just_registering(trader, monkeypatch):
+    """A login stores its token first and lists its device next."""
+    monkeypatch.setattr(auth_db, "_now_ist", lambda: _Clock.now(IST))
+    monkeypatch.setattr(
+        "database.master_contract_cache_hook.clear_cache_on_logout",
+        lambda: auth_db.register_session("trader", "the-new-device", broker="zerodha"),
+    )
+
+    old = _browser(ROLLOVER - timedelta(hours=10))
+    assert old.get("/apikey", headers={"Accept": "application/json"}).status_code == 401
+
+    assert auth_db.get_auth_token("trader") == "token-of-today"
+
+
 @pytest.fixture
 def crypto_trader(keys, monkeypatch):  # noqa: F811
     """The trader logged in to a crypto broker ten days ago, and is still logged in."""

@@ -1,6 +1,7 @@
 import importlib
 import os
 import re
+import secrets
 import time
 from datetime import datetime, date
 from threading import Thread
@@ -843,7 +844,12 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
     if refused is not None:
         return _refused_login(refused, broker)
 
-    from database.auth_db import AuthCommitRefused, auth_commit_guard
+    from database.auth_db import (
+        AuthCommitRefused,
+        auth_commit_guard,
+        get_active_sessions,
+        register_session,
+    )
     from utils.broker_keys import (
         last_login_broker,
         live_broker,
@@ -942,26 +948,25 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
         session.permanent = True
         set_session_login_time()  # Set the login timestamp
 
+        # Register active session for multi-device tracking, in the same commit:
+        # a device whose login expired spares the stored token only when it
+        # sees that another one signed in.
+        session_id = secrets.token_hex(32)
+        session["session_id"] = session_id  # Store in cookie for logout cleanup
+        register_session(
+            username=user_session_key,
+            session_id=session_id,
+            device_info=request.headers.get("User-Agent", "")[:500],
+            ip_address=get_real_ip(),
+            broker=broker,
+        )
+
     # The feed teardown and the notices, once the guard is released.
     for effect in after:
         try:
             effect()
         except Exception:
             logger.exception(f"Could not finish the switch to {broker}")
-
-    # Register active session for multi-device tracking
-    import secrets
-    session_id = secrets.token_hex(32)
-    session["session_id"] = session_id  # Store in cookie for logout cleanup
-
-    from database.auth_db import register_session, get_active_sessions
-    register_session(
-        username=user_session_key,
-        session_id=session_id,
-        device_info=request.headers.get("User-Agent", "")[:500],
-        ip_address=get_real_ip(),
-        broker=broker,
-    )
 
     # Emit session count update via SocketIO (event-driven, no polling)
     from extensions import socketio

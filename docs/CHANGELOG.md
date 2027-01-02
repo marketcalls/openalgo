@@ -16,8 +16,9 @@ each fix, live in [docs/releases](releases/).
   one visitor.
 - **Failed sign-ins and wrong 6-digit codes also count for the account as a
   whole**, on every install, so that many addresses together get no more
-  guesses. Where you signed in during the last 30 days, this limit does not
-  apply, so nobody can use it to keep you out.
+  guesses. Nobody can use this limit to keep you out: a browser you signed in
+  with has a count of its own, and the limit does not apply at an address you
+  signed in from during the last 30 days.
 - **After you change to a crypto broker, logins to the broker before it end at
   the daily expiry.** They stayed signed in for as long as the crypto broker
   was. The crypto broker's own login still runs past the expiry, and ending an
@@ -25,8 +26,10 @@ each fix, live in [docs/releases](releases/).
 
 ### Fixed
 
-- **A change of broker that does not go through no longer signs you out** while
-  a crypto broker is logged in.
+- **A change of broker that does not go through leaves you on the broker you
+  are logged in to.** The page showed that broker login as expired.
+- **A phone or second browser left open overnight no longer ends the broker
+  login you are just completing** in the morning.
 
 ### Action needed
 

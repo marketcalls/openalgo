@@ -36,6 +36,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 # utils.config reloads .env over the environment the first time it is imported
@@ -455,8 +456,13 @@ def _last_broker_login(username, broker):
 
 
 def last_login_broker(username: str) -> str | None:
-    """The broker the user last logged in to, live or not, or None when that is not known."""
-    from database.auth_db import LoginAttempt
+    """The broker the user last logged in to, live or not.
+
+    Returns:
+        str | None: None when there is no such login, when a logout has already
+        ended every sign-in since it, or when it cannot be read.
+    """
+    from database.auth_db import LoginAttempt, get_sessions_revoked_at
 
     try:
         latest = (
@@ -467,7 +473,21 @@ def last_login_broker(username: str) -> str | None:
     except Exception:
         logger.exception("Could not read which broker was logged in last")
         return None
-    return latest.broker if latest else None
+    if latest is None:
+        return None
+    ended = get_sessions_revoked_at(username)
+    if ended is not None and ended >= _in_ist(latest.timestamp):
+        return None
+    return latest.broker
+
+
+def _in_ist(login_time: datetime) -> datetime:
+    """A login time of the store, which is IST wall-clock and naive in SQLite."""
+    import pytz
+
+    if login_time.tzinfo is not None:
+        return login_time
+    return pytz.timezone("Asia/Kolkata").localize(login_time)
 
 
 def token_issued_since_rollover(username: str, broker: str) -> bool:
@@ -479,19 +499,14 @@ def token_issued_since_rollover(username: str, broker: str) -> bool:
     issues nothing, so neither says the token is from today: yesterday's token
     resumed after the rollover is dead at the broker. A password change or
     reset leaves the login record in place, so the slot stays held until the
-    token is revoked or the day ends. Login times are stored as IST wall-clock
-    (naive in SQLite).
+    token is revoked or the day ends.
     """
-    import pytz
-
     from utils.session import last_rollover_boundary
 
     issued = _last_broker_login(username, broker)
     if issued is None:
         return False
-    if issued.tzinfo is None:
-        issued = pytz.timezone("Asia/Kolkata").localize(issued)
-    return bool(issued >= last_rollover_boundary())
+    return bool(_in_ist(issued) >= last_rollover_boundary())
 
 
 def token_still_current(username: str, broker: str) -> bool:

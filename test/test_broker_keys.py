@@ -2308,6 +2308,56 @@ def test_logins_the_rollover_ended_stay_ended_after_a_crypto_login(
     assert _probe(other_device) == other_devices
 
 
+def test_a_crypto_login_after_a_logout_keeps_the_sign_ins_since(stores, environment, commit):
+    """The logout ended every earlier one already."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    auth_db.upsert_auth(USER, "", "", revoke=True)
+    auth_db.revoke_all_sessions(USER)
+    other_device = _signed_in(_app())
+
+    _commit("deltaexchange", "new-token")
+
+    assert broker_keys.live_broker() == "deltaexchange"
+    assert _probe(other_device) == 200
+    assert "force_logout" not in commit
+
+
+def test_an_expired_device_spares_a_login_that_is_still_finishing(
+    stores, environment, commit, monkeypatch
+):
+    """Closing the old feed can take seconds, with the new token stored already."""
+    from flask import session
+
+    from utils.session import revoke_user_tokens
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    yesterday = last_rollover_boundary() - timedelta(hours=1)
+
+    asked = []
+
+    def close_the_old_feed(*_args, **_options):
+        if asked:
+            return
+        asked.append("an expired device asks for a page")
+        with _app().test_request_context("/"):
+            session.update(user=USER, logged_in=True, login_time=yesterday.isoformat())
+            revoke_user_tokens(revoke_db_tokens=True)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "websocket_proxy.broker_factory",
+        SimpleNamespace(cleanup_pools_for_user=close_the_old_feed),
+    )
+
+    _commit("zerodha", "token-of-today")
+
+    assert asked
+    row = auth_db.Auth.query.filter_by(name=USER).populate_existing().one()
+    assert (row.is_revoked, auth_db.decrypt_token(row.auth)) == (False, "token-of-today")
+
+
 def test_a_crypto_login_again_ends_nothing(stores, environment, commit):
     environment.write(ENV_ZERODHA)
     _logged_in("deltaexchange")

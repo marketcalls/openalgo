@@ -289,7 +289,7 @@ if user:
 
 Behaviour the running code does **not** implement:
 
-- No per-email or per-user token counting. The only throttle is the route-level `RESET_RATE_LIMIT`.
+- No per-email count. Besides the route-level `RESET_RATE_LIMIT`, only wrong authenticator codes are counted for the account as a whole.
 - The command-line reset, `upgrade/reset_admin_password.py`, does not end open resets: a reset approved on the web before the script ran stays usable until it lapses.
 - A row that is never used is not deleted when it lapses. It stays, unusable, until the next reset approval of any account clears lapsed rows.
 - No "must differ from the current password" check.
@@ -328,10 +328,13 @@ Each grant and its refresh tokens are revoked, every sign-in request not collect
 │  counted in process memory, moving window.                                  │
 │                                                                             │
 │  Step "totp" also has a limit for the account: RESET_RATE_LIMIT wrong       │
-│  codes from all visitors together. It does not apply at an address that     │
-│  signed in during the last 30 days.                                         │
+│  codes from all visitors together. A browser that signed in before has a    │
+│  count of its own, and an address that signed in during the last 30 days    │
+│  has none (_account_limit in blueprints/auth.py).                           │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
+
+While strangers use the account's limit up, a new browser at a new address gets 429 for the authenticator code. The emailed link, a browser that signed in before and a restart of OpenAlgo all still work.
 
 The limit covers every step of the flow, because all five steps post to the same route. `RESET_RATE_LIMIT` is not in the list `utils/env_check.py` validates, so a malformed value is not caught at startup.
 
