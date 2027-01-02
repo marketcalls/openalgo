@@ -3,6 +3,7 @@ Shared httpx client module with connection pooling support for all broker APIs
 with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 """
 
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -329,6 +330,99 @@ class _BrokerTransport(httpx.HTTPTransport):
             lost.append(f"{request.method} {request.url.host}")
 
 
+class StaticProxyUnreachableError(httpx.ProxyError):
+    """Raised when OPENALGO_STATIC_PROXY is configured but unreachable."""
+
+
+_EGRESS_IP_CHECK_URL_DEFAULT = "https://api.ipify.org"
+
+
+def _get_static_proxy_url() -> str:
+    return os.getenv("OPENALGO_STATIC_PROXY", "").strip()
+
+
+def should_use_static_proxy(url: str) -> bool:
+    proxy = _get_static_proxy_url()
+    if not proxy:
+        return False
+    if os.getenv("OPENALGO_STATIC_PROXY_ALL", "FALSE").strip().upper() == "TRUE":
+        return True
+    raw_patterns = os.getenv(
+        "OPENALGO_STATIC_PROXY_MATCH",
+        "PlaceOrder,ModifyOrder,CancelOrder,ExitSNOOrder,Login,QuickAuth",
+    )
+    patterns = [p.strip().lower() for p in raw_patterns.split(",") if p.strip()]
+    url_lower = url.lower()
+    return any(p in url_lower for p in patterns)
+
+
+def log_static_proxy_egress_ip(timeout: float = 3.0) -> str | None:
+    """Best-effort log of the egress IP seen through OPENALGO_STATIC_PROXY.
+
+    Creates a short-lived proxied client so the check always traverses the
+    static proxy regardless of OPENALGO_STATIC_PROXY_MATCH patterns, and
+    never raises so an IP-echo outage cannot block broker login.
+    """
+    static_proxy = _get_static_proxy_url()
+    if not static_proxy:
+        return None
+    check_url = os.getenv("OPENALGO_EGRESS_IP_URL", _EGRESS_IP_CHECK_URL_DEFAULT).strip()
+    try:
+        with httpx.Client(
+            proxy=static_proxy,
+            trust_env=False,
+            timeout=timeout,
+            verify=True,
+        ) as probe:
+            resp = probe.get(check_url)
+            resp.raise_for_status()
+            egress_ip = resp.text.strip()
+            if egress_ip:
+                logger.info("Static proxy egress IP confirmed: %s", egress_ip)
+                return egress_ip
+    except Exception as exc:
+        logger.warning(
+            "Could not verify static proxy egress IP via %s (%s); continuing.",
+            check_url,
+            type(exc).__name__,
+        )
+    return None
+
+
+class _SelectiveProxyTransport(httpx.BaseTransport):
+    """Routes matching URLs through OPENALGO_STATIC_PROXY and sends others direct.
+
+    Fails closed with :class:`StaticProxyUnreachableError` (a subclass of
+    :class:`httpx.ProxyError`, which is in ``_NOT_SENT_ERRORS``) whenever the
+    configured proxy cannot be reached, so orders never fall back to direct egress.
+    """
+
+    def __init__(self, direct_transport: _BrokerTransport, proxy_transport: _BrokerTransport):
+        self._direct = direct_transport
+        self._proxy = proxy_transport
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if should_use_static_proxy(str(request.url)):
+            try:
+                return self._proxy.handle_request(request)
+            except (httpx.ProxyError, httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                logger.error(
+                    "Static proxy unreachable (%s) for %s %s — failing closed (no direct fallback).",
+                    type(exc).__name__,
+                    request.method,
+                    request.url.host,
+                )
+                raise StaticProxyUnreachableError(
+                    "Static proxy configured via OPENALGO_STATIC_PROXY is unreachable. "
+                    "Verify the proxy service is running before retrying; no direct connection was attempted."
+                ) from exc
+        return self._direct.handle_request(request)
+
+    def close(self) -> None:
+        self._direct.close()
+        self._proxy.close()
+
+
 class _BrokerClient(httpx.Client):
     """HTTPX client using the broker transport while retaining env proxy mounts."""
 
@@ -344,6 +438,26 @@ class _BrokerClient(httpx.Client):
     ):
         if transport is not None:
             return transport
+        static_proxy = _get_static_proxy_url()
+        if static_proxy:
+            direct = _BrokerTransport(
+                verify=verify,
+                cert=cert,
+                trust_env=False,
+                http1=http1,
+                http2=http2,
+                limits=limits,
+            )
+            proxied = _BrokerTransport(
+                verify=verify,
+                cert=cert,
+                trust_env=False,
+                http1=http1,
+                http2=http2,
+                limits=limits,
+                proxy=static_proxy,
+            )
+            return _SelectiveProxyTransport(direct, proxied)
         return _BrokerTransport(
             verify=verify,
             cert=cert,

@@ -395,3 +395,4 @@ test/test_zerodha_pledged_holdings.py                # unreviewed
 test/test_zerodha_quote_depth_qty.py                 # unreviewed
 test/test_zerodha_series_symbols.py                  # unreviewed
 test/test_zerodha_tick_time_2143.py                  # unreviewed
+test/test_httpx_static_proxy.py                      # unreviewed
