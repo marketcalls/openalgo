@@ -119,16 +119,20 @@ def get_real_ip() -> str:
     return get_real_ip_from_environ(request.environ)
 
 
-def rate_limit_address() -> str:
-    """The visitor a rate limit counts the current request for. Never empty.
+def visitor_at(address: str | None) -> str:
+    """The visitor an address belongs to. Never empty.
 
     Security: Flask-Limiter skips a limit whose key is empty, and behind the
     installers' nginx the peer of a Unix socket has no address. An IPv6 visitor
     usually holds a whole /64 and can change address at will, so the /64 counts
     as one visitor.
     """
-    address = get_real_ip()
     ip = _parse_ip(address)
     if isinstance(ip, ipaddress.IPv6Address):
         return str(ipaddress.IPv6Network((int(ip), 64), strict=False))
     return address or "127.0.0.1"
+
+
+def rate_limit_address() -> str:
+    """The visitor a rate limit counts the current request for, see ``visitor_at``."""
+    return visitor_at(get_real_ip())

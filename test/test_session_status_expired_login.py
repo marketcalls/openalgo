@@ -103,6 +103,22 @@ def test_asking_ends_nothing_for_the_other_devices(trader):
     assert auth_db.get_auth_token("trader") == "token-of-today"
 
 
+@pytest.mark.parametrize("token_after", [None, "token-of-a-new-login"])
+def test_ending_an_old_login_spares_one_stored_meanwhile(trader, monkeypatch, token_after):
+    """A login can complete between the check that ends the old one and the write."""
+
+    def clear_symbols():
+        if token_after:
+            auth_db.upsert_auth("trader", token_after, "deltaexchange")
+
+    monkeypatch.setattr("database.master_contract_cache_hook.clear_cache_on_logout", clear_symbols)
+
+    old = _browser(ROLLOVER - timedelta(hours=10))
+    assert old.get("/apikey", headers={"Accept": "application/json"}).status_code == 401
+
+    assert auth_db.get_auth_token("trader") == token_after
+
+
 @pytest.fixture
 def crypto_trader(keys, monkeypatch):  # noqa: F811
     """The trader logged in to a crypto broker ten days ago, and is still logged in."""

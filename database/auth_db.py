@@ -4,7 +4,7 @@ import base64
 import os
 import threading
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -439,6 +439,24 @@ def log_login_attempt(username, ip_address=None, device_info=None, status="faile
     except Exception as e:
         db_session.rollback()
         logger.error(f"Error logging login attempt: {e}")
+
+
+def get_sign_in_addresses(days: int) -> set[str]:
+    """Every address a sign-in succeeded from in the last ``days`` days."""
+    try:
+        since = _now_ist() - timedelta(days=days)
+        rows = (
+            LoginAttempt.query.filter(
+                LoginAttempt.status == "success", LoginAttempt.timestamp >= since
+            )
+            .with_entities(LoginAttempt.ip_address)
+            .distinct()
+        )
+        return {address or "" for (address,) in rows}
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the addresses of earlier sign-ins")
+        return set()
 
 
 def get_login_attempts(limit=100, status_filter=None):

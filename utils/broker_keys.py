@@ -433,7 +433,7 @@ def configured_brokers():
     return out
 
 
-def _never_expires(broker):
+def never_expires(broker):
     """Whether a broker's session runs past the daily rollover (crypto, or the flag)."""
     if os.getenv("DISABLE_SESSION_EXPIRY", "false").lower() == "true":
         return True
@@ -452,6 +452,22 @@ def _last_broker_login(username, broker):
         .first()
     )
     return latest.timestamp if latest else None
+
+
+def last_login_broker(username: str) -> str | None:
+    """The broker the user last logged in to, live or not, or None when that is not known."""
+    from database.auth_db import LoginAttempt
+
+    try:
+        latest = (
+            LoginAttempt.query.filter_by(username=username, status="success", login_type="oauth")
+            .order_by(LoginAttempt.timestamp.desc())
+            .first()
+        )
+    except Exception:
+        logger.exception("Could not read which broker was logged in last")
+        return None
+    return latest.broker if latest else None
 
 
 def token_issued_since_rollover(username: str, broker: str) -> bool:
@@ -484,7 +500,7 @@ def token_still_current(username: str, broker: str) -> bool:
     A crypto broker's token, or any with DISABLE_SESSION_EXPIRY, runs past the
     rollover; every other one must have been issued since it.
     """
-    return _never_expires(broker) or token_issued_since_rollover(username, broker)
+    return never_expires(broker) or token_issued_since_rollover(username, broker)
 
 
 def logged_in_broker():

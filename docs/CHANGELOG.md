@@ -14,16 +14,29 @@ each fix, live in [docs/releases](releases/).
   own.** All visitors shared one limit there, so failed sign-ins by one could
   keep the trader out until the limit ran off. An IPv6 /64 network counts as
   one visitor.
+- **Failed sign-ins and wrong 6-digit codes also count for the account as a
+  whole**, on every install, so that many addresses together get no more
+  guesses. Where you signed in during the last 30 days, this limit does not
+  apply, so nobody can use it to keep you out.
 - **After you change to a crypto broker, logins to the broker before it end at
   the daily expiry.** They stayed signed in for as long as the crypto broker
   was. The crypto broker's own login still runs past the expiry, and ending an
   old one never ends it.
 
+### Fixed
+
+- **A change of broker that does not go through no longer signs you out** while
+  a crypto broker is logged in.
+
 ### Action needed
 
-- **If two computers send orders through the same server**, each now has its own
-  `ORDER_RATE_LIMIT` (10 per second by default), where they shared one before.
-  Lower it if your broker counts them together.
+- **If two computers on different internet connections send orders through the
+  same server**, each now has its own `ORDER_RATE_LIMIT` (10 per second by
+  default), where they shared one before. Lower it if your broker counts them
+  together.
+- **If you set up the reverse proxy yourself**, each visitor gets their own
+  limits only with `TRUST_PROXY_HEADERS = 'TRUE'` and a proxy that sets
+  `X-Real-IP`. Our install scripts do both.
 
 ## [3.0.0.1] - 2027-01-02
 

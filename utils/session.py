@@ -361,6 +361,27 @@ def has_login_this_trading_session(username) -> bool:
     return _has_fresher_session(username)
 
 
+def _stored_login(username):
+    """The stored broker login, read afresh. A login stored since gives another value."""
+    from database.auth_db import Auth
+
+    row = Auth.query.populate_existing().filter_by(name=username).first()
+    return (row.broker, row.auth, bool(row.is_revoked)) if row else None
+
+
+def _drop_this_device():
+    """Remove this browser's row from the active sessions, and nothing else."""
+    session_id = session.get("session_id")
+    if not session_id:
+        return
+    try:
+        from database.auth_db import remove_session
+
+        remove_session(session_id)
+    except Exception as session_error:
+        logger.warning(f"Error removing stale session row: {session_error}")
+
+
 def revoke_user_tokens(revoke_db_tokens=True):
     """
     Revoke auth tokens for the current user when session expires.
@@ -376,7 +397,13 @@ def revoke_user_tokens(revoke_db_tokens=True):
     if "user" in session:
         username = session.get("user")
         try:
-            from database.auth_db import invalidate_user_auth_cache, upsert_auth
+            from database.auth_db import (
+                AuthCommitRefused,
+                invalidate_user_auth_cache,
+                upsert_auth,
+            )
+
+            login_to_end = _stored_login(username)
 
             # Clear cache entries first to prevent stale data access. One
             # call that never raises: a membership test then a delete could
@@ -402,13 +429,7 @@ def revoke_user_tokens(revoke_db_tokens=True):
                     f"device's or runs past the daily rollover. Logging out only this "
                     f"device; the shared broker token and the other devices stay"
                 )
-                current_sid = session.get("session_id")
-                if current_sid:
-                    try:
-                        from database.auth_db import remove_session
-                        remove_session(current_sid)
-                    except Exception as session_error:
-                        logger.warning(f"Error removing stale session row: {session_error}")
+                _drop_this_device()
                 return
 
             # Publish cache invalidation event via ZeroMQ for other processes
@@ -446,8 +467,19 @@ def revoke_user_tokens(revoke_db_tokens=True):
                 logger.exception(f"Error clearing telegram cache: {cache_error}")
 
             if revoke_db_tokens:
-                # Revoke the auth token in database
-                inserted_id = upsert_auth(username, "", "", revoke=True)
+                # Revoke the auth token in database, unless a login stored
+                # another one since the check above
+                def fence():
+                    if _stored_login(username) == login_to_end:
+                        return None
+                    return "login_failed", "Another broker login completed meanwhile."
+
+                try:
+                    inserted_id = upsert_auth(username, "", "", revoke=True, fence=fence)
+                except AuthCommitRefused:
+                    logger.info(f"Auto-expiry: {username} logged in again meanwhile, token kept")
+                    _drop_this_device()
+                    return
                 if inserted_id is not None:
                     logger.info(f"Auto-expiry: Revoked auth tokens for user: {username}")
                 else:

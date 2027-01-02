@@ -22,7 +22,7 @@ Do this only for a proxy that itself adds the visitor to `X-Forwarded-For`, and 
 
 Known limits:
 
-- Anyone can send a request from inside Cloudflare's network straight to the server's own address and name any client, also on a server that does not use Cloudflare. A server that does not use Cloudflare closes this with `proxy_set_header CF-Connecting-IP "";` in each nginx `location` that reaches OpenAlgo. A server behind Cloudflare closes it with Authenticated Origin Pulls and a certificate of its own (per zone or per hostname). The global option does not help: every Cloudflare account shares its certificate.
+- Anyone can send a request from inside Cloudflare's network straight to the server's own address and name any client, also on a server that does not use Cloudflare. A server that does not use Cloudflare closes this with `proxy_set_header CF-Connecting-IP "";` in each nginx `location` that reaches OpenAlgo. A server behind Cloudflare closes it with Authenticated Origin Pulls and a certificate of its own (per zone or per hostname). The global option does not help: every Cloudflare account shares its certificate. The rate limits count such a sender as a new visitor for each address it names; its failed sign-ins and reset codes still count for the account as a whole.
 - A plain TCP forwarder on the same machine (`sslh`, `frp` in TCP mode, `ngrok tcp`) adds no entry of its own, so a visitor through it can name any address. Use an HTTP mode or the PROXY protocol.
 
 Enable forwarded headers only when a controlled reverse proxy is the sole route to Gunicorn/Flask. Otherwise a direct client can spoof those headers and evade per-IP controls.

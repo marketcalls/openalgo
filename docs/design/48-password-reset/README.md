@@ -327,7 +327,9 @@ Each grant and its refresh tokens are revoked, every sign-in request not collect
 │  Keyed by visitor address through utils.ip_helper rate_limit_address,       │
 │  counted in process memory, moving window.                                  │
 │                                                                             │
-│  There is no per-email counter and no global counter.                       │
+│  Step "totp" also has a limit for the account: RESET_RATE_LIMIT wrong       │
+│  codes from all visitors together. It does not apply at an address that     │
+│  signed in during the last 30 days.                                         │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -356,7 +358,7 @@ There is no `AuditLog` model and password-reset steps are not written to any aud
 | Old password | The cached login hash is dropped after the commit, so the old password stops working at once |
 | Link integrity | The emailed URL is built from `HOST_SERVER`, so a poisoned `Host` header cannot redirect it |
 | IP logging | Not recorded against the token. Only the generic traffic log captures the IP |
-| Throttling | `RESET_RATE_LIMIT`, code default `15 per hour`, keyed on the remote address |
+| Throttling | `RESET_RATE_LIMIT`, code default `15 per hour`, per visitor address, and the same number of wrong authenticator codes for the account as a whole |
 
 ## Frontend Components
 

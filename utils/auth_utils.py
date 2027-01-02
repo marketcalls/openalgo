@@ -845,7 +845,9 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
 
     from database.auth_db import AuthCommitRefused, auth_commit_guard
     from utils.broker_keys import (
+        last_login_broker,
         live_broker,
+        never_expires,
         publish_broker_keys,
         published_snapshot,
         resolve,
@@ -876,6 +878,10 @@ def handle_auth_success(auth_token, user_session_key, broker, feed_token=None, u
 
     with auth_commit_guard():
         previous = live_broker()
+        if previous is None and never_expires(broker):
+            # The daily expiry ended the earlier broker's logins, and this one
+            # turns it off, so they end for good here.
+            previous = last_login_broker(user_session_key)
         try:
             inserted_id = upsert_auth(
                 user_session_key,

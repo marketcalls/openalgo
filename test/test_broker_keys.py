@@ -2290,6 +2290,61 @@ def test_a_login_to_the_logged_in_broker_ends_nothing(stores, environment, commi
     assert "force_logout" not in commit
 
 
+@pytest.mark.parametrize(("broker", "other_devices"), [("deltaexchange", 401), ("fyers", 200)])
+def test_logins_the_rollover_ended_stay_ended_after_a_crypto_login(
+    stores, environment, commit, broker, other_devices
+):
+    """A crypto login turns the daily expiry off, and with it what kept an
+    earlier broker's login, or a copy of its cookie, signed out."""
+    environment.write(ENV_ZERODHA)
+    _save_fyers()
+    _logged_in("zerodha", fresh=False)
+    assert broker_keys.live_broker() is None
+    other_device = _signed_in(_app(), logged_in=True, login_time=datetime.now(IST).isoformat())
+
+    _commit(broker, "new-token")
+
+    assert broker_keys.live_broker() == broker
+    assert _probe(other_device) == other_devices
+
+
+def test_a_crypto_login_again_ends_nothing(stores, environment, commit):
+    environment.write(ENV_ZERODHA)
+    _logged_in("deltaexchange")
+    auth_db.upsert_auth(USER, "", "deltaexchange", revoke=True)
+    assert broker_keys.live_broker() is None
+    other_device = _signed_in(_app(), logged_in=True, login_time=datetime.now(IST).isoformat())
+
+    _commit("deltaexchange", "new-token")
+
+    assert _probe(other_device) == 200
+
+
+def test_a_login_that_is_not_stored_leaves_the_browser_on_its_broker(
+    stores, environment, commit, monkeypatch
+):
+    """The broker in the cookie decides whether the login outlives the rollover."""
+    from utils import auth_utils
+
+    environment.write(ENV_ZERODHA)
+    _save_fyers()
+    _logged_in("zerodha")
+    broker_keys.use_broker_keys("zerodha")
+    monkeypatch.setattr(auth_utils, "upsert_auth", lambda *a, **k: None)
+    app = _app()
+    app.broker_auth_functions = {"fyers_auth": lambda code: ("fy-token", None)}
+    client = _signed_in(
+        app, logged_in=True, broker="zerodha", login_time=datetime.now(IST).isoformat()
+    )
+    url = client.post("/auth/broker/login", json={"broker": "fyers"}).get_json()["url"]
+
+    answer = client.get(f"/fyers/callback?auth_code=c&state={url.rsplit('state=', 1)[1]}")
+
+    assert answer.headers["Location"].endswith("/auth/broker")
+    with client.session_transaction() as cookie:
+        assert cookie["broker"] == "zerodha"
+
+
 def test_a_login_that_does_not_complete_never_touches_the_live_brokers_keys(stores, environment):
     """The callback of a login to another broker calls that broker with its
     own keys, staged for that request only, while the logged-in broker keeps

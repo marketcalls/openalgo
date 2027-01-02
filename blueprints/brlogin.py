@@ -1223,8 +1223,6 @@ def _broker_callback(broker, para=None):
         # completes a login only when this browser started it from OpenAlgo.
         # Before session["user"] is set for the brokers that answer without it.
         _claim_login(broker)
-        # Store broker in session
-        session["broker"] = broker
         logger.info(f"Successfully connected broker: {broker}")
         if broker == "zerodha":
             auth_token = f"{keys.api_key}:{auth_token}"
