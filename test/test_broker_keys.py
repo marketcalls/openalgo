@@ -2290,6 +2290,235 @@ def test_a_login_to_the_logged_in_broker_ends_nothing(stores, environment, commi
     assert "force_logout" not in commit
 
 
+@pytest.mark.parametrize(("broker", "other_devices"), [("deltaexchange", 401), ("fyers", 200)])
+def test_logins_the_rollover_ended_stay_ended_after_a_crypto_login(
+    stores, environment, commit, broker, other_devices
+):
+    """A crypto login turns the daily expiry off, and with it what kept an
+    earlier broker's login, or a copy of its cookie, signed out."""
+    environment.write(ENV_ZERODHA)
+    _save_fyers()
+    _logged_in("zerodha", fresh=False)
+    assert broker_keys.live_broker() is None
+    other_device = _signed_in(_app(), logged_in=True, login_time=datetime.now(IST).isoformat())
+
+    _commit(broker, "new-token")
+
+    assert broker_keys.live_broker() == broker
+    assert _probe(other_device) == other_devices
+
+
+def test_a_crypto_login_after_a_logout_keeps_the_sign_ins_since(stores, environment, commit):
+    """The logout ended every earlier one already."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    auth_db.upsert_auth(USER, "", "", revoke=True)
+    auth_db.revoke_all_sessions(USER)
+    other_device = _signed_in(_app())
+
+    _commit("deltaexchange", "new-token")
+
+    assert broker_keys.live_broker() == "deltaexchange"
+    assert _probe(other_device) == 200
+    assert "force_logout" not in commit
+
+
+def test_an_expired_device_spares_a_login_that_is_still_finishing(
+    stores, environment, commit, monkeypatch
+):
+    """Closing the old feed can take seconds, with the new token stored already."""
+    from flask import session
+
+    from utils.session import revoke_user_tokens
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    yesterday = last_rollover_boundary() - timedelta(hours=1)
+
+    asked = []
+
+    def close_the_old_feed(*_args, **_options):
+        if asked:
+            return
+        asked.append("an expired device asks for a page")
+        with _app().test_request_context("/"):
+            session.update(user=USER, logged_in=True, login_time=yesterday.isoformat())
+            revoke_user_tokens(revoke_db_tokens=True)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "websocket_proxy.broker_factory",
+        SimpleNamespace(cleanup_pools_for_user=close_the_old_feed),
+    )
+
+    _commit("zerodha", "token-of-today")
+
+    assert asked
+    row = auth_db.Auth.query.filter_by(name=USER).populate_existing().one()
+    assert (row.is_revoked, auth_db.decrypt_token(row.auth)) == (False, "token-of-today")
+
+
+def test_a_login_during_the_teardown_of_an_expired_one_keeps_its_device(
+    stores, environment, commit, monkeypatch
+):
+    """Without its device on the list, the next expired one would end its token."""
+    from flask import session
+
+    from utils.session import revoke_user_tokens
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    yesterday = last_rollover_boundary() - timedelta(hours=1)
+    logins = []
+
+    def close_the_old_feed(*_args, **_options):
+        if not logins:
+            logins.append("the trader logs in meanwhile")
+            _commit("zerodha", "token-of-today")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "websocket_proxy.broker_factory",
+        SimpleNamespace(cleanup_pools_for_user=close_the_old_feed),
+    )
+
+    for _expired_device in range(2):
+        with _app().test_request_context("/"):
+            session.update(user=USER, logged_in=True, login_time=yesterday.isoformat())
+            revoke_user_tokens(revoke_db_tokens=True)
+
+    assert logins
+    row = auth_db.Auth.query.filter_by(name=USER).populate_existing().one()
+    assert (row.is_revoked, auth_db.decrypt_token(row.auth)) == (False, "token-of-today")
+    assert len(auth_db.get_active_sessions(USER)) == 1
+
+
+@pytest.mark.parametrize("moment", ["before the notice", "before the old feed closes"])
+def test_a_login_stored_since_keeps_its_pages_and_its_feed(
+    stores, environment, commit, monkeypatch, moment
+):
+    """What ending an expired login still has to do would end the new one's."""
+    from flask import session
+
+    from extensions import socketio
+    from utils.session import revoke_user_tokens
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    yesterday = last_rollover_boundary() - timedelta(hours=1)
+    told, stopped = [], []
+    clear_user_sessions = auth_db.clear_user_sessions
+
+    def log_in_again():
+        monkeypatch.setattr(auth_db, "clear_user_sessions", clear_user_sessions)
+        _commit("zerodha", "token-of-today")
+
+    def clear(username):
+        clear_user_sessions(username)
+        if moment == "before the notice":
+            log_in_again()
+
+    def emit(event, *_args, **_options):
+        if event == "force_logout":
+            told.append(event)
+            log_in_again()
+
+    monkeypatch.setattr(auth_db, "clear_user_sessions", clear)
+    monkeypatch.setattr(socketio, "emit", emit)
+    monkeypatch.setattr(
+        "services.order_update_service.stop_order_update_adapter", lambda user: stopped.append(user)
+    )
+
+    with _app().test_request_context("/"):
+        session.update(user=USER, logged_in=True, login_time=yesterday.isoformat())
+        revoke_user_tokens(revoke_db_tokens=True)
+
+    assert len(told) == (0 if moment == "before the notice" else 1)
+    assert stopped == []
+    assert auth_db.get_auth_token(USER) == "token-of-today"
+
+
+def test_the_old_feed_closes_when_the_store_cannot_be_read_again(
+    stores, environment, commit, monkeypatch
+):
+    from flask import session
+
+    import utils.session as session_utils
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    yesterday = last_rollover_boundary() - timedelta(hours=1)
+    stopped = []
+    stored_login = session_utils._stored_login
+
+    def unreadable_once_ended(username):
+        stored = stored_login(username)
+        if stored[2]:
+            raise RuntimeError("database is locked")
+        return stored
+
+    monkeypatch.setattr(session_utils, "_stored_login", unreadable_once_ended)
+    monkeypatch.setattr(
+        "services.order_update_service.stop_order_update_adapter", lambda user: stopped.append(user)
+    )
+
+    with _app().test_request_context("/"):
+        session.update(user=USER, logged_in=True, login_time=yesterday.isoformat())
+        session_utils.revoke_user_tokens(revoke_db_tokens=True)
+
+    assert stopped == [USER]
+
+
+def test_a_crypto_login_ends_a_resumed_one_too(stores, environment, commit):
+    """A password change ended the login that was resumed afterwards."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    auth_db.revoke_all_sessions(USER)
+    auth_db.log_login_attempt(USER, status="success", login_type="resume", broker="zerodha")
+    other_device = _signed_in(_app(), logged_in=True, login_time=datetime.now(IST).isoformat())
+
+    _commit("deltaexchange", "new-token")
+
+    assert _probe(other_device) == 401
+
+
+def test_a_crypto_login_again_ends_nothing(stores, environment, commit):
+    environment.write(ENV_ZERODHA)
+    _logged_in("deltaexchange")
+    auth_db.upsert_auth(USER, "", "deltaexchange", revoke=True)
+    assert broker_keys.live_broker() is None
+    other_device = _signed_in(_app(), logged_in=True, login_time=datetime.now(IST).isoformat())
+
+    _commit("deltaexchange", "new-token")
+
+    assert _probe(other_device) == 200
+
+
+def test_a_login_that_is_not_stored_leaves_the_browser_on_its_broker(
+    stores, environment, commit, monkeypatch
+):
+    """The broker in the cookie decides whether the login outlives the rollover."""
+    from utils import auth_utils
+
+    environment.write(ENV_ZERODHA)
+    _save_fyers()
+    _logged_in("zerodha")
+    broker_keys.use_broker_keys("zerodha")
+    monkeypatch.setattr(auth_utils, "upsert_auth", lambda *a, **k: None)
+    app = _app()
+    app.broker_auth_functions = {"fyers_auth": lambda code: ("fy-token", None)}
+    client = _signed_in(
+        app, logged_in=True, broker="zerodha", login_time=datetime.now(IST).isoformat()
+    )
+    url = client.post("/auth/broker/login", json={"broker": "fyers"}).get_json()["url"]
+
+    answer = client.get(f"/fyers/callback?auth_code=c&state={url.rsplit('state=', 1)[1]}")
+
+    assert answer.headers["Location"].endswith("/auth/broker")
+    with client.session_transaction() as cookie:
+        assert cookie["broker"] == "zerodha"
+
+
 def test_a_login_that_does_not_complete_never_touches_the_live_brokers_keys(stores, environment):
     """The callback of a login to another broker calls that broker with its
     own keys, staged for that request only, while the logged-in broker keeps

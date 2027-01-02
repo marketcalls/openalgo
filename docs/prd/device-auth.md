@@ -781,17 +781,18 @@ first browser request after the boundary):
 - `utils/session.py`: `is_session_valid()` compares the cookie's `login_time`
   with the most recent boundary (`_todays_rollover_boundary`,
   `last_rollover_boundary`) and returns True without that check when
-  `is_session_expiry_disabled()` is True: `DISABLE_SESSION_EXPIRY` set, or the
-  logged-in broker's `plugin.json` says `crypto` (Delta Exchange), whose
-  markets run around the clock. `get_session_expiry_time()` gives a crypto
-  login a year-long cookie.
+  `DISABLE_SESSION_EXPIRY` is set, or when the cookie's login is to the broker
+  logged in now and that broker's `plugin.json` says `crypto` (Delta
+  Exchange), whose markets run around the clock. `get_session_expiry_time()`
+  gives a crypto login a year-long cookie.
 - `app.py`, `check_session_expiry` (an `app.before_request`): skips every
   path under `/api/` (and static files and a few public routes); for any other
   request whose cookie says `logged_in` and fails `is_session_valid()`, it
   calls `utils.session.revoke_user_tokens(revoke_db_tokens=True)` and clears
   the session.
 - `revoke_user_tokens` (unless another device already signed in after the
-  boundary, `_has_fresher_session`) publishes `CACHE_INVALIDATE_ALL` over
+  boundary, `_has_fresher_session`, or the stored broker login runs past it,
+  `is_session_expiry_disabled`) publishes `CACHE_INVALIDATE_ALL` over
   ZeroMQ and revokes the stored broker token through
   `database.auth_db.upsert_auth(..., revoke=True)`, which sets
   `auth.is_revoked`.
@@ -835,8 +836,9 @@ and the broker session:
   with 1012 again when the broker logs in; then authenticated and streaming on
   reconnect.
 - Refresh keeps working across 03:00, so the app needs no re-approval.
-- Crypto installs never run the logout (`is_session_expiry_disabled()`), so
-  devices are unaffected there, as API-key clients are.
+- While a crypto broker is logged in, the logout ends only browser logins to an
+  earlier broker and never revokes the broker token, so devices are unaffected
+  there, as API-key clients are.
 
 ## REST API: Bearer next to the API key
 
@@ -1285,8 +1287,8 @@ after API Key. Added to `PRE_BROKER_PATHS`, so it opens before a broker login.
 
 Through the existing Flask-Limiter (`memory://`, moving window), with key
 functions of this feature (I-8). `limiter.py`'s default key,
-`get_remote_address`, is the same for every client behind the installers'
-nginx (gunicorn on a Unix socket), so it is not used here.
+`rate_limit_address`, is the visitor's address as `get_real_ip()` sees it. This
+feature resolves the address from its own settings, so it is not used here.
 
 | Endpoint | Key | Limit | Extra |
 |---|---|---|---|

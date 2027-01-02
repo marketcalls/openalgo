@@ -621,8 +621,9 @@ def create_app():
             # the next login's session-resume path reuse a stale token and skip broker
             # OAuth, leaving the WebSocket feed dead with 403s until a restart (#1419).
             # Revoking sets is_revoked=True so _try_resume_broker_session refuses to
-            # resume and forces a fresh broker authentication. Crypto/24-7 brokers never
-            # reach this branch (is_session_valid() stays True when expiry is disabled).
+            # resume and forces a fresh broker authentication. A crypto broker's own login
+            # never reaches this branch. An earlier login to an Indian broker does while a
+            # crypto broker is logged in, and then the crypto token stays.
             revoke_user_tokens(revoke_db_tokens=True)
             session.clear()
             # Don't redirect here, let individual routes handle it
@@ -723,10 +724,11 @@ def create_app():
         from flask import redirect, request
 
         # Log rate limit hit
+        from utils.ip_helper import get_real_ip
         from utils.url_redaction import redact_url_credentials
 
         logger.warning(
-            f"Rate limit exceeded for {request.remote_addr}: "
+            f"Rate limit exceeded for {get_real_ip()}: "
             f"{redact_url_credentials(request.path)}"
         )
 

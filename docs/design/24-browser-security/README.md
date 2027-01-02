@@ -133,10 +133,11 @@ RESET_RATE_LIMIT = "15 per hour"         # code default: 15 per hour
 ```python
 # limiter.py
 from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
+
+from utils.ip_helper import rate_limit_address
 
 limiter = Limiter(
-    key_func=get_remote_address,
+    key_func=rate_limit_address,
     storage_uri="memory://",
     strategy="moving-window",
 )
@@ -149,11 +150,14 @@ LOGIN_RATE_LIMIT_HOUR = os.getenv("LOGIN_RATE_LIMIT_HOUR", "25 per hour")
 @auth_bp.route("/login", methods=["GET", "POST"])
 @limiter.limit(LOGIN_RATE_LIMIT_MIN)
 @limiter.limit(LOGIN_RATE_LIMIT_HOUR)
+@_account_limit(ACCOUNT_PASSWORD_LIMIT)
 def login():
     ...
 ```
 
-The limiter keys on `get_remote_address`, which is Werkzeug's `request.remote_addr`, not on the `TRUST_PROXY_HEADERS`-aware `get_real_ip()` helper used by the IP-ban and audit paths. `POST /auth/login/totp` and `POST /auth/broker` carry the same two login limits.
+The limiter keys on `rate_limit_address()`, the address from the `TRUST_PROXY_HEADERS`-aware `get_real_ip()` helper that the IP-ban and audit paths use, so visitors behind the same nginx have separate limits. An IPv6 /64 network counts as one visitor. `POST /auth/login/totp` and `POST /auth/broker` carry the same two login limits.
+
+Per visitor, guesses would grow with the addresses a stranger has. So `_account_limit` also counts the failed attempts from all visitors together: 25 wrong passwords a minute and 100 an hour, `LOGIN_RATE_LIMIT_HOUR` wrong sign-in codes, and `RESET_RATE_LIMIT` wrong codes at the password reset. A stranger who uses it up cannot keep the trader out: a successful sign-in leaves a signed `<session cookie name>_known` cookie for a year, which signs nobody in but gives that browser a count of its own until the password changes or 2FA for sign-in is turned on or off, and the limit does not apply at an address a sign-in succeeded from in the last 30 days.
 
 ## TOTP Two-Factor Authentication
 
@@ -191,13 +195,14 @@ def revoke_user_tokens(revoke_db_tokens=True):
 
     # 1. Drop the auth and feed token cache entries first
     # 2. Multi-session guard: if another browser re-authenticated after today's
-    #    rollover, drop only this browser's active_sessions row and return,
-    #    so the shared broker token and its WebSocket feed survive
+    #    rollover, or the stored broker login runs past it (a crypto broker, or
+    #    DISABLE_SESSION_EXPIRY), drop only this browser's active_sessions row
+    #    and return, so the shared broker token and its WebSocket feed survive
     # 3. Publish ZeroMQ cache invalidation for the WebSocket proxy process
     # 4. Clear the symbol cache, revoke in the DB, broadcast force_logout
 ```
 
-The teardown is deliberately conditional. A stale cookie hitting the daily rollover must not revoke a broker token that a second browser has already refreshed, so `_has_fresher_session()` short-circuits the global teardown. Phones and TV apps signed in through device sign-in are never touched by this teardown: their grants and refresh tokens do not depend on the web or broker session.
+The teardown is deliberately conditional. A stale cookie hitting the daily rollover must not revoke a broker token that a second browser has already refreshed, so `_has_fresher_session()` short-circuits the global teardown, and so does a broker login that runs past the rollover. The revoke itself is fenced: a login stored after that check is kept. Phones and TV apps signed in through device sign-in are never touched by this teardown: their grants and refresh tokens do not depend on the web or broker session.
 
 ### On Session Expiry
 

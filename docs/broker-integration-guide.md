@@ -1019,14 +1019,17 @@ Rate limiting is configured globally using Flask-Limiter and applied to broker-r
 
 ```python
 from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
+
+from utils.ip_helper import rate_limit_address
 
 limiter = Limiter(
-    key_func=get_remote_address,
+    key_func=rate_limit_address,
     storage_uri="memory://",
     strategy="moving-window",
 )
 ```
+
+Behind a reverse proxy, each visitor has their own count only with `TRUST_PROXY_HEADERS = 'TRUE'` and a proxy that sets `X-Real-IP`, as our install scripts do. Leave it `'FALSE'` when OpenAlgo is reached directly, or a visitor could name any address.
 
 ### Rate Limit Categories
 

@@ -67,7 +67,7 @@
     },
     {
       "id": "client-ip-one-resolver",
-      "reason": "limiter.py keys every rate limit by the socket peer (get_remote_address), so behind nginx or Docker every client shares one bucket and five bad logins lock everyone out; the MCP rate key and audit lines, chart sync and watchlist device keys, and some log lines read the peer too.",
+      "reason": "The MCP audit lines, the MCP rate limit for requests without a valid token, the line a new MCP client logs and the error log (utils/logging.py) use the socket peer, so behind nginx or Docker they see the proxy and not the client.",
       "issue": "#1682"
     },
     {

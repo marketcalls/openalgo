@@ -56,6 +56,7 @@ from services.agent.mcp import permissions as perms
 from services.agent.mcp.registry import Connector, connector_by_key, connectors_for_surface
 from services.agent.safety import audit
 from services.agent.tools.mcp import MCP_ACTION_TOOL
+from utils.ip_helper import rate_limit_address
 from utils.logging import get_logger
 from utils.session import check_session_validity
 
@@ -132,7 +133,7 @@ FRAME_PAGE = """<!DOCTYPE html>
 
 
 def _user_key() -> str:
-    return "agent-apps:" + str(session.get("user") or request.remote_addr or "")
+    return "agent-apps:" + str(session.get("user") or rate_limit_address())
 
 
 _rpc_limit = limiter.shared_limit(

@@ -289,7 +289,7 @@ if user:
 
 Behaviour the running code does **not** implement:
 
-- No per-email or per-user token counting. The only throttle is the route-level `RESET_RATE_LIMIT`.
+- No per-email count. Besides the route-level `RESET_RATE_LIMIT`, only wrong authenticator codes are counted for the account as a whole.
 - The command-line reset, `upgrade/reset_admin_password.py`, does not end open resets: a reset approved on the web before the script ran stays usable until it lapses.
 - A row that is never used is not deleted when it lapses. It stays, unusable, until the next reset approval of any account clears lapsed rows.
 - No "must differ from the current password" check.
@@ -324,12 +324,17 @@ Each grant and its refresh tokens are revoked, every sign-in request not collect
 │  @limiter.limit(RESET_RATE_LIMIT) on POST /auth/reset-password              │
 │  RESET_RATE_LIMIT = os.getenv("RESET_RATE_LIMIT", "15 per hour")            │
 │                                                                             │
-│  Keyed by remote address through flask_limiter get_remote_address,          │
+│  Keyed by visitor address through utils.ip_helper rate_limit_address,       │
 │  counted in process memory, moving window.                                  │
 │                                                                             │
-│  There is no per-email counter and no global counter.                       │
+│  Step "totp" also has a limit for the account: RESET_RATE_LIMIT wrong       │
+│  codes from all visitors together. A browser that signed in before has a    │
+│  count of its own, and an address that signed in during the last 30 days    │
+│  has none (_account_limit in blueprints/auth.py).                           │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
+
+While strangers use the account's limit up, a new browser at a new address gets 429 for the authenticator code. A browser that signed in before and a restart of OpenAlgo still work, and so does the emailed link, unless the account requires the code for a password reset or no mail server is set up.
 
 The limit covers every step of the flow, because all five steps post to the same route. `RESET_RATE_LIMIT` is not in the list `utils/env_check.py` validates, so a malformed value is not caught at startup.
 
@@ -356,7 +361,7 @@ There is no `AuditLog` model and password-reset steps are not written to any aud
 | Old password | The cached login hash is dropped after the commit, so the old password stops working at once |
 | Link integrity | The emailed URL is built from `HOST_SERVER`, so a poisoned `Host` header cannot redirect it |
 | IP logging | Not recorded against the token. Only the generic traffic log captures the IP |
-| Throttling | `RESET_RATE_LIMIT`, code default `15 per hour`, keyed on the remote address |
+| Throttling | `RESET_RATE_LIMIT`, code default `15 per hour`, per visitor address, and the same number of wrong authenticator codes for the account as a whole |
 
 ## Frontend Components
 

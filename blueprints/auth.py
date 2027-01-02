@@ -2,11 +2,14 @@ import hashlib
 import os
 import re
 import secrets
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
 from flask import (
     Blueprint,
+    Response,
     abort,
+    after_this_request,
     current_app,
     flash,
     g,
@@ -18,6 +21,7 @@ from flask import (
     url_for,
 )
 from flask_wtf.csrf import generate_csrf
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from database.auth_db import invalidate_user_auth_cache, upsert_auth
 from database.settings_db import get_smtp_settings, set_smtp_settings
@@ -38,7 +42,7 @@ from limiter import limiter  # Import the limiter instance
 from utils.config import build_external_url
 from utils.email_debug import debug_smtp_connection
 from utils.email_utils import send_password_reset_email, send_test_email
-from utils.ip_helper import get_real_ip
+from utils.ip_helper import get_real_ip, rate_limit_address, visitor_at
 from utils.logging import get_logger
 from utils.session import (
     check_session_validity,
@@ -56,7 +60,90 @@ LOGIN_RATE_LIMIT_MIN = os.getenv("LOGIN_RATE_LIMIT_MIN", "5 per minute")
 LOGIN_RATE_LIMIT_HOUR = os.getenv("LOGIN_RATE_LIMIT_HOUR", "25 per hour")
 RESET_RATE_LIMIT = os.getenv("RESET_RATE_LIMIT", "15 per hour")  # Password reset rate limit
 
+#: Wrong passwords the account takes in all. Four visitors' worth, so that no
+#: single stranger can use it up.
+ACCOUNT_PASSWORD_LIMIT = "25 per minute;100 per hour"
+KNOWN_VISITOR_DAYS = 30
+KNOWN_BROWSER_SECONDS = 365 * 24 * 60 * 60
+
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
+
+
+def _visitor_is_known() -> bool:
+    """Whether a sign-in succeeded from this visitor's address lately."""
+    from database.auth_db import get_sign_in_addresses
+
+    return rate_limit_address() in map(visitor_at, get_sign_in_addresses(KNOWN_VISITOR_DAYS))
+
+
+def _known_browser_signer() -> URLSafeTimedSerializer:
+    """Signs the mark of a known browser.
+
+    Security: a new password and turning 2FA for sign-in on or off end every
+    mark, so those of someone who knew the old password give no more guesses.
+    """
+    user = find_user_by_username()
+    account = f"{user.password_hash}:{user.is_totp_required_for('login')}" if user else ""
+    digest = hashlib.sha256(account.encode()).hexdigest()
+    return URLSafeTimedSerializer(str(current_app.secret_key), salt=f"known-browser:{digest}")
+
+
+def _known_browser_cookie() -> str:
+    return f"{current_app.config['SESSION_COOKIE_NAME']}_known"
+
+
+def _remember_browser() -> None:
+    """Mark the browser a sign-in just succeeded in. The mark signs nobody in."""
+    mark = _known_browser_signer().dumps(secrets.token_hex(16))
+
+    @after_this_request
+    def store(response: Response) -> Response:
+        response.set_cookie(
+            _known_browser_cookie(),
+            mark,
+            max_age=KNOWN_BROWSER_SECONDS,
+            httponly=True,
+            samesite="Lax",
+            secure=current_app.config["SESSION_COOKIE_SECURE"],
+        )
+        return response
+
+
+def _known_browser() -> str | None:
+    """The browser asking, when a sign-in succeeded in it before."""
+    try:
+        return _known_browser_signer().loads(
+            request.cookies.get(_known_browser_cookie(), ""), max_age=KNOWN_BROWSER_SECONDS
+        )
+    except BadSignature:
+        return None
+
+
+def _account_limit(limit: str, applies: Callable[[], bool] = lambda: True):
+    """Limit the failed attempts at the account, counted over all visitors.
+
+    Security: the limits above it count each visitor, so without this one the
+    guesses at a password or a 6-digit code grow with the addresses a stranger
+    has. A route reports a failed attempt with ``_attempt_failed`` and accepts
+    attempts by POST only. A stranger who uses this limit up must not keep the
+    trader out: a browser that signed in before has a count of its own, and at
+    an address that signed in lately only the visitor's own limits apply.
+    """
+    return limiter.limit(
+        limit,
+        key_func=lambda: _known_browser() or "account",
+        exempt_when=lambda: request.method != "POST" or not applies() or _visitor_is_known(),
+        deduct_when=lambda response: g.get("account_attempt_failed", False),
+    )
+
+
+def _attempt_failed() -> None:
+    g.account_attempt_failed = True
+
+
+def _checks_reset_code() -> bool:
+    body = request.get_json(silent=True) if request.is_json else request.form
+    return isinstance(body, Mapping) and body.get("step") == "totp"
 
 
 def _hash_reset_token(token: str) -> str:
@@ -526,6 +613,7 @@ def _revoke_dead_session(username: str, broker: str, auth_token: str, reason: st
 @auth_bp.route("/login", methods=["GET", "POST"])
 @limiter.limit(LOGIN_RATE_LIMIT_MIN)
 @limiter.limit(LOGIN_RATE_LIMIT_HOUR)
+@_account_limit(ACCOUNT_PASSWORD_LIMIT)
 def login():
     # Handle POST requests first (for React SPA / AJAX login)
     if request.method == "POST":
@@ -609,6 +697,7 @@ def login():
             session["user"] = username  # Set the username in the session
             mark_signed_in()
             _stamp_password_check()
+            _remember_browser()
 
             # Try to resume existing broker session (skip OAuth if token still valid)
             resumed = _try_resume_broker_session(username)
@@ -626,6 +715,7 @@ def login():
             log_login_attempt(username, ip, ua, status="success", login_type="password")
             return jsonify({"status": "success"}), 200
         else:
+            _attempt_failed()
             from database.auth_db import log_login_attempt
             log_login_attempt(username, get_real_ip(),
                               request.headers.get("User-Agent", ""),
@@ -653,6 +743,7 @@ def login():
 @auth_bp.route("/login/totp", methods=["POST"])
 @limiter.limit(LOGIN_RATE_LIMIT_MIN)
 @limiter.limit(LOGIN_RATE_LIMIT_HOUR)
+@_account_limit(LOGIN_RATE_LIMIT_HOUR)
 def login_totp():
     """Second factor for the dashboard login flow.
 
@@ -688,6 +779,7 @@ def login_totp():
 
     user = find_user_by_exact_username(pending_username)
     if user is None or not user.verify_totp(totp_code):
+        _attempt_failed()
         from database.auth_db import log_login_attempt
 
         log_login_attempt(
@@ -709,6 +801,7 @@ def login_totp():
     mark_signed_in()
     _stamp_password_check()
     _clear_pending_totp()
+    _remember_browser()
 
     ip = get_real_ip()
     ua = request.headers.get("User-Agent", "")
@@ -860,9 +953,10 @@ def _sign_out_devices(username):
 
 @auth_bp.route("/reset-password", methods=["GET", "POST"])
 @limiter.limit(RESET_RATE_LIMIT)  # Password reset rate limit
+@_account_limit(RESET_RATE_LIMIT, applies=_checks_reset_code)
 def reset_password():
-    # GET requests are handled by React frontend - redirect there
-    if request.method == "GET":
+    # The React frontend has the page. Flask also sends HEAD here.
+    if request.method != "POST":
         return redirect("/reset-password")
 
     # Handle JSON requests from React frontend
@@ -981,6 +1075,7 @@ def reset_password():
 
             return jsonify({"status": "success", "message": "TOTP verified", "token": token})
         else:
+            _attempt_failed()
             return jsonify(
                 {"status": "error", "message": "Invalid TOTP code. Please try again."}
             ), 400

@@ -348,7 +348,7 @@
     "auth.get_dashboard_data /auth/dashboard-data": {"methods": ["GET"], "auth": "session"},
     "auth.get_profile_data /auth/profile-data": {"methods": ["GET"], "auth": "session"},
     "auth.get_session_status /auth/session-status": {"methods": ["GET"], "auth": "public", "why": "spa-bootstrap"},
-    "auth.login /auth/login": {"methods": ["GET", "POST"], "auth": "public", "csrf": "protected", "limits": {"GET": ["25 per 1 hour", "5 per 1 minute"], "POST": ["25 per 1 hour", "5 per 1 minute"]}, "why": "sign-in", "sensitive": true},
+    "auth.login /auth/login": {"methods": ["GET", "POST"], "auth": "public", "csrf": "protected", "limits": {"GET": ["100 per 1 hour", "25 per 1 hour", "25 per 1 minute", "5 per 1 minute"], "POST": ["100 per 1 hour", "25 per 1 hour", "25 per 1 minute", "5 per 1 minute"]}, "why": "sign-in", "sensitive": true},
     "auth.login_totp /auth/login/totp": {"methods": ["POST"], "auth": "public", "csrf": "protected", "limits": {"POST": ["25 per 1 hour", "5 per 1 minute"]}, "why": "sign-in", "sensitive": true},
     "auth.logout /auth/logout": {"methods": ["GET", "POST"], "auth": "public", "csrf": "protected", "why": "sign-out"},
     "auth.reset_password /auth/reset-password": {"methods": ["GET", "POST"], "auth": "public", "why": "password-reset", "csrf": "protected", "limits": {"GET": ["15 per 1 hour"], "POST": ["15 per 1 hour"]}, "sensitive": true},

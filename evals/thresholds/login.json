@@ -26,16 +26,6 @@
       "issue": "none filed: login eval finding"
     },
     {
-      "id": "rate-limit-keeps-clients-apart-behind-a-proxy",
-      "reason": "limiter.py:7 keys every limit by get_remote_address; behind nginx as install.sh sets it up that is 127.0.0.1 for every client, so one client's 5 wrong passwords lock everyone out of /auth/login for the minute.",
-      "issue": "none filed: login eval finding"
-    },
-    {
-      "id": "guesses-at-one-account-are-bounded",
-      "reason": "No limit counts guesses per account: 20 addresses get 100 checked guesses at the owner in a minute, 25 an hour each, so a botnet's guesses grow with its addresses.",
-      "issue": "none filed: login eval finding"
-    },
-    {
       "id": "password-change-is-rate-limited",
       "reason": "/auth/change (blueprints/auth.py:1084) and /auth/change-password (blueprints/auth.py:1794) check the current password with no rate limit, so a stolen cookie can guess the password there without bound.",
       "issue": "none filed: login eval finding"

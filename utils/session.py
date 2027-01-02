@@ -10,6 +10,11 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _expiry_turned_off() -> bool:
+    """Whether the operator turned the daily expiry off for every login."""
+    return os.getenv("DISABLE_SESSION_EXPIRY", "false").lower() == "true"
+
+
 def is_session_expiry_disabled():
     """Check if session expiry is disabled (e.g., for crypto brokers with 24/7 markets).
 
@@ -18,7 +23,7 @@ def is_session_expiry_disabled():
     keys are in use is a crypto broker by its plugin.json. One broker is logged
     in at a time, so this follows whichever it is.
     """
-    if os.getenv("DISABLE_SESSION_EXPIRY", "false").lower() == "true":
+    if _expiry_turned_off():
         return True
     # The installer sets the flag when a crypto broker is chosen at install
     # time. A crypto broker whose keys are saved in OpenAlgo was never seen by
@@ -31,6 +36,23 @@ def is_session_expiry_disabled():
         return broker_type(logged_in_broker()) == "crypto"
     except Exception:
         return False
+
+
+def _login_outlives_rollover() -> bool:
+    """Whether this browser's own login runs past the daily rollover.
+
+    Security: the broker logged in now need not be the one this browser logged
+    in to. After a change to a crypto broker, a login to the broker before it
+    has ended, however long the crypto login runs, and so has a sign-in that
+    never reached a broker.
+    """
+    if _expiry_turned_off():
+        return True
+    if not is_session_expiry_disabled():
+        return False
+    from utils.broker_keys import logged_in_broker
+
+    return session.get("broker") == logged_in_broker()
 
 
 def get_session_expiry_time(broker=None):
@@ -169,7 +191,7 @@ def end_session_if_signed_out():
         signed_in = _parse_instant(session.get("auth_at"))
         if signed_in is None:
             reason = "has no sign-in time"
-        elif not is_session_expiry_disabled() and signed_in < last_rollover_boundary():
+        elif not _login_outlives_rollover() and signed_in < last_rollover_boundary():
             reason = "is from before the daily rollover"
     if reason is None:
         return False
@@ -194,7 +216,7 @@ def is_session_valid():
         return False
 
     # Skip expiry check for crypto brokers (24/7 markets)
-    if is_session_expiry_disabled():
+    if _login_outlives_rollover():
         logger.debug("Session expiry disabled (crypto broker / 24/7 market)")
         return True
 
@@ -339,6 +361,27 @@ def has_login_this_trading_session(username) -> bool:
     return _has_fresher_session(username)
 
 
+def _stored_login(username):
+    """The stored broker login, read afresh. A login stored since gives another value."""
+    from database.auth_db import Auth
+
+    row = Auth.query.populate_existing().filter_by(name=username).first()
+    return (row.broker, row.auth, bool(row.is_revoked)) if row else None
+
+
+def _drop_this_device():
+    """Remove this browser's row from the active sessions, and nothing else."""
+    session_id = session.get("session_id")
+    if not session_id:
+        return
+    try:
+        from database.auth_db import remove_session
+
+        remove_session(session_id)
+    except Exception as session_error:
+        logger.warning(f"Error removing stale session row: {session_error}")
+
+
 def revoke_user_tokens(revoke_db_tokens=True):
     """
     Revoke auth tokens for the current user when session expires.
@@ -354,7 +397,15 @@ def revoke_user_tokens(revoke_db_tokens=True):
     if "user" in session:
         username = session.get("user")
         try:
-            from database.auth_db import invalidate_user_auth_cache, upsert_auth
+            from database.auth_db import (
+                AuthCommitRefused,
+                auth_commit_guard,
+                clear_user_sessions,
+                invalidate_user_auth_cache,
+                upsert_auth,
+            )
+
+            login_to_end = _stored_login(username)
 
             # Clear cache entries first to prevent stale data access. One
             # call that never raises: a membership test then a delete could
@@ -368,20 +419,19 @@ def revoke_user_tokens(revoke_db_tokens=True):
             # fresh token, tear down its WebSocket feed (the ZeroMQ invalidation
             # below reaches the proxy and disconnects the adapter), and force-logout
             # every device. Suppress it: drop only THIS device's session row and
-            # return, leaving the caller to clear just this cookie.
-            if revoke_db_tokens and _has_fresher_session(username, session.get("session_id")):
+            # return, leaving the caller to clear just this cookie. The same holds
+            # while a crypto broker is logged in: its token does not end at the
+            # rollover, so a cookie that did is from an earlier broker.
+            if revoke_db_tokens and (
+                is_session_expiry_disabled()
+                or _has_fresher_session(username, session.get("session_id"))
+            ):
                 logger.info(
-                    f"Auto-expiry: a newer session for {username} is active past the "
-                    f"daily rollover — logging out only this stale device, preserving "
-                    f"the shared broker token and other devices"
+                    f"Auto-expiry: the broker login of {username} is newer than this "
+                    f"device's or runs past the daily rollover. Logging out only this "
+                    f"device; the shared broker token and the other devices stay"
                 )
-                current_sid = session.get("session_id")
-                if current_sid:
-                    try:
-                        from database.auth_db import remove_session
-                        remove_session(current_sid)
-                    except Exception as session_error:
-                        logger.warning(f"Error removing stale session row: {session_error}")
+                _drop_this_device()
                 return
 
             # Publish cache invalidation event via ZeroMQ for other processes
@@ -419,21 +469,47 @@ def revoke_user_tokens(revoke_db_tokens=True):
                 logger.exception(f"Error clearing telegram cache: {cache_error}")
 
             if revoke_db_tokens:
-                # Revoke the auth token in database
-                inserted_id = upsert_auth(username, "", "", revoke=True)
+                # Revoke the auth token in database, unless a login completed
+                # since the check above
+                def fence():
+                    if _stored_login(username) == login_to_end and not _has_fresher_session(
+                        username, session.get("session_id")
+                    ):
+                        return None
+                    return "login_failed", "Another broker login completed meanwhile."
+
+                def superseded():
+                    """Whether a login was stored since. It closes the old feed itself."""
+                    try:
+                        stored = _stored_login(username)
+                    except Exception:
+                        logger.exception("Could not read whether another login was stored")
+                        return False
+                    if stored is None or stored[2]:
+                        return False
+                    logger.info(f"Auto-expiry: {username} logged in again, nothing more to end")
+                    return True
+
+                # The devices go under the same guard, and the slow feed teardown
+                # comes last: a login that completes meanwhile keeps its own.
+                after = []
+                try:
+                    with auth_commit_guard():
+                        inserted_id = upsert_auth(
+                            username, "", "", revoke=True, fence=fence, defer=after
+                        )
+                        clear_user_sessions(username)
+                except AuthCommitRefused:
+                    logger.info(f"Auto-expiry: {username} logged in again meanwhile, token kept")
+                    _drop_this_device()
+                    return
                 if inserted_id is not None:
                     logger.info(f"Auto-expiry: Revoked auth tokens for user: {username}")
                 else:
                     logger.error(f"Auto-expiry: Failed to revoke auth tokens for user: {username}")
 
-                # Clear all active sessions for this user (tokens are invalid now)
-                try:
-                    from database.auth_db import clear_user_sessions
-                    clear_user_sessions(username)
-                    logger.info(f"Auto-expiry: Cleared active sessions for user: {username}")
-                except Exception as session_error:
-                    logger.warning(f"Error clearing active sessions: {session_error}")
-
+                if superseded():
+                    return
                 try:
                     from extensions import socketio
 
@@ -456,6 +532,11 @@ def revoke_user_tokens(revoke_db_tokens=True):
                     logger.info(f"Auto-expiry: Broadcast force logout for user: {username}")
                 except Exception as socket_error:
                     logger.warning(f"Error broadcasting auto-expiry logout: {socket_error}")
+
+                if superseded():
+                    return
+                for effect in after:
+                    effect()
             else:
                 logger.info(
                     f"Auto-expiry: Skipped DB revocation for user: {username} (Preserving API access)"
