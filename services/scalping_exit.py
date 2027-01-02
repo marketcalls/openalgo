@@ -144,8 +144,8 @@ class StopExit:
     action: str
     gone: tuple[OrderOutcome, ...] = ()
     refused: tuple[OrderOutcome, ...] = ()
-    sending: tuple[int, ...] = ()
-    added: int = 0
+    sending: tuple[int | float, ...] = ()
+    added: int | float = 0
     problem: str = ""
     failures: int = 0
     failing_since: float = 0.0
@@ -191,7 +191,7 @@ class StopExit:
         """How much had no clear answer, so that it may be at the broker."""
         return _total(self.unknown)
 
-    def seeing(self, open_quantity: int) -> StopExit:
+    def seeing(self, open_quantity: int | float) -> StopExit:
         """This exit once a read has shown ``open_quantity`` still open.
 
         With nothing at the broker it starts over from that. Later it only
@@ -201,7 +201,7 @@ class StopExit:
             return replace(self, refused=())
         return replace(self, added=max(0, open_quantity - self.covered))
 
-    def sendable(self, open_quantity: int) -> int:
+    def sendable(self, open_quantity: int | float) -> int | float:
         """How much the stop may send now, with ``open_quantity`` shown open.
 
         The position book can be late, so once a part has gone out it only
@@ -210,10 +210,10 @@ class StopExit:
         gone = _total(self.gone)
         return min(self.covered - gone, open_quantity) if gone else open_quantity
 
-    def start(self, quantities: Sequence[int]) -> StopExit:
+    def start(self, quantities: Sequence[int | float]) -> StopExit:
         return replace(self, refused=(), problem="", sending=tuple(quantities))
 
-    def and_more(self, quantity: int) -> StopExit:
+    def and_more(self, quantity: int | float) -> StopExit:
         """This exit with ``quantity`` more to close, for which nothing was sent."""
         if quantity <= 0:
             return self
@@ -337,8 +337,8 @@ class StopExit:
                 action=data["action"],
                 gone=_orders(data["gone"]),
                 refused=_orders(data["refused"]),
-                sending=tuple(int(quantity) for quantity in data["sending"]),
-                added=int(data["added"]),
+                sending=tuple(as_quantity(quantity) for quantity in data["sending"]),
+                added=as_quantity(data["added"]),
                 told=data["told"],
                 close_message=data["close_message"],
                 repeated=int(data.get("repeated", 0)),
@@ -348,7 +348,9 @@ class StopExit:
             return cls("", close_message="An earlier exit may have sent orders.")
 
 
-def _without_unclear(orders: Sequence[OrderOutcome], quantity: int) -> tuple[OrderOutcome, ...]:
+def _without_unclear(
+    orders: Sequence[OrderOutcome], quantity: int | float
+) -> tuple[OrderOutcome, ...]:
     """``orders`` without the first ``quantity`` of those that had no clear answer."""
     kept = []
     for order in orders:
@@ -359,7 +361,7 @@ def _without_unclear(orders: Sequence[OrderOutcome], quantity: int) -> tuple[Ord
     return tuple(kept)
 
 
-def _first(orders: Sequence[OrderOutcome], quantity: int) -> tuple[OrderOutcome, ...]:
+def _first(orders: Sequence[OrderOutcome], quantity: int | float) -> tuple[OrderOutcome, ...]:
     """The first of ``orders`` that make up ``quantity``, the last one cut to fit."""
     kept = []
     for order in orders:
@@ -372,7 +374,8 @@ def _first(orders: Sequence[OrderOutcome], quantity: int) -> tuple[OrderOutcome,
 
 def _orders(rows: Sequence[Sequence]) -> tuple[OrderOutcome, ...]:
     return tuple(
-        OrderOutcome(int(quantity), Outcome(outcome), reason) for quantity, outcome, reason in rows
+        OrderOutcome(as_quantity(quantity), Outcome(outcome), reason)
+        for quantity, outcome, reason in rows
     )
 
 
@@ -413,9 +416,9 @@ def describe(orders: Sequence[OrderOutcome]) -> str:
 def send_exit(
     leg: Leg,
     action: str,
-    quantity: int,
+    quantity: int | float,
     auth: Auth,
-    before_sending: Callable[[Sequence[int], Sequence[OrderOutcome]], bool] | None = None,
+    before_sending: Callable[[Sequence[int | float], Sequence[OrderOutcome]], bool] | None = None,
     may_go_on: Callable[[], bool] | None = None,
 ) -> ExitAnswer:
     """Send the orders that close ``quantity``, and find out what became of each.
@@ -549,7 +552,7 @@ def read_positions_in_time(auth: Auth) -> tuple[list[dict], str]:
     return _in_time(lambda: read_positions(auth), too_late)
 
 
-def read_open_quantity_in_time(leg: Leg, auth: Auth) -> int | None:
+def read_open_quantity_in_time(leg: Leg, auth: Auth) -> int | float | None:
     """:func:`read_open_quantity` for the trader's Close, None after :data:`CLOSE_READ_SEC`."""
     return _in_time(lambda: read_open_quantity(leg, auth), None)
 
@@ -561,10 +564,11 @@ def _broker_of(api_key: str) -> str:
     return broker or ""
 
 
-def read_open_quantity(leg: Leg, auth: Auth) -> int | None:
+def read_open_quantity(leg: Leg, auth: Auth) -> int | float | None:
     """The leg's signed open quantity, or None when it could not be read.
 
-    None is not flat.
+    None is not flat, and neither is a fraction: 0.5 of a coin is an open
+    position, so it is reported as it is rather than floored to a flat 0.
     """
     rows, problem = read_positions(auth)
     wanted = (leg.symbol, leg.exchange.upper(), leg.product.upper())
@@ -575,7 +579,19 @@ def read_open_quantity(leg: Leg, auth: Auth) -> int | None:
             str(row.get("product") or "").upper(),
         ):
             try:
-                return int(float(row.get("quantity") or 0))
+                return as_quantity(row.get("quantity"))
             except (TypeError, ValueError):
                 return None
     return None if problem else 0
+
+
+def as_quantity(value) -> int | float:
+    """A quantity as a position book or a saved exit record holds it.
+
+    Whole quantities come back as an int, so the messages keep saying "closed
+    75" for equity and F&O. A fractional one comes back as it is: flooring 0.5
+    to 0 read as a flat position, which removed a stop whose position was
+    still open (issue #2969).
+    """
+    quantity = float(value or 0)
+    return int(quantity) if quantity.is_integer() else quantity

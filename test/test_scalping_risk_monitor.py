@@ -272,3 +272,85 @@ class TestModeSegregation:
         self.mon._states[key] = _long(current_sl=95.0, mode="analyze")
         self.mon._on_tick(_tick("NIFTY25JUN2623600CE", "NFO", 94.0))
         assert len(fired) == 1
+
+
+# ------------------------------------------------------------------ _exit_worker and the book
+SYMBOL, EXCHANGE, PRODUCT = "BTCUSDT", "CRYPTO", "NRML"
+LEG_ROW = {"symbol": SYMBOL, "exchange": EXCHANGE, "product": PRODUCT}
+
+
+def _row(quantity):
+    """A position book with this leg at ``quantity``."""
+    return True, {"status": "success", "data": [{**LEG_ROW, "quantity": quantity}]}, 200
+
+
+class TestExitWorkerAndThePositionBook:
+    """A read that failed and a fractional position must both keep the stop (#2969).
+
+    ``_live_net_qty`` used to floor the book's quantity with ``int(float(...))``,
+    so 0.5 BTC read as 0. The exit worker takes 0 for "already flat", clears the
+    SL/target and sends nothing, leaving a real position open and unprotected.
+    """
+
+    def setup_method(self):
+        self.mon = ScalpingRiskMonitor()
+        self.state = _long(symbol=SYMBOL, exchange=EXCHANGE, product=PRODUCT, mode="live")
+        self.key = mod._slkey(SYMBOL, EXCHANGE, PRODUCT)
+        self.mon._states[self.key] = self.state
+
+    def _book(self, monkeypatch, answer):
+        """Run the real exit worker against ``answer`` from the position service."""
+        from services import positionbook_service
+
+        closes, flats, failures = [], [], []
+
+        def get_positionbook(**_kwargs):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(positionbook_service, "get_positionbook", get_positionbook)
+        monkeypatch.setattr(self.mon, "_mode", lambda: "live")
+        monkeypatch.setattr(self.mon, "_resolve_auth", lambda: ("key", None, "zerodha"))
+        monkeypatch.setattr(self.mon, "_close", lambda run, qty, auth, reason, ltp: closes.append(qty))
+        monkeypatch.setattr(self.mon, "_finish_flat", lambda *a, **kw: flats.append(a))
+        monkeypatch.setattr(self.mon, "_note_failure", lambda run, problem: failures.append(problem))
+
+        self.mon._exit_worker(self.key, self.state, "sl", 59000.0)
+        return closes, flats, failures
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            (False, {"status": "error", "message": "Too Many Requests"}, 429),
+            (False, {"status": "error", "message": "Bad Gateway"}, 502),
+            RuntimeError("502 Bad Gateway"),
+        ],
+        ids=["429", "502", "raised 502"],
+    )
+    def test_a_book_that_could_not_be_read_is_retried_not_cleared(self, monkeypatch, answer):
+        closes, flats, failures = self._book(monkeypatch, answer)
+
+        assert closes == [], "an unread position must not send an exit"
+        assert flats == [], "an unread position is not a flat one"
+        assert failures, "the read failure must be recorded so the next tick tries again"
+        assert self.mon._states[self.key] is self.state, "the live SL/target was deleted"
+
+    def test_a_fractional_position_is_not_flat(self, monkeypatch):
+        """0.5 BTC is open: the stop stays and the exit is sent for 0.5."""
+        closes, flats, failures = self._book(monkeypatch, _row("0.5"))
+
+        assert flats == [], "a fractional position was taken for a flat one"
+        assert closes == [0.5], "the exit was not sent for the open fraction"
+        assert self.mon._states[self.key] is self.state
+
+    def test_a_whole_quantity_still_reads_as_an_int(self, monkeypatch):
+        closes, _flats, _failures = self._book(monkeypatch, _row("75"))
+        assert closes == [75]
+        assert isinstance(closes[0], int), "whole quantities must keep their integer form"
+
+    def test_a_genuinely_flat_book_clears_the_stop(self, monkeypatch):
+        """The distinction the fix must keep: a book that shows 0 is flat."""
+        _closes, flats, _failures = self._book(monkeypatch, (True, {"status": "success", "data": []}, 200))
+        assert flats, "a position book that shows nothing open must clear the stop"
+
