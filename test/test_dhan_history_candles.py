@@ -105,3 +105,133 @@ def test_no_candles_stay_no_candles(history):
     df = history([])
     assert df.empty
     assert "timestamp" in df.columns
+
+
+def test_get_api_response_retries_http2_goaway_and_network_errors(monkeypatch, module_sleep):
+    """Dhan POST market-data reads must retry HTTP/2 GOAWAY (<ConnectionTerminated>)."""
+    import httpx
+
+    sleeps = []
+    attempts = {"count": 0}
+
+    class OkResponse:
+        status_code = 200
+        text = '{"timestamp": [1721241000], "open": [10.0], "high": [11.0], "low": [9.5], "close": [10.5], "volume": [100], "open_interest": [0]}'
+
+    class FlakyClient:
+        def post(self, *args, **kwargs):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise httpx.RemoteProtocolError(
+                    "<ConnectionTerminated error_code:0, last_stream_id:39, additional_data:None>"
+                )
+            if attempts["count"] == 2:
+                raise httpx.ReadError("peer reset")
+            return OkResponse()
+
+    monkeypatch.setenv("BROKER_API_KEY", "client-123:::api-key")
+    monkeypatch.setattr(dhan_data, "get_httpx_client", lambda: FlakyClient())
+    monkeypatch.setattr(dhan_data, "get_url", lambda endpoint: endpoint)
+    monkeypatch.setattr(dhan_data, "_apply_rate_limit", lambda *a, **k: None)
+    module_sleep(dhan_data, sleeps.append)
+
+    resp = dhan_data.get_api_response("/v2/charts/intraday", "token", "POST", "{}")
+    assert resp["close"] == [10.5]
+    assert attempts["count"] == 3
+    assert sleeps == [pytest.approx(0.25), pytest.approx(0.5)]
+
+
+def test_get_api_response_retries_http_5xx_and_empty_body_but_not_4xx(monkeypatch, module_sleep):
+    sleeps = []
+    calls = {"count": 0}
+
+    class FakeResp:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    responses = [
+        FakeResp(502, "<html>Bad Gateway</html>"),
+        FakeResp(200, ""),
+        FakeResp(200, '{"status": "success", "timestamp": []}'),
+    ]
+
+    class Client:
+        def post(self, *args, **kwargs):
+            calls["count"] += 1
+            return responses.pop(0)
+
+    monkeypatch.setenv("BROKER_API_KEY", "client-123:::api-key")
+    monkeypatch.setattr(dhan_data, "get_httpx_client", lambda: Client())
+    monkeypatch.setattr(dhan_data, "get_url", lambda endpoint: endpoint)
+    monkeypatch.setattr(dhan_data, "_apply_rate_limit", lambda *a, **k: None)
+    module_sleep(dhan_data, sleeps.append)
+
+    assert dhan_data.get_api_response("/v2/charts/intraday", "token") == {
+        "status": "success",
+        "timestamp": [],
+    }
+    assert calls["count"] == 3
+    assert sleeps == [pytest.approx(0.25), pytest.approx(0.5)]
+
+    # 4xx auth error must NOT be retried as a transport glitch.
+    sleeps.clear()
+    calls["count"] = 0
+
+    class AuthFailClient:
+        def post(self, *args, **kwargs):
+            calls["count"] += 1
+            return FakeResp(401, '{"status": "failed", "data": {"401": "Invalid token"}}')
+
+    monkeypatch.setattr(dhan_data, "get_httpx_client", lambda: AuthFailClient())
+    with pytest.raises(Exception, match="Invalid or expired access token"):
+        dhan_data.get_api_response("/v2/charts/intraday", "token")
+    assert calls["count"] == 1
+    assert sleeps == []
+
+    # Empty or whitespace-only 4xx gateway rejections must NOT be retried either.
+    class Empty4xxClient:
+        def __init__(self, status_code, text):
+            self._status_code = status_code
+            self._text = text
+
+        def post(self, *args, **kwargs):
+            calls["count"] += 1
+            return FakeResp(self._status_code, self._text)
+
+    for status, body in ((401, ""), (403, "   ")):
+        sleeps.clear()
+        calls["count"] = 0
+        monkeypatch.setattr(
+            dhan_data,
+            "get_httpx_client",
+            lambda s=status, b=body: Empty4xxClient(s, b),
+        )
+        with pytest.raises(ValueError):
+            dhan_data.get_api_response("/v2/charts/intraday", "token")
+        assert calls["count"] == 1
+        assert sleeps == []
+
+
+def test_same_day_intraday_history_propagates_errors_instead_of_empty_df(monkeypatch):
+    """Exhausted errors on same-day 1m history must raise, never return HTTP-200 empty []."""
+    import httpx
+
+    broker = dhan_data.BrokerData("token")
+    monkeypatch.setattr(dhan_data, "get_token", lambda symbol, exchange: "58563")
+    monkeypatch.setattr(broker, "_get_instrument_type", lambda exchange, symbol: "OPTIDX")
+    monkeypatch.setattr(broker, "_adjust_dates", lambda s, e: (s, e))
+    monkeypatch.setattr(broker, "_is_trading_day", lambda day: True)
+
+    def boom(*_args, **_kwargs):
+        raise httpx.RemoteProtocolError("<ConnectionTerminated error_code:0>")
+
+    monkeypatch.setattr(dhan_data, "get_api_response", boom)
+    with pytest.raises(Exception, match="ConnectionTerminated"):
+        broker.get_history("NIFTY22DEC2625400PE", "NFO", "1m", "2026-12-22", "2026-12-22")
+
+    # Genuine HTTP 200 with empty timestamp list still returns an empty DataFrame.
+    monkeypatch.setattr(dhan_data, "get_api_response", lambda *a, **k: _response([]))
+    df = broker.get_history("NIFTY22DEC2625400PE", "NFO", "1m", "2026-12-22", "2026-12-22")
+    assert df.empty
+    assert "timestamp" in df.columns
