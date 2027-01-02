@@ -7,6 +7,10 @@ cause, a limit near 4096 bytes per subscribe message, is unproven, so the
 client now keeps every frame within MAX_TOPICS_PER_FRAME topics and
 MAX_FRAME_BYTES bytes. The frames here are built by the real frame builder and
 decoded byte for byte.
+
+Depth and quote topics also go in separate frames. Measured on a live Fyers
+login (Dec 2026): a symbol whose dp and sf topics were in one frame streamed
+its depth and never its quote; in different frames both streamed.
 """
 
 import struct
@@ -16,7 +20,7 @@ from dataclasses import dataclass, field
 import pytest
 import requests
 
-from broker.fyers.streaming import fyers_token_converter
+from broker.fyers.streaming import fyers_adapter, fyers_token_converter
 from broker.fyers.streaming.fyers_hsm_websocket import (
     MAX_FRAME_BYTES,
     MAX_TOPICS_PER_FRAME,
@@ -47,6 +51,10 @@ def _mixed_topics(count):
         else:
             topics.append(f"sf|nse_cm|{2885 + i}")
     return topics
+
+
+def _quotes_then_depth(topics):
+    return [t for t in topics if t[:3] != "dp|"] + [t for t in topics if t[:3] == "dp|"]
 
 
 def _decode(frame):
@@ -127,8 +135,10 @@ def test_every_frame_stays_within_both_caps_and_keeps_every_topic_once(count):
     assert frames
     for frame in frames:
         assert len(frame) <= MAX_FRAME_BYTES
-        assert len(_decode(frame)[0]) <= MAX_TOPICS_PER_FRAME
-    assert _decode_all(frames) == topics
+        sent = _decode(frame)[0]
+        assert len(sent) <= MAX_TOPICS_PER_FRAME
+        assert len({t[:3] == "dp|" for t in sent}) == 1, "depth and quotes never share a frame"
+    assert _decode_all(frames) == _quotes_then_depth(topics)
     assert len(frames) >= -(-count // MAX_TOPICS_PER_FRAME)
 
 
@@ -193,6 +203,35 @@ def test_subscribe_stops_when_the_connection_drops_mid_call():
     assert len(sent_on.frames) == 1
     # Every topic is kept for the reconnect replay
     assert ws._pending_hsm_symbols == topics
+
+
+class OptionConverter:
+    """Stands in for the symbol-token API: "41001" -> dp|nse_fo|41001."""
+
+    def convert_openalgo_symbols_to_hsm(self, symbols, data_type):
+        assert data_type == "DepthUpdate"
+        mappings = {f"dp|nse_fo|{s['symbol']}": f"NSE:{s['symbol']}" for s in symbols}
+        return list(mappings), mappings, []
+
+
+def test_depth_subscription_sends_its_quotes_in_a_frame_of_their_own(monkeypatch):
+    monkeypatch.setattr(fyers_adapter, "get_br_symbol", lambda symbol, exchange: f"NSE:{symbol}")
+    ws = _client()
+    ws.ws = FakeSocket()
+    adapter = fyers_adapter.FyersAdapter("token", "user")
+    adapter.token_converter = OptionConverter()
+    adapter.ws_client, adapter.connected = ws, True
+
+    options = ["41001", "41002", "41003"]
+    symbols = [{"exchange": "NFO", "symbol": s} for s in options]
+    assert adapter.subscribe_depth(symbols, print)
+
+    expected = [[f"{feed}|nse_fo|{s}" for s in options] for feed in ("sf", "dp")]
+    assert [_decode(frame)[0] for frame in ws.ws.frames] == expected
+
+    ws.ws = FakeSocket()
+    ws._resubscribe_all()
+    assert [_decode(frame)[0] for frame in ws.ws.frames] == expected
 
 
 def test_reconnect_replay_sends_the_same_chunks_back_to_back():
