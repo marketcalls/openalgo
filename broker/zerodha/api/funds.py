@@ -4,6 +4,7 @@ import os
 
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
+from broker.zerodha.api.read_request import get_read
 
 logger = get_logger(__name__)
 
@@ -27,7 +28,7 @@ def get_margin_data(auth_token):
 
     try:
         # Make the GET request using the shared client
-        response = client.get("https://api.kite.trade/user/margins", headers=headers)
+        response = get_read("https://api.kite.trade/user/margins", headers, "margins")
         response.raise_for_status()  # Raises an exception for 4XX/5XX responses
 
         # Parse the response
@@ -87,8 +88,8 @@ def get_margin_data(auth_token):
         total_realised = 0
         total_unrealised = 0
         try:
-            pos_response = client.get(
-                "https://api.kite.trade/portfolio/positions", headers=headers
+            pos_response = get_read(
+                "https://api.kite.trade/portfolio/positions", headers, "positions"
             )
             pos_response.raise_for_status()
             position_book = pos_response.json()
@@ -112,8 +113,8 @@ def get_margin_data(auth_token):
                         f"{p['exchange']}:{p['tradingsymbol']}" for p in open_positions
                     ]
                     query = "&".join(f"i={inst}" for inst in instruments)
-                    quote_response = client.get(
-                        f"https://api.kite.trade/quote/ltp?{query}", headers=headers
+                    quote_response = get_read(
+                        f"https://api.kite.trade/quote/ltp?{query}", headers, "quote"
                     )
                     quote_response.raise_for_status()
                     quote_data = quote_response.json()

@@ -23,6 +23,7 @@ from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_oa_symbol
 from utils.httpx_client import get_httpx_client, request_may_have_been_sent
 from utils.logging import get_logger
+from broker.zerodha.api.read_request import get_read
 from utils.position_read import (
     PositionReadError,
     read_position_book,
@@ -59,7 +60,29 @@ def get_api_response(endpoint, auth, method="GET", payload=None):
     try:
         # Handle different HTTP methods
         if method.upper() == "GET":
-            response = client.get(url, headers=headers)
+            path = endpoint.split("?", 1)[0]
+            fixed_routes = {
+                "/orders": "orders",
+                "/trades": "trades",
+                "/portfolio/positions": "positions",
+                "/portfolio/holdings": "holdings",
+            }
+            label = fixed_routes.get(path)
+            if label is None:
+                parts = path.split("/")
+                if len(parts) == 3 and parts[1] == "orders" and parts[2]:
+                    label = "orders"
+                elif (
+                    len(parts) == 4
+                    and parts[1] == "orders"
+                    and parts[2]
+                    and parts[3] == "trades"
+                ):
+                    label = "trades"
+            if label is None:
+                response = client.get(url, headers=headers)
+            else:
+                response = get_read(url, headers, label)
         elif method.upper() == "POST":
             if isinstance(payload, str):
                 # For form-urlencoded data

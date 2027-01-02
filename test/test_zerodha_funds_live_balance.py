@@ -24,6 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 import broker.zerodha.api.funds as funds
+from broker.zerodha.api import read_request
 
 EMPTY_SEGMENT = {
     "enabled": True,
@@ -110,7 +111,9 @@ def _funds(monkeypatch, equity, commodity=EMPTY_SEGMENT):
             return Resp({"status": "success", "data": {"net": [], "day": []}})
         raise AssertionError(f"unexpected url {url}")
 
-    monkeypatch.setattr(funds, "get_httpx_client", lambda: SimpleNamespace(get=get))
+    client = SimpleNamespace(get=get, timeout=None)
+    monkeypatch.setattr(funds, "get_httpx_client", lambda: client)
+    monkeypatch.setattr(read_request, "get_read_httpx_client", lambda: client)
     return funds.get_margin_data("k:t")
 
 
