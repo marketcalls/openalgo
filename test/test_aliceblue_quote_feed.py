@@ -206,3 +206,46 @@ def test_quote_omits_fields_the_feed_never_sent(adapter):
     assert data["volume"] == 469
     for key in ("open", "high", "low", "average_price"):
         assert key not in data
+
+
+def test_disconnect_after_drop_cancels_pending_reconnect():
+    """disconnect() must cancel a queued reconnect even when running is already False."""
+    ad = AliceblueWebSocketAdapter.__new__(AliceblueWebSocketAdapter)
+    ad.logger = logging.getLogger("test_aliceblue_disconnect")
+    ad.lock = threading.Lock()
+    ad.running = False
+    ad.connected = False
+    ad._stopped_by_user = False
+    ad.batch_timer = None
+    ad.subscription_queue = []
+    ad._heartbeat_stop = None
+    ad._heartbeat_thread = None
+    ad._reconnect_cancel = None
+    ad._reconnect_thread = None
+    ad.ws_client = None
+    ad.symbol_state = {}
+    ad.market_snapshots = {}
+    ad.reconnect_delay = 5
+    ad.max_reconnect_delay = 60
+    ad.reconnect_attempts = 0
+    ad.max_reconnect_attempts = 10
+    ad.cleanup_zmq = lambda: None
+
+    connect_calls = []
+    ad.connect = lambda: connect_calls.append(True)
+
+    # Simulate _handle_disconnect having set running=False and scheduled a retry.
+    ad._schedule_reconnect()
+    reconnect_thread = ad._reconnect_thread
+    assert reconnect_thread is not None and reconnect_thread.is_alive()
+
+    ad.disconnect()
+
+    assert ad._stopped_by_user is True
+    assert ad._reconnect_thread is None
+    assert not reconnect_thread.is_alive()
+    assert connect_calls == []
+
+    # Further reconnect scheduling is ignored once disconnected.
+    ad._schedule_reconnect()
+    assert ad._reconnect_thread is None

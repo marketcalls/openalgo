@@ -55,6 +55,9 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self._heartbeat_stop = None
         self._reconnect_thread = None
         self._reconnect_cancel = None
+        # Set by disconnect() so a pending reconnect scheduled after a drop
+        # cannot open an orphaned socket once the caller has stopped the feed.
+        self._stopped_by_user = False
         # Set when AliceBlue replies 'ck'/'cf' OK after our auth frame; lets
         # callers wait for an actually-usable connection instead of a fixed
         # time.sleep().
@@ -191,6 +194,7 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     return None
 
                 self.running = True
+                self._stopped_by_user = False
                 self.reconnect_attempts = 0
 
             # AliceBlue V2 WebSocket session flow:
@@ -469,9 +473,7 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
         """Close WebSocket connection and clean up all threads."""
         try:
             with self.lock:
-                if not self.running:
-                    return
-
+                self._stopped_by_user = True
                 self.running = False
 
             # Cancel any pending batch subscription timer and drop queued
@@ -1019,6 +1021,8 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
         Only one reconnect thread is active at a time — a new schedule
         cancels any pending one via the ``_reconnect_cancel`` event.
         """
+        if self._stopped_by_user:
+            return
         if self.reconnect_attempts >= self.max_reconnect_attempts:
             self.logger.error("Maximum reconnection attempts reached")
             return
@@ -1043,6 +1047,8 @@ class AliceblueWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Use event.wait() instead of time.sleep() so it can be cancelled
             if cancel.wait(timeout=delay):
                 return  # Cancelled
+            if self._stopped_by_user:
+                return
             if not self.running:  # Only reconnect if not already running
                 self.logger.info("Attempting to reconnect...")
                 # Re-read fresh auth token from database before reconnecting.
