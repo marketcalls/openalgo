@@ -158,6 +158,49 @@ def test_successful_empty_order_book_is_still_success(monkeypatch, broker, body)
     assert response["canceled_orders"] == []
 
 
+@pytest.mark.parametrize(
+    "broker, status, body",
+    [
+        ("aliceblue", 200, {"status": "Not_Ok", "message": "EC916"}),
+        ("aliceblue", 200, {"status": "Not_Ok", "message": "EC938"}),
+        (
+            "nuvama",
+            222,
+            {"error": {"errCd": "ETRD0007", "errMsg": "No order records found"}},
+        ),
+        ("tradejini", 200, {"s": "no-data"}),
+    ],
+)
+def test_source_defined_empty_order_book_shape_is_still_success(monkeypatch, broker, status, body):
+
+    ok, response, code = _run(
+        monkeypatch, broker, lambda _request: httpx.Response(status, json=body)
+    )
+
+    assert (ok, code) == (True, 200), response
+    assert response["canceled_orders"] == []
+
+
+@pytest.mark.parametrize(
+    "broker, status, body",
+    [
+        ("aliceblue", 200, {"status": "Not_Ok", "message": "EC915"}),
+        ("aliceblue", 401, {"status": "Not_Ok", "message": "EC916"}),
+        (
+            "nuvama",
+            222,
+            {"error": {"errCd": "AUTH001", "errMsg": "Invalid session"}},
+        ),
+    ],
+)
+def test_unknown_order_book_error_shape_still_fails_closed(monkeypatch, broker, status, body):
+    ok, response, code = _run(
+        monkeypatch, broker, lambda _request: httpx.Response(status, json=body)
+    )
+
+    assert (ok, code) == (False, 502), response
+
+
 def test_real_open_order_is_still_cancelled(monkeypatch):
     def handle(request: httpx.Request) -> httpx.Response:
         rows = [{"orderid": "1", "status": "open"}]

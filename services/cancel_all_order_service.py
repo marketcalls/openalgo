@@ -168,8 +168,8 @@ def cancel_all_orders_with_auth(
         return False, error_response, 500
 
     # Most plugins answer a failed order book read with two empty lists, which
-    # is also what "no open orders" looks like. The broker's own answer tells
-    # them apart, so fail closed before reporting a successful no-op.
+    # is also what "no open orders" looks like. The shared client's answer
+    # tells them apart, with only source-defined empty-book exceptions allowed.
     if (
         not canceled_orders
         and not failed_cancellations

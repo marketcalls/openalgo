@@ -10,10 +10,11 @@ each fix, live in [docs/releases](releases/).
 
 ### Cancel all and an unread order book
 
-- **Cancel all no longer reports success when the broker's order book could not
-  be read.** With an expired session, a broker error or a timeout, affected
-  brokers previously answered "Canceled 0 orders" while orders could still be
-  open. OpenAlgo now returns an error asking the trader to check the order book.
+- **Cancel all now fails closed when no cancellation was reported and the shared
+  HTTP client recorded a failed order-book read.** This prevents the service
+  from reporting "Canceled 0 orders" for the unreadable-book cases covered by
+  the shared client; plugins that bypass that client or have broker-specific
+  empty-book handling remain outside this guard.
 
 ## [3.0.0.1] - 2027-01-02
 

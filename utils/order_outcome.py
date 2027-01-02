@@ -117,7 +117,8 @@ _RATE_LIMIT_REASON = "Too many requests"
 
 #: Where the position book is read. Some plugins add what the account's wallet holds.
 _POSITION_REQUEST = re.compile(r"position|balances", re.IGNORECASE)
-#: Brokers beyond EMPTY_BOOK_MESSAGE_FIELDS that answer an empty book with an error.
+#: Position-book message fields. Cancel-all has its own registry below because
+#: an order-book error envelope is not necessarily a position-book envelope.
 _EMPTY_BOOK_FIELDS = {
     **EMPTY_BOOK_MESSAGE_FIELDS,
     "aliceblue": ("message",),
@@ -126,6 +127,21 @@ _EMPTY_BOOK_FIELDS = {
 }
 #: Alice Blue's bare code for "No positions found for this user".
 _EMPTY_BOOK_CODE = "EC920"
+#: Exact order-book error codes whose broker documentation means "no orders".
+#: Other error codes, including Alice Blue EC915 (failed to retrieve the book),
+#: remain unreadable.
+_EMPTY_ORDER_BOOK_CODES = {
+    "aliceblue": {"EC916", "EC938"},
+    "nuvama": {"ETRD0007"},
+}
+_EMPTY_ORDER_BOOK_STATUSES = {
+    "aliceblue": {200},
+    "nuvama": {222},
+}
+_EMPTY_ORDER_BOOK_CODE_FIELDS = {
+    "aliceblue": ("message",),
+    "nuvama": ("error.errCd",),
+}
 
 _watch = threading.local()
 
@@ -257,13 +273,17 @@ def failed_order_book_read(answers: Sequence[BrokerAnswer], broker: str) -> bool
     which is indistinguishable from a successfully read empty book at the
     service boundary. The most recent answer for each request is authoritative
     because a plugin may retry a read. A successful empty list or empty success
-    envelope is accepted by ``_read(..., is_book=True)``; failed answers are
-    not. If no answer was recorded, this returns ``False``: a plugin that
-    bypasses the shared HTTP client remains fail-open, as it was before this
-    classifier existed.
+    envelope is accepted by ``_read(..., is_book=True)``. Source-defined
+    empty-book error envelopes are allowed by the order-book registry; other
+    failed answers are not. If no answer was recorded, this returns ``False``:
+    a plugin that bypasses the shared HTTP client remains fail-open.
     """
     latest = {answer.target: answer for answer in answers}
-    return any(_read(answer, is_book=True)[0] is not _Reading.OK for answer in latest.values())
+    return any(
+        _read(answer, is_book=True)[0] is not _Reading.OK
+        and not _is_empty_order_book(answer, broker)
+        for answer in latest.values()
+    )
 
 
 def _is_empty_book(answer: BrokerAnswer, broker: str) -> bool:
@@ -274,6 +294,27 @@ def _is_empty_book(answer: BrokerAnswer, broker: str) -> bool:
     return says_no_positions(payload, _EMPTY_BOOK_FIELDS.get(broker, ())) or (
         broker == "aliceblue" and _reason(payload) == _EMPTY_BOOK_CODE
     )
+
+
+def _is_empty_order_book(answer: BrokerAnswer, broker: str) -> bool:
+    """Whether a broker's error envelope explicitly means that no orders exist."""
+    if answer.status not in _EMPTY_ORDER_BOOK_STATUSES.get(broker, set()):
+        return False
+    try:
+        payload = json.loads(answer.body)
+    except ValueError:
+        return False
+    codes = _EMPTY_ORDER_BOOK_CODES.get(broker, set())
+    for path in _EMPTY_ORDER_BOOK_CODE_FIELDS.get(broker, ()):
+        value: Any = payload
+        for part in path.split("."):
+            if not isinstance(value, dict):
+                value = None
+                break
+            value = value.get(part)
+        if isinstance(value, str) and value.upper() in codes:
+            return True
+    return False
 
 
 def _read(answer: BrokerAnswer, is_book: bool = False) -> tuple[_Reading, str]:
