@@ -13,6 +13,7 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useThemeStore } from '@/stores/themeStore'
 import StraddleChart from './StraddleChart'
@@ -104,8 +105,11 @@ vi.mock('@/api/straddle-chart', () => ({
 
 vi.mock('@/api/oi-profile', () => ({
   oiProfileApi: {
-    getUnderlyings: async () => ({ status: 'success', underlyings: ['NIFTY'] }),
-    getExpiries: async () => ({ status: 'success', expiries: ['28-OCT-26'] }),
+    getUnderlyings: async () => ({ status: 'success', underlyings: ['NIFTY', 'BANKNIFTY'] }),
+    getExpiries: async (_exchange: string, underlying: string) => ({
+      status: 'success',
+      expiries: [underlying === 'NIFTY' ? '28-OCT-26' : '29-OCT-26'],
+    }),
   },
 }))
 
@@ -143,6 +147,20 @@ async function renderLoaded() {
   const view = render(<StraddleChart />)
   await waitFor(() => expect(straddle().setData).toHaveBeenCalled())
   return view
+}
+
+/** Hold every request open, so a test can answer them in any order. */
+function holdRequests(request: ReturnType<typeof vi.fn>) {
+  const answers: Array<(answer: unknown) => void> = []
+  request.mockReset()
+  request.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+  return answers
+}
+
+async function pick(shown: string, option: string) {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: (_, el) => el.textContent === shown }))
+  await user.click(await screen.findByRole('option', { name: option }))
 }
 
 beforeEach(() => {
@@ -301,5 +319,43 @@ describe('StraddleChart', () => {
     expect(built.destroyed).toBe(1)
     expect(built.unsubscribed).toBe(1)
     expect(built.host.childElementCount).toBe(0)
+  })
+
+  it('keeps the newer interval when the older request answers last', async () => {
+    const answers = holdRequests(harness.getStraddleData)
+    const answer = (straddle: number) => ({
+      status: 'success',
+      data: { underlying: 'NIFTY', series: [{ ...POINTS[1], straddle }] },
+    })
+    render(<StraddleChart />)
+    await waitFor(() => expect(answers).toHaveLength(1))
+    await pick('1m', '5m')
+    expect(answers).toHaveLength(2)
+
+    // The older answer neither draws nor ends the wait for the newer one.
+    await act(async () => answers[0](answer(111)))
+    expect(straddle().setData).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled()
+
+    await act(async () => answers[1](answer(222)))
+    expect(straddle().setData.mock.calls).toEqual([[[{ time: T0, value: 222 }]]])
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
+  })
+
+  it('drops the previous underlying and never asks for its expiry on the new one', async () => {
+    const answers = holdRequests(harness.getStraddleData)
+    render(<StraddleChart />)
+    await waitFor(() => expect(answers).toHaveLength(1))
+    await pick('NIFTY', 'BANKNIFTY')
+    await waitFor(() => expect(answers).toHaveLength(2))
+    expect(harness.getStraddleData.mock.calls.map(([p]) => [p.underlying, p.expiry_date])).toEqual([
+      ['NIFTY', '28OCT26'],
+      ['BANKNIFTY', '29OCT26'],
+    ])
+
+    await act(async () =>
+      answers[0]({ status: 'success', data: { underlying: 'NIFTY', series: POINTS } })
+    )
+    expect(straddle().setData).not.toHaveBeenCalled()
   })
 })

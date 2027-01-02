@@ -15,6 +15,7 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useThemeStore } from '@/stores/themeStore'
 import CustomStraddle from './CustomStraddle'
@@ -107,8 +108,11 @@ vi.mock('@/api/custom-straddle', () => ({
 
 vi.mock('@/api/oi-profile', () => ({
   oiProfileApi: {
-    getUnderlyings: async () => ({ status: 'success', underlyings: ['NIFTY'] }),
-    getExpiries: async () => ({ status: 'success', expiries: ['28-OCT-26'] }),
+    getUnderlyings: async () => ({ status: 'success', underlyings: ['NIFTY', 'BANKNIFTY'] }),
+    getExpiries: async (_exchange: string, underlying: string) => ({
+      status: 'success',
+      expiries: [underlying === 'NIFTY' ? '28-OCT-26' : '29-OCT-26'],
+    }),
   },
 }))
 
@@ -178,6 +182,20 @@ async function renderSimulated() {
   fireEvent.click(button)
   await waitFor(() => expect(pnl().setData).toHaveBeenCalled())
   return view
+}
+
+/** Hold every request open, so a test can answer them in any order. */
+function holdRequests(request: ReturnType<typeof vi.fn>) {
+  const answers: Array<(answer: unknown) => void> = []
+  request.mockReset()
+  request.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+  return answers
+}
+
+async function pick(shown: string, option: string) {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: (_, el) => el.textContent === shown }))
+  await user.click(await screen.findByRole('option', { name: option }))
 }
 
 beforeEach(() => {
@@ -344,5 +362,21 @@ describe('CustomStraddle', () => {
     expect(built.destroyed).toBe(1)
     expect(built.unsubscribed).toBe(1)
     expect(built.host.childElementCount).toBe(0)
+  })
+
+  it('drops a simulation still running for the previous underlying', async () => {
+    const answers = holdRequests(harness.simulate)
+    render(<CustomStraddle />)
+    await waitFor(() => expect(screen.getByText('28-OCT-26')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate' }))
+    expect(answers).toHaveLength(1)
+
+    await pick('NIFTY', 'BANKNIFTY')
+    // The new underlying can be simulated at once.
+    expect(await screen.findByRole('button', { name: 'Simulate' })).toBeEnabled()
+    await act(async () =>
+      answers[0]({ status: 'success', data: { underlying: 'NIFTY', pnl_series: LOSING_RUN } })
+    )
+    expect(pnl().setData).not.toHaveBeenCalled()
   })
 })

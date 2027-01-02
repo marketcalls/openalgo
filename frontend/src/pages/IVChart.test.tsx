@@ -13,6 +13,7 @@
  */
 
 import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CANDLE_PAIRS } from '@/lib/trading/chartTheme'
 import { useThemeStore } from '@/stores/themeStore'
@@ -137,6 +138,20 @@ const chartFor = (label: string) => {
   return found[found.length - 1]
 }
 
+/** Hold every request open, so a test can answer them in any order. */
+function holdRequests(request: ReturnType<typeof vi.fn>) {
+  const answers: Array<(answer: unknown) => void> = []
+  request.mockReset()
+  request.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+  return answers
+}
+
+async function pick(shown: string, option: string) {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: (_, el) => el.textContent === shown }))
+  await user.click(await screen.findByRole('option', { name: option }))
+}
+
 beforeEach(() => {
   harness.charts.length = 0
   harness.createChart.mockClear()
@@ -237,5 +252,54 @@ describe('IVChart', () => {
       expect(chart.destroyed).toBe(1)
       expect(chart.host.innerHTML).toBe('')
     }
+  })
+
+  it('keeps the newer interval when the older request answers last', async () => {
+    harness.api.getIntervals.mockResolvedValue({
+      status: 'success',
+      data: { seconds: [], minutes: ['1m', '5m'], hours: [] },
+    })
+    const answers = holdRequests(harness.api.getIVData)
+    const answer = (iv: number) => ({
+      status: 'success',
+      data: { ...DATA, series: [{ ...DATA.series[0], iv_data: [point(T0, iv)] }] },
+    })
+    render(<IVChart />)
+    await waitFor(() => expect(answers).toHaveLength(1))
+    await pick('5m', '1m')
+    expect(answers).toHaveLength(2)
+    const drawn = chartFor('CE IV chart').series[0].setData
+
+    // The older answer neither draws nor ends the wait for the newer one.
+    await act(async () => answers[0](answer(11)))
+    expect(drawn).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled()
+
+    await act(async () => answers[1](answer(22)))
+    expect(drawn.mock.calls).toEqual([[[{ time: T0, value: 22 }]]])
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
+  })
+
+  it('drops the previous underlying and never asks for its expiry on the new one', async () => {
+    harness.api.getUnderlyings.mockResolvedValue({
+      status: 'success',
+      underlyings: ['NIFTY', 'BANKNIFTY'],
+    })
+    harness.api.getExpiries.mockImplementation(async (_exchange: string, underlying: string) => ({
+      status: 'success',
+      expiries: [underlying === 'NIFTY' ? '28-OCT-25' : '29-OCT-25'],
+    }))
+    const answers = holdRequests(harness.api.getIVData)
+    render(<IVChart />)
+    await waitFor(() => expect(answers).toHaveLength(1))
+    await pick('NIFTY', 'BANKNIFTY')
+    await waitFor(() => expect(answers).toHaveLength(2))
+    expect(harness.api.getIVData.mock.calls.map(([p]) => [p.underlying, p.expiry_date])).toEqual([
+      ['NIFTY', '28OCT25'],
+      ['BANKNIFTY', '29OCT25'],
+    ])
+
+    await act(async () => answers[0]({ status: 'success', data: DATA }))
+    expect(chartFor('CE IV chart').series[0].setData).not.toHaveBeenCalled()
   })
 })

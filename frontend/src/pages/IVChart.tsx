@@ -135,6 +135,7 @@ export default function IVChart() {
 
   // Control state
   const [isLoading, setIsLoading] = useState(false)
+  const requestIdRef = useRef(0)
   const [activeTab, setActiveTab] = useState<MetricKey>('iv')
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -331,6 +332,9 @@ export default function IVChart() {
 
   // Fetch expiries when underlying changes
   useEffect(() => {
+    // An answer still on its way belongs to the previous underlying.
+    requestIdRef.current++
+    setIsLoading(false)
     if (!selectedUnderlying) return
     setExpiries([])
     setSelectedExpiry('')
@@ -364,6 +368,7 @@ export default function IVChart() {
 
   const loadData = useCallback(async () => {
     if (!selectedExpiry) return
+    const requestId = ++requestIdRef.current
     setIsLoading(true)
     try {
       const res = await ivChartApi.getIVData({
@@ -373,6 +378,7 @@ export default function IVChart() {
         interval: selectedInterval,
         days: parseInt(selectedDays, 10),
       })
+      if (requestIdRef.current !== requestId) return
       if (res.status === 'success' && res.data) {
         chartDataRef.current = res.data
         setChartData(res.data)
@@ -381,9 +387,10 @@ export default function IVChart() {
         showToast.error(res.message || 'Failed to load data', 'positions')
       }
     } catch (error) {
+      if (requestIdRef.current !== requestId) return
       showToast.error(serverSentence(error, 'Failed to fetch data'), 'positions')
     } finally {
-      setIsLoading(false)
+      if (requestIdRef.current === requestId) setIsLoading(false)
     }
   }, [
     selectedExpiry,
@@ -394,9 +401,11 @@ export default function IVChart() {
     updateAllCharts,
   ])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadData also changes with the exchange and underlying, before the expiry is cleared; firing then would request the old expiry for the new underlying
   useEffect(() => {
     loadData()
-  }, [loadData])
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- loadData also changes with the exchange and underlying, before the expiry is cleared; firing then would request the old expiry for the new underlying
+  }, [selectedExpiry, selectedInterval, selectedDays])
 
   // ── Tab change with resize ──────────────────────────────────────
 
