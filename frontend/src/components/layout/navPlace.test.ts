@@ -263,17 +263,20 @@ describe('getPageTitle', () => {
     expect(pageHeading('/python/7/schedule').title).toBe('Edit Schedule')
   })
 
-  it('leaves the tab of a page only the bar names as plain OpenAlgo', () => {
-    expect(getPageTitle('/admin/remote-mcp')).toBe('OpenAlgo')
-    expect(pageHeading('/admin/remote-mcp').title).toBe('Remote MCP')
-    expect(getPageTitle('/agent/config/models')).toBe('OpenAlgo')
+  it('names the tab of a page the bar names in its own words', () => {
+    expect(getPageTitle('/scalping')).toBe('Scalping')
+    expect(pageHeading('/scalping').title).toBe('Scalping Terminal')
+    expect(getPageTitle('/agent/config/models')).toBe('Agent Settings')
     expect(pageHeading('/agent/config/models').title).toBe('Agent settings')
   })
 
-  it('leaves the tab of a page the map does not name as plain OpenAlgo', () => {
-    // The top bar takes these from the navigation; the tab stays plain OpenAlgo.
+  it('names the tab of a page the bar takes from the navigation', () => {
     for (const pathname of ['/devices', '/alerts', '/charts', '/agent', '/arbitrage']) {
-      expect(getPageTitle(pathname), pathname).toBe('OpenAlgo')
+      expect(getPageTitle(pathname), pathname).toBe(pageHeading(pathname).title)
     }
+  })
+
+  it('leaves the tab of an unknown path as plain OpenAlgo', () => {
+    expect(getPageTitle('/no-such-page')).toBe('OpenAlgo')
   })
 })

@@ -63,9 +63,11 @@ const BAR_TITLES: Record<string, string> = {
   '/tradingview': 'TradingView Configuration',
   '/gocharting': 'GoCharting Configuration',
   '/portfolio-backtester/results': 'Backtest Report',
+  '/sip-backtester/results': 'SIP Backtester',
   '/sandbox': 'Sandbox Configuration',
   '/sandbox/mypnl': 'My P&L History',
   '/sandbox/commissions': 'Sandbox Charges',
+  '/sandbox/calculator': 'Sandbox',
   '/analyzer': 'Sandbox Request Monitor',
   '/scalping': 'Scalping Terminal',
   '/ivchart': 'Option Greeks',
@@ -96,6 +98,7 @@ const BAR_TITLES: Record<string, string> = {
   '/logs/latency': 'Latency Monitor',
   '/health': 'System Health Monitor',
   '/profile': 'Profile Settings',
+  '/agent/inbox': 'Agent',
 }
 
 const DYNAMIC_BAR_TITLES: Array<{ pattern: RegExp; title: string }> = [
