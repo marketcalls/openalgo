@@ -1,10 +1,7 @@
 """Web search configuration: the vocabulary, the validators, and the key rule.
 
-Every test here runs against `services.agent.settings` with no database, no
-network and no Flask app. That is possible because the validators are pure and
-the two functions that do read rows, `_load_all` and `_websearch_secret_index`,
-are module level and can be replaced, so the shape of what
-`get_websearch_config` returns is pinned without a live store.
+The validators run without a database or Flask app. The settings route test
+uses a temporary database and never contacts a provider.
 
 The rule this file exists for is the one in
 `docs/design/55-agent/README.md`: a key is never returned by any endpoint, not
@@ -18,6 +15,7 @@ import re
 from pathlib import Path
 
 import pytest
+from agent_engines_harness import agent_app, scratch_agent_db, signed_in
 
 from services.agent import settings as agent_settings
 
@@ -228,7 +226,46 @@ def test_the_literals_match_the_tool_module_they_were_copied_from():
 def test_the_providers_are_listed_by_name():
     labels = [spec.label for spec in agent_settings.WEBSEARCH_PROVIDERS]
 
-    assert labels == ["DuckDuckGo", "Exa", "Firecrawl", "Perplexity", "Tavily", "TinyFish"]
+    assert labels == [
+        "DuckDuckGo",
+        "Exa",
+        "Firecrawl",
+        "Perplexity",
+        "SerpApi",
+        "Tavily",
+        "TinyFish",
+    ]
+
+
+@pytest.mark.usefixtures("rollover_half_a_day_away")
+def test_serpapi_selection_and_key_are_saved_through_the_api(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from database import agent_db
+    from limiter import limiter
+
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    monkeypatch.setattr(agent_db._VaultHolder, "vault", None)
+    monkeypatch.setattr(limiter, "enabled", False)
+    client = signed_in(agent_app(), "websearch-tests")
+    url = "/agent/api/websearch"
+    key = "fake-serpapi-saved-key"
+
+    try:
+        initial = client.get(url)
+        assert initial.status_code == 200 and initial.json["data"]["provider"] == "duckduckgo"
+        assert client.put(url, json={"provider": "serpapi"}).status_code == 200
+        saved = client.put(f"{url}/providers/serpapi/key", json={"api_key": key})
+        assert saved.status_code == 200
+
+        loaded = client.get(url)
+        assert loaded.status_code == 200 and loaded.json["data"]["provider"] == "serpapi"
+        entry = next(row for row in loaded.json["data"]["providers"] if row["id"] == "serpapi")
+        assert entry["ready"] and entry["has_api_key"]
+        assert key not in saved.get_data(as_text=True) + loaded.get_data(as_text=True)
+        assert agent_db.get_secret("websearch:serpapi") == key
+    finally:
+        cleanup()
 
 
 def test_the_settings_page_names_the_providers_in_the_order_the_agent_asks_them():

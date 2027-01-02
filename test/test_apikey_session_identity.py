@@ -9,8 +9,14 @@ older releases send, is accepted. Both POSTs need the CSRF token.
 from __future__ import annotations
 
 import ast
+import asyncio
+import contextlib
+import hashlib
+import json
+import threading
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytz
@@ -24,6 +30,9 @@ from sqlalchemy.pool import NullPool
 import database.auth_db as auth_db
 import utils.session as session_utils
 from blueprints.apikey import api_key_bp
+from services import websocket_client
+from websocket_proxy.connection_manager import SharedZmqPublisher
+from websocket_proxy.server import WebSocketProxy
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SECRET_KEY = "apikey-session-identity-tests"
@@ -92,6 +101,18 @@ def _app(*, csrf: bool = False) -> Flask:
         CSRFProtect(app)
     app.register_blueprint(api_key_bp)
     return app
+
+
+@pytest.fixture
+def bus(monkeypatch):
+    """The messages sent to the live feed process, each with the key stored at that moment."""
+    sent: list[tuple[str, dict, str | None]] = []
+    publisher = Mock(spec=SharedZmqPublisher)
+    publisher.publish.side_effect = lambda topic, data: sent.append(
+        (topic, data, auth_db.get_api_key_for_tradingview("trader"))
+    )
+    monkeypatch.setattr(SharedZmqPublisher, "instance", classmethod(lambda cls: publisher))
+    return sent
 
 
 @pytest.fixture
@@ -321,3 +342,93 @@ def test_the_api_key_views_are_not_csrf_exempt():
     listed += _literal_tuple(REPO_ROOT / "blueprints" / "device_oauth.py", "MACHINE_VIEWS")
     assert listed
     assert [name for name in listed if name.startswith("api_key_bp.")] == []
+
+
+def test_regenerating_ends_the_old_key_in_the_live_feed_process(keys, sign_in, bus):
+    """The feed runs in its own process, with its own cache of keys it accepted."""
+    response = sign_in().post("/apikey", json={})
+
+    new_key = response.get_json()["api_key"]
+    [(topic, message, stored_when_sent)] = bus
+    assert topic == "CACHE_INVALIDATE_ALL_trader"
+    assert stored_when_sent == new_key
+
+    async def feed_receives_it():
+        proxy = WebSocketProxy.__new__(WebSocketProxy)
+        proxy.clients = {1: AsyncMock(), 2: AsyncMock()}
+        proxy.user_mapping = {1: "trader", 2: "other"}
+        proxy._invalidated_clients = set()
+        proxy.broker_adapters = {}
+        remembered = hashlib.sha256(TRADER_KEY.encode()).hexdigest()
+        auth_db.verified_api_key_cache[remembered] = "trader"
+        assert auth_db.verify_api_key(TRADER_KEY) == "trader"
+
+        proxy._handle_cache_invalidation(topic, json.dumps(message))
+        await asyncio.sleep(0)
+        return proxy.clients
+
+    sockets = asyncio.run(feed_receives_it())
+    assert auth_db.verify_api_key(TRADER_KEY) is None
+    assert auth_db.verify_api_key(new_key) == "trader"
+    sockets[1].close.assert_awaited_once()
+    assert sockets[1].close.await_args.kwargs["code"] == 1012
+    sockets[2].close.assert_not_awaited()
+
+
+def test_regenerating_moves_openalgos_own_connection_before_the_feed_closes_it(
+    keys, sign_in, monkeypatch
+):
+    """It carries the prices of stops and resting Sandbox orders, which a new one would not."""
+    own = websocket_client.WebSocketClient(TRADER_KEY)
+    monkeypatch.setattr(websocket_client, "_client_instances", {TRADER_KEY: own})
+    key_when_told = []
+    publisher = Mock(spec=SharedZmqPublisher)
+    publisher.publish.side_effect = lambda topic, data: key_when_told.append(own.api_key)
+    monkeypatch.setattr(SharedZmqPublisher, "instance", classmethod(lambda cls: publisher))
+
+    new_key = sign_in().post("/apikey", json={}).get_json()["api_key"]
+
+    assert key_when_told == [new_key]
+    assert websocket_client._client_instances == {new_key: own}
+
+
+def test_two_key_changes_at_once_leave_openalgos_own_connection_on_the_stored_key(
+    keys, bus, monkeypatch
+):
+    own = websocket_client.WebSocketClient(TRADER_KEY)
+    monkeypatch.setattr(websocket_client, "_client_instances", {TRADER_KEY: own})
+    decrypt, both_read = auth_db.decrypt_token, threading.Barrier(2)
+
+    def read_together(stored):
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_read.wait(0.3)
+        return decrypt(stored)
+
+    monkeypatch.setattr(auth_db, "decrypt_token", read_together)
+    changes = [
+        threading.Thread(target=auth_db.upsert_api_key, args=("trader", key * 64)) for key in "ab"
+    ]
+    for change in changes:
+        change.start()
+    for change in changes:
+        change.join()
+
+    assert auth_db.verify_api_key(own.api_key) == "trader"
+    assert websocket_client._client_instances == {own.api_key: own}
+
+
+def test_a_refused_regeneration_leaves_the_live_feed_alone(keys, sign_in, bus):
+    sign_in().post("/apikey", json={"user_id": "other"})
+
+    assert bus == []
+
+
+def test_the_key_is_replaced_when_the_live_feed_cannot_be_told(keys, sign_in, monkeypatch):
+    monkeypatch.setattr(
+        SharedZmqPublisher, "instance", classmethod(Mock(side_effect=OSError("no bus")))
+    )
+
+    response = sign_in().post("/apikey", json={})
+
+    assert response.status_code == 200
+    assert auth_db.verify_api_key(TRADER_KEY) is None

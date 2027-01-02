@@ -389,6 +389,7 @@ export type WebSearchProviderId =
   | 'exa'
   | 'firecrawl'
   | 'perplexity'
+  | 'serpapi'
   | 'tavily'
   | 'tinyfish'
 

@@ -61,11 +61,6 @@
       "issue": "none filed: login eval finding"
     },
     {
-      "id": "rotated-key-refused-by-feed-proxy",
-      "reason": "upsert_api_key (database/auth_db.py:1367-1390) clears only this process's caches and publishes nothing; the proxy keeps a verified key 10 hours (database/auth_db.py:170) and clears it only on CACHE_INVALIDATE_ALL.",
-      "issue": "#765"
-    },
-    {
       "id": "wrong-api-key-flood-is-bounded",
       "reason": "verify_api_key (database/auth_db.py:1483) runs Argon2 against every stored key for each new wrong key, at up to API_RATE_LIMIT (100 a second) per client, and auto-ban is off by default: one client demands about 7 cores with one key row.",
       "issue": "none filed: login eval finding"

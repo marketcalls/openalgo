@@ -1,6 +1,6 @@
 """Web search and page fetch for the agent.
 
-Links come from DuckDuckGo, Exa, Firecrawl, Tavily or TinyFish, cited answers
+Links come from DuckDuckGo, Exa, Firecrawl, SerpApi, Tavily or TinyFish, cited answers
 from Exa or Perplexity, and the text of one page from Exa, Firecrawl or TinyFish.
 
 Three tools, not one
@@ -130,6 +130,7 @@ __all__ = [
     "PROVIDER_EXA",
     "PROVIDER_FIRECRAWL",
     "PROVIDER_PERPLEXITY",
+    "PROVIDER_SERPAPI",
     "PROVIDER_TAVILY",
     "PROVIDER_TINYFISH",
     "ProviderOutcome",
@@ -149,6 +150,7 @@ PROVIDER_DUCKDUCKGO = "duckduckgo"
 PROVIDER_EXA = "exa"
 PROVIDER_FIRECRAWL = "firecrawl"
 PROVIDER_PERPLEXITY = "perplexity"
+PROVIDER_SERPAPI = "serpapi"
 PROVIDER_TAVILY = "tavily"
 PROVIDER_TINYFISH = "tinyfish"
 #: ``web_fetch`` reading the page from this server, keyless, after any keyed provider.
@@ -157,7 +159,14 @@ DIRECT_LABEL = "Reading it from this server"
 
 #: Providers that answer ``web_search`` with a list of links.
 LINK_PROVIDERS: frozenset[str] = frozenset(
-    {PROVIDER_DUCKDUCKGO, PROVIDER_EXA, PROVIDER_FIRECRAWL, PROVIDER_TAVILY, PROVIDER_TINYFISH}
+    {
+        PROVIDER_DUCKDUCKGO,
+        PROVIDER_EXA,
+        PROVIDER_FIRECRAWL,
+        PROVIDER_SERPAPI,
+        PROVIDER_TAVILY,
+        PROVIDER_TINYFISH,
+    }
 )
 
 #: The keyed link providers, in the order one is borrowed when the configured
@@ -168,6 +177,7 @@ KEYED_LINK_PROVIDERS: tuple[str, ...] = (
     PROVIDER_EXA,
     PROVIDER_FIRECRAWL,
     PROVIDER_TINYFISH,
+    PROVIDER_SERPAPI,
 )
 
 #: Providers that answer ``web_fetch`` with the text of a page, in the order one
@@ -187,6 +197,7 @@ PROVIDER_LABELS: Mapping[str, str] = MappingProxyType(
         PROVIDER_EXA: "Exa",
         PROVIDER_FIRECRAWL: "Firecrawl",
         PROVIDER_PERPLEXITY: "Perplexity",
+        PROVIDER_SERPAPI: "SerpApi",
         PROVIDER_TAVILY: "Tavily",
         PROVIDER_TINYFISH: "TinyFish",
     }
@@ -228,6 +239,7 @@ DEFAULT_DAILY_CAP = 200
 EXA_SEARCH_URL = "https://api.exa.ai/search"
 EXA_CONTENTS_URL = "https://api.exa.ai/contents"
 EXA_ANSWER_URL = "https://api.exa.ai/answer"
+SERPAPI_SEARCH_URL = "https://serpapi.com/search.json"
 TAVILY_URL = "https://api.tavily.com/search"
 FIRECRAWL_SEARCH_URL = "https://api.firecrawl.dev/v2/search"
 FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape"
@@ -1436,7 +1448,7 @@ def _tavily_search(query: str, max_results: int, api_key: str) -> ProviderOutcom
 def _get(url: str, *, timeout: float, **kwargs: Any) -> Any:
     """GET on the shared client from the agent's thread, safely under eventlet.
 
-    The twin of :func:`_post`, for the one provider that searches with a GET.
+    The twin of :func:`_post`, for providers that search with a GET.
 
     Args:
         url: The provider endpoint.
@@ -1985,12 +1997,78 @@ def _exa_research(question: str, api_key: str) -> ProviderOutcome:
     )
 
 
+# ---------------------------------------------------------------------------
+# SerpApi
+# ---------------------------------------------------------------------------
+
+
+def _serpapi_search(query: str, max_results: int, api_key: str) -> ProviderOutcome:
+    """Search Google through SerpApi, taking up to ``max_results`` valid links."""
+    started = time.monotonic()
+    payload, failure = _provider_json(
+        PROVIDER_SERPAPI,
+        "Web search",
+        lambda: _get(
+            SERPAPI_SEARCH_URL,
+            params={"engine": "google_light", "q": query, "api_key": api_key},
+            timeout=SEARCH_TIMEOUT_SECONDS,
+            follow_redirects=False,
+        ),
+        SEARCH_TIMEOUT_SECONDS,
+    )
+    if failure is not None:
+        return failure
+
+    if not isinstance(payload, dict):
+        return ProviderOutcome(
+            ok=False, provider=PROVIDER_SERPAPI, error="SerpApi returned an invalid response."
+        )
+
+    results: list[dict[str, Any]] = []
+    if payload.get("error"):
+        info = payload.get("search_information")
+        if not isinstance(info, dict) or info.get("organic_results_state") != "Fully empty":
+            # The upstream error may contain the request URL or key; never quote it.
+            logger.warning("SerpApi returned an error with HTTP 200")
+            return ProviderOutcome(
+                ok=False, provider=PROVIDER_SERPAPI, error="SerpApi could not complete the search."
+            )
+    else:
+        rows = payload.get("organic_results")
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                url = _text(row.get("link"), MAX_URL_CHARS)
+                if not url:
+                    continue
+                result = {
+                    "title": _text(row.get("title"), MAX_TITLE_CHARS),
+                    "url": url,
+                    "snippet": _text(row.get("snippet"), MAX_SNIPPET_CHARS),
+                }
+                if published := _text(row.get("date"), MAX_TITLE_CHARS):
+                    result["published"] = published
+                results.append(result)
+                if len(results) == max_results:
+                    break
+
+    _mark_key_used(PROVIDER_SERPAPI)
+    logger.info(
+        "SerpApi answered with %d result(s) in %d ms",
+        len(results),
+        int((time.monotonic() - started) * 1000),
+    )
+    return ProviderOutcome(ok=True, provider=PROVIDER_SERPAPI, results=tuple(results))
+
+
 #: Link search by provider, so the toolkit and the settings probe dispatch from
 #: one table instead of a chain of ``if`` branches that grows with each provider.
 _LINK_SEARCH = MappingProxyType(
     {
         PROVIDER_EXA: _exa_search,
         PROVIDER_FIRECRAWL: _firecrawl_search,
+        PROVIDER_SERPAPI: _serpapi_search,
         PROVIDER_TAVILY: _tavily_search,
         PROVIDER_TINYFISH: _tinyfish_search,
     }

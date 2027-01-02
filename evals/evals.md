@@ -859,7 +859,6 @@ Known failures on main (each with its file and line in `evals/thresholds/login.j
 | `rollover-stale-cookie-spares-a-fresher-device` | between midnight and the rollover a stale cookie revokes a fresh device's broker token |
 | `sessions-capped-at-five` | a device dropped from Active Sessions stays signed in |
 | `old-password-refused-after-change` | the 30-second password hash cache survives a change |
-| `rotated-key-refused-by-feed-proxy` | the proxy is never told a key changed (#765) |
 | `wrong-api-key-flood-is-bounded` | each wrong key costs an Argon2 check per stored key, with no ban by default |
 | `session-rollover` | /api/ calls after the rollover use the dead token, then answer "Invalid openalgo apikey" (#707, #1858) |
 | `credential-schema` | Shoonya, TradeSmart and Zebu keys are not checked at entry (#173) |
@@ -926,7 +925,7 @@ file names the function that checks it (`"run": "evals.cache.<module>:<function>
 
 Events that publish nothing over ZeroMQ: analyzer mode, order mode, password
 change and a second device (no other process holds what they change, so
-this is right), and API key rotation (a bug: the proxy keeps the old key).
+this is right).
 
 ### Cases
 
@@ -973,7 +972,6 @@ Each names its cause; the fix goes in its own pull request.
 | case | suite | cause | issue |
 |---|---|---|---|
 | `stale-fill.password`, `invalidation.password-change`, `password-change-clears-login-cache` | freshness, inventory | the password change routes never invalidate `user_db.username_cache`: the old password signs in for 30 s and the first sign-in with the new one is refused | none yet |
-| `invalidation.api-key-rotation`, `invalidation.publishes`, `api-key-rotation-reaches-the-proxy` | freshness, inventory | `upsert_api_key` publishes nothing: the proxy accepts the old key for 10 h and refuses the new one for 5 min | #765 class |
 | `invalidation.delivered-from-first-publish` | freshness | the first one or two invalidations a fresh publisher sends are lost to the ZeroMQ slow joiner | #1374 |
 | `rollover.ttl-outlives-rollover`, `rollover.api-after-rollover` | freshness | the auth TTL is a duration fixed at import, and nothing on the API path checks the rollover | #1858 |
 | `stale-fill.agent-settings`, `guard.fills-through-a-generation` | freshness | Agent settings (and openscript instrument facts) fill with a plain store, no generation | none yet |

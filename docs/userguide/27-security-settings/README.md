@@ -37,7 +37,7 @@ The invalid-key tracker stores hashes, not raw API keys. A 404 tracker retains a
 
 ## Client IP Trust
 
-By default, OpenAlgo uses the immediate network peer as the client IP. Set `TRUST_PROXY_HEADERS=True` only when a controlled reverse proxy is the sole route to the application. In that mode OpenAlgo can use headers such as `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, and `X-Forwarded-For`.
+By default, OpenAlgo uses the immediate network peer as the client IP. Set `TRUST_PROXY_HEADERS=True` only when a controlled reverse proxy is the sole route to the application. In that mode OpenAlgo uses the address the proxy names in `X-Real-IP` or, without that header, in the last `X-Forwarded-For` entry, and behind Cloudflare the visitor Cloudflare names. A load balancer or a tunnel on another address in front of nginx must be named in nginx, see [IP Security](../../design/23-ip-security/README.md).
 
 Exposing Flask directly while trusting proxy headers allows clients to spoof the address used by rate limits and bans.
 
