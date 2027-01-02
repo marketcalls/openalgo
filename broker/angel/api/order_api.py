@@ -412,52 +412,102 @@ def place_smartorder_api(data, auth):
 
 
 def close_all_positions(current_api_key, auth):
-    # Fetch the current open positions
+    """Square off every open position, and report success only when every exit was accepted.
+
+    A position book that cannot be read closes nothing, and an exit the broker rejected or did not
+    confirm leaves that position open. Both are errors rather than a success (issue #2970).
+    """
     AUTH_TOKEN = auth
 
     positions_response = get_positions(AUTH_TOKEN)
 
-    # Check if the positions data is null or empty
-    if positions_response["data"] is None or not positions_response["data"]:
+    # A failed read answers with the string "error" instead of a boolean, so only a real True
+    # means the book was read.
+    if not isinstance(positions_response, dict) or positions_response.get("status") is not True:
+        message = "Could not read the position book from Angel One, so no position was closed"
+        if isinstance(positions_response, dict) and positions_response.get("message"):
+            message = f"{message}: {positions_response['message']}"
+        logger.error(message)
+        return {"status": "error", "message": message}, 502
+
+    positions = positions_response.get("data")
+    if positions is None:
+        message = "Angel One returned no position book, so no position was closed"
+        logger.error(message)
+        return {"status": "error", "message": message}, 502
+
+    # Check if the positions data is empty
+    if not positions:
         return {"message": "No Open Positions Found"}, 200
 
-    if positions_response["status"]:
-        # Loop through each position to close
-        for position in positions_response["data"]:
-            # Skip if net quantity is zero
-            if int(position["netqty"]) == 0:
-                continue
+    failed = []
+    for position in positions:
+        # Skip if net quantity is zero
+        if int(position["netqty"]) == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if int(position["netqty"]) > 0 else "BUY"
-            quantity = abs(int(position["netqty"]))
+        # Determine action based on net quantity
+        action = "SELL" if int(position["netqty"]) > 0 else "BUY"
+        quantity = abs(int(position["netqty"]))
 
-            # get openalgo symbol to send to placeorder function
-            symbol = get_symbol(position["symboltoken"], position["exchange"])
-            logger.debug(f"The Symbol is {symbol}")
+        # get openalgo symbol to send to placeorder function
+        symbol = get_symbol(position["symboltoken"], position["exchange"])
+        logger.debug(f"The Symbol is {symbol}")
 
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": position["exchange"],
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["producttype"]),
-                "quantity": str(quantity),
-            }
+        if not symbol:
+            logger.error(
+                "No OpenAlgo symbol for token %s on %s, so no exit was sent",
+                position["symboltoken"],
+                position["exchange"],
+            )
+            failed.append(
+                {
+                    "symboltoken": position["symboltoken"],
+                    "exchange": position["exchange"],
+                    "reason": "no OpenAlgo symbol for this token, so no order was sent",
+                }
+            )
+            continue
 
-            logger.debug(f"{place_order_payload}")
+        # Prepare the order payload
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": position["exchange"],
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["producttype"]),
+            "quantity": str(quantity),
+        }
 
-            # Place the order to close the position
-            res, response, orderid = place_order_api(place_order_payload, auth)
+        logger.debug(f"{place_order_payload}")
 
-            # logger.debug(f"{res}")
-            # logger.debug(f"{response}")
-            # logger.debug(f"{orderid}")
+        # Place the order to close the position
+        res, response, orderid = place_order_api(place_order_payload, auth)
 
-            # Note: Ensure place_order_api handles any errors and logs accordingly
+        # A timeout is never retried here: the order may have reached the broker, so the caller is
+        # asked to look at the order book instead.
+        if getattr(res, "status", None) != 200 or not orderid:
+            reason = response.get("message") if isinstance(response, dict) else None
+            logger.error("Angel One did not accept the exit for %s: %s", symbol, reason)
+            failed.append(
+                {
+                    "symbol": symbol,
+                    "exchange": position["exchange"],
+                    "reason": reason or "the broker did not confirm this order",
+                }
+            )
+
+    if failed:
+        return {
+            "status": "error",
+            "message": (
+                f"{len(failed)} position(s) could not be squared off; check the Angel One order book "
+                "before retrying"
+            ),
+            "failed_positions": failed,
+        }, 500
 
     return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
 
