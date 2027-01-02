@@ -163,3 +163,62 @@ def test_no_auth_token_returns_none_without_connecting():
     with patch.object(ws_mod, "MotilalWebSocket") as ctor:
         assert _broker(auth_token=None).get_websocket() is None
     assert not ctor.called
+
+
+def _make_adapter_with_fake_ws(is_connected: bool, last_error: str | None = None):
+    pytest.importorskip("websocket_proxy")
+    adapter_mod = pytest.importorskip("broker.motilal.streaming.motilal_adapter")
+    adapter = adapter_mod.MotilalWebSocketAdapter()
+    adapter.running = True
+    adapter.max_reconnect_attempts = 1
+    adapter._stop_poll.wait = MagicMock(return_value=False)
+    fake_ws = MagicMock()
+    fake_ws.is_connected = is_connected
+    fake_ws.last_error = last_error
+    fake_ws.is_websocket_connected.return_value = False
+    adapter.ws_client = fake_ws
+    return adapter
+
+
+def test_connect_failure_reports_last_websocket_error():
+    adapter = _make_adapter_with_fake_ws(
+        is_connected=False, last_error="SSL certificate verify failed"
+    )
+    with patch.object(adapter.logger, "error") as mock_error:
+        adapter._connect_with_retry()
+
+    messages = [call.args[0] for call in mock_error.call_args_list]
+    assert any("WebSocket did not connect: SSL certificate verify failed" in m for m in messages)
+    assert not any("not receiving data" in m for m in messages)
+
+
+def test_connect_failure_without_last_error_says_did_not_connect():
+    adapter = _make_adapter_with_fake_ws(is_connected=False, last_error=None)
+    with patch.object(adapter.logger, "error") as mock_error:
+        adapter._connect_with_retry()
+
+    messages = [call.args[0] for call in mock_error.call_args_list]
+    assert any("WebSocket did not connect." in m for m in messages)
+    assert not any("not receiving data" in m for m in messages)
+
+
+def test_connect_failure_after_open_reports_not_receiving_data():
+    adapter = _make_adapter_with_fake_ws(is_connected=True, last_error=None)
+    with patch.object(adapter.logger, "error") as mock_error:
+        adapter._connect_with_retry()
+
+    messages = [call.args[0] for call in mock_error.call_args_list]
+    assert any("Connection established but not receiving data" in m for m in messages)
+
+
+def test_on_error_records_last_error_and_on_open_clears_it():
+    client = ws_mod.MotilalWebSocket(client_id="AA020", auth_token="tok", api_key="key")
+    assert client.last_error is None
+
+    client.on_error(MagicMock(), RuntimeError("certificate expired"))
+    assert client.last_error == "certificate expired"
+    assert client.is_connected is False
+
+    fake_ws = MagicMock()
+    client.on_open(fake_ws)
+    assert client.last_error is None
