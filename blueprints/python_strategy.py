@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import uuid
+from collections import Counter
 from datetime import date, datetime, time
 from pathlib import Path
 from time import monotonic, sleep
@@ -3070,6 +3071,123 @@ def api_get_strategies():
         )
 
     return jsonify({"strategies": strategies})
+
+
+@python_strategy_bp.route("/api/books")
+@check_session_validity
+def api_strategy_books():
+    """API: today's P&L and open legs of every strategy, keyed by strategy id."""
+    user_id = session.get("user")
+    names = {
+        strategy_id: config.get("name") or strategy_id
+        for strategy_id, config in _copy_strategy_configs()
+        if config.get("user_id") in (None, "", user_id)
+    }
+    return _books_answer(
+        "", lambda books, api_key: _summary_by_id(books.summary, names, api_key, user_id)
+    )
+
+
+def _strategy_module_names(user_id: str) -> set[str]:
+    """Names on the Strategies page, whose orders are told apart by name too."""
+    from database.strategy_module_db import list_strategies
+
+    return {row["name"] for row in list_strategies(user_id)}
+
+
+def _summary_by_id(summary, names: dict[str, str], api_key: str, user_id: str) -> dict:
+    by_name = summary(set(names.values()), api_key, user_id)
+    fields = (
+        "today_realized",
+        "unrealized",
+        "today_total",
+        "open_legs",
+        "unpriced_legs",
+        "unmatched_legs",
+    )
+    shared = Counter(names.values())
+    elsewhere = _strategy_module_names(user_id)
+    return {
+        "strategies": {
+            strategy_id: {
+                **{field: by_name[name][field] for field in fields},
+                "shares_name": shared[name] > 1 or name in elsewhere,
+            }
+            for strategy_id, name in names.items()
+        }
+    }
+
+
+@python_strategy_bp.route("/api/books/<strategy_id>")
+@check_session_validity
+def api_strategy_book(strategy_id):
+    """API: one strategy's P&L, legs, orders and trades."""
+    user_id = session.get("user")
+    is_owner, config = verify_strategy_ownership(strategy_id, user_id, return_config=True)
+    if not is_owner:
+        return config
+
+    name = config.get("name") or strategy_id
+    # Orders are told apart by name alone, so strategies sharing one share a book.
+    shares_name = any(
+        other_id != strategy_id and other.get("name") == name
+        for other_id, other in _copy_strategy_configs()
+    ) or name in _strategy_module_names(user_id)
+    return _books_answer(
+        strategy_id,
+        lambda books, api_key: {
+            **books.detail(name, api_key, user_id),
+            "shares_name": shares_name,
+        },
+    )
+
+
+# The pages being read now, as (user, strategy id or "" for the list). A page that
+# gave up waiting asks again, and a slow broker must not collect a read each time.
+# The limit covers a trader who opens page after page while the broker is stuck.
+_BOOK_READS_PER_USER = 3
+_BOOK_READS: set[tuple[str, str]] = set()
+_BOOK_READS_LOCK = threading.Lock()
+
+
+def _books_answer(page, read):
+    """Run one read of the strategy books for the signed-in trader, one per page at a time."""
+    key = (session.get("user"), page)
+    with _BOOK_READS_LOCK:
+        users_reads = sum(user == key[0] for user, _page in _BOOK_READS)
+        if key in _BOOK_READS or users_reads >= _BOOK_READS_PER_USER:
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "Your broker has not answered the last request yet. "
+                    "This page tries again on its own.",
+                }
+            ), 503
+        _BOOK_READS.add(key)
+    try:
+        return _read_books(read)
+    finally:
+        with _BOOK_READS_LOCK:
+            _BOOK_READS.discard(key)
+
+
+def _read_books(read):
+    from database.auth_db import get_api_key_for_tradingview
+    from services import python_strategy_books as books
+
+    api_key = get_api_key_for_tradingview(session.get("user"))
+    if not api_key:
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Create an API key on the API Key page to see strategy P&L.",
+            }
+        ), 400
+    try:
+        answer = read(books, api_key)
+    except books.BooksUnavailable as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 502
+    return jsonify({"status": "success", **answer})
 
 
 @python_strategy_bp.route("/api/events")

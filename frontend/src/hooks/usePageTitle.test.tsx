@@ -85,6 +85,7 @@ describe('usePageTitle', () => {
     ['/python', 'Python Strategies | OpenAlgo'],
     ['/python/new', 'New Python Strategy | OpenAlgo'],
     ['/python/7/edit', 'Edit Strategy | OpenAlgo'],
+    ['/python/7/live', 'Strategy P&L | OpenAlgo'],
     ['/python/7/logs', 'Strategy Logs | OpenAlgo'],
     ['/python/7/schedule', 'Schedule Strategy | OpenAlgo'],
     ['/python/guide', 'Python Strategy Guide | OpenAlgo'],

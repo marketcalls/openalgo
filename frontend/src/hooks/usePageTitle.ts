@@ -79,6 +79,7 @@ const PAGE_TITLES: Record<string, string> = {
 /** Dynamic route patterns for parameterized routes */
 const DYNAMIC_TITLES: Array<{ pattern: RegExp; title: string }> = [
   { pattern: /^\/python\/[^/]+\/edit$/, title: 'Edit Strategy' },
+  { pattern: /^\/python\/[^/]+\/live$/, title: 'Strategy P&L' },
   { pattern: /^\/python\/[^/]+\/logs$/, title: 'Strategy Logs' },
   { pattern: /^\/python\/[^/]+\/schedule$/, title: 'Schedule Strategy' },
   { pattern: /^\/strategy\/[^/]+\/edit$/, title: 'Edit Strategy' },

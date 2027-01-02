@@ -59,6 +59,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("blueprints/python_strategy.py", "start_strategy_process", "user_id"): (
         "the owner stored in the strategy's config file, whose key the strategy runs with"
     ),
+    ("blueprints/python_strategy.py", "api_strategy_books", "user_id"): (
+        "the owner stored in each strategy's config file, compared with session['user'] "
+        "to leave out another account's strategies"
+    ),
 }
 
 

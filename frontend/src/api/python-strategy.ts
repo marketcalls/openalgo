@@ -6,10 +6,15 @@ import type {
   PythonStrategy,
   PythonStrategyContent,
   ScheduleConfig,
+  StrategyBook,
+  StrategyBooks,
   StrategyExchangeList,
 } from '@/types/python-strategy'
 import type { ApiResponse } from '@/types/trading'
 import { webClient } from './client'
+
+// Shorter than the list's refresh, so a read that hangs is reported before the next one starts.
+const BOOKS_TIMEOUT_MS = 14_000
 
 export const pythonStrategyApi = {
   /**
@@ -36,9 +41,30 @@ export const pythonStrategyApi = {
    */
   getStrategy: async (strategyId: string): Promise<PythonStrategy> => {
     const response = await webClient.get<{ strategy: PythonStrategy }>(
-      `/python/api/strategy/${strategyId}`
+      `/python/api/strategy/${strategyId}`,
+      { timeout: BOOKS_TIMEOUT_MS }
     )
     return response.data.strategy
+  },
+
+  /**
+   * Get today's P&L of every strategy, keyed by strategy id
+   */
+  getStrategyBooks: async (): Promise<StrategyBooks> => {
+    const response = await webClient.get<StrategyBooks>('/python/api/books', {
+      timeout: BOOKS_TIMEOUT_MS,
+    })
+    return response.data
+  },
+
+  /**
+   * Get one strategy's P&L, legs, orders and trades
+   */
+  getStrategyBook: async (strategyId: string): Promise<StrategyBook> => {
+    const response = await webClient.get<StrategyBook>(`/python/api/books/${strategyId}`, {
+      timeout: BOOKS_TIMEOUT_MS,
+    })
+    return response.data
   },
 
   /**

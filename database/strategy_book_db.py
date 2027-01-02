@@ -1411,6 +1411,39 @@ def clear_sandbox_book(user_id: str, *, orders_deleted: bool) -> int:
             db_session.remove()
 
 
+# SQLite refuses a statement with too many bound values, and a busy account's
+# order book is longer than the smallest limit still in use.
+_TAG_LOOKUP_CHUNK = 500
+
+
+def get_order_strategies(orderids: list[str], user_id: str, mode: BookMode) -> dict[str, str]:
+    """Which strategy placed each of these orders of one mode, for those a strategy placed.
+
+    An order missing from the answer carried no strategy tag, such as one placed
+    by hand at the broker. As in `get_order_tag`, a tag whose mode is not known
+    answers for an order that has none of this mode.
+
+    Raises:
+        StrategyBookUnavailable: the tags cannot be read. An empty answer would
+            say that no strategy placed any of these orders.
+    """
+    wanted = sorted({str(orderid) for orderid in orderids if orderid})
+    found: dict[str, dict[str, str]] = {mode: {}, UNDECIDED: {}}
+    with _reading():
+        for start in range(0, len(wanted), _TAG_LOOKUP_CHUNK):
+            rows = (
+                db_session.query(
+                    StrategyOrderTag.mode, StrategyOrderTag.orderid, StrategyOrderTag.strategy
+                )
+                .filter(StrategyOrderTag.user_id == user_id)
+                .filter(StrategyOrderTag.mode.in_((mode, UNDECIDED)))
+                .filter(StrategyOrderTag.orderid.in_(wanted[start : start + _TAG_LOOKUP_CHUNK]))
+            )
+            for tag_mode, orderid, strategy in rows:
+                found[tag_mode][orderid] = strategy
+    return {**found[UNDECIDED], **found[mode]}
+
+
 def list_strategies(mode: BookMode, user_id: str | None = None) -> list[str]:
     try:
         query = db_session.query(StrategyPosition.strategy).filter_by(mode=mode).distinct()

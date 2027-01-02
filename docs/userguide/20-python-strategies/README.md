@@ -72,6 +72,24 @@ Install dependencies in the environment used by OpenAlgo; the host does not crea
 
 On a server restart, the host restores schedules and reconciles saved running strategies. That is process recovery, not proof that your script can reconstruct its position safely. Reconcile broker orders and positions before letting a restarted script send new entries.
 
+## P&L, Legs and Orders
+
+The strategy list shows today's P&L under each strategy that has traded. **View live P&L** opens `/python/<strategyId>/live`, with the strategy's realized and unrealized P&L, its legs, and its orders and trades of the day. The page cannot place or cancel an order.
+
+OpenAlgo tells strategies apart by the `strategy` value on their orders, so a script must send its own name, which the host passes in `STRATEGY_NAME`:
+
+```python
+STRATEGY = os.getenv("STRATEGY_NAME", "My Strategy")
+client.placeorder(strategy=STRATEGY, symbol="SBIN", ...)
+```
+
+- Give every strategy a different name. Two with the same name share their figures, and the page says so for another Python strategy or one on the Strategies page. It cannot tell when an outside program, such as a TradingView alert, sends the same name.
+- **Stop order** shows a stop resting at the broker. A stop the script watches itself, one placed by hand, or a GTT, is not shown.
+- Live and Sandbox are kept apart. A close from the Positions page ends the legs but is not listed among the strategy's own trades. The figures, orders and trades are those of the mode OpenAlgo is in now. A record from before OpenAlgo kept them apart counts in both, and the page says so, until you say on the Positions page which one it was.
+- Positions and prices are the ones the Positions page shows. In Sandbox that page also settles expired contracts, and keeps the last known price when no newer one is available, so this page does too.
+- **not in account** means the strategy's record is still open but the account OpenAlgo is showing now does not list it as a position. It was closed by hand, or it is a delivery holding from an earlier day, which is on the Holdings page. It is left out of the P&L. A record left open on an expired contract is not shown.
+- The page warns when the strategies' records on a contract add up to more than the broker holds. A closing trade was missed, so check the trade book.
+
 ## Rehearse Before Live Trading
 
 1. Enable **Analyze** and verify the header badge before starting the script.
