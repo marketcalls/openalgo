@@ -13,6 +13,19 @@
   "GET api_v1.instruments_instruments": {
     "exchange": "NSE"
   },
+  "POST api_v1.place_order_protected_order": {
+    "request_id": "evals-protected-order",
+    "operation": "reconcile",
+    "strategy": "evals",
+    "exchange": "CRYPTO",
+    "symbol": "XAUUSDFUT",
+    "action": "BUY",
+    "product": "NRML",
+    "pricetype": "MARKET",
+    "quantity": 0.01,
+    "stop_loss": 90,
+    "take_profit": 110
+  },
   "POST api_v1.place_gtt_order_place_gtt_order": {
     "strategy": "evals",
     "trigger_type": "SINGLE",

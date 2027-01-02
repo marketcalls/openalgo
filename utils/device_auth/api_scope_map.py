@@ -116,9 +116,11 @@ RESTX_OWN_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {(f"{_P}/swagger.json", "GET"), (_P, "GET")}
 )
 
-#: Refused whatever the token holds: the 17 endpoints and restx's own routes.
+#: Refused whatever the token holds: the 18 endpoints and restx's own routes.
 NOT_FOR_DEVICES: frozenset[tuple[str, str]] = frozenset(
     {
+        # Native CoinDCX position protection requires the account API key.
+        (f"{_P}/placeorder/protected", "POST"),
         # Switches every surface between Sandbox and Live at once (M-3).
         (f"{_P}/analyzer/toggle", "POST"),
         # Bot administration.
