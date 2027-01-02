@@ -2,7 +2,7 @@
 
 Plan task 27. Each changed page is read with ``encoding="utf-8"`` and checked
 for the facts that must not drift from the code: the discovery path and the
-endpoint paths, the 77 /api/v1 pairs and the five counts of the scope map, the
+endpoint paths, the 84 /api/v1 pairs and the five counts of the scope map, the
 close codes, the admin page that holds the switches (and that no .env key does
 any more), the 10-minute password check and the 90-day Trading period. Every link in docs/INDEX.md and on the changed pages
 resolves, anchors included.
@@ -92,8 +92,8 @@ def test_the_api_page_names_discovery_and_every_device_endpoint():
 def test_the_api_page_states_the_scope_map_totals():
     counts = _scope_counts()
     total = sum(counts.values())
-    assert total == 77
-    assert counts == {"write": 17, "account": 17, "market": 25, "any": 1, "not_for_devices": 17}
+    assert total == 84
+    assert counts == {"write": 17, "account": 17, "market": 25, "any": 1, "not_for_devices": 24}
     text = _flat(_read(API))
     assert f"**{total} method/path pairs**" in text
     assert (

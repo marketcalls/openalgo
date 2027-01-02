@@ -951,7 +951,7 @@ Consequences, all intended:
 ### Scope map
 
 `utils/device_auth/api_scope_map.py` maps every registered `/api/v1` method and
-path (77 pairs, the inventory in [../api/README.md](../api/README.md)) to a
+path (84 pairs, the inventory in [../api/README.md](../api/README.md)) to a
 scope or to "not for devices". Anything not in the map is refused (deny by
 default). A test walks the app's `url_map` and fails when a registered pair is
 in neither list. flask-restx registers two routes of its own under the
@@ -1039,10 +1039,17 @@ Any granted scope (1): POST `/api/v1/ping`. It answers which broker is
 connected, which every scope reveals anyway (the WebSocket's auth reply names
 the broker), and an app uses it to test the connection.
 
-Not for devices (17), refused whatever the token holds:
+Not for devices (24), refused whatever the token holds:
 
 | Method | Path | Why |
 |---|---|---|
+| POST | `/api/v1/historify/watchlist/add` | Installation-wide Historify administration |
+| POST | `/api/v1/historify/watchlist/bulk` | Installation-wide Historify administration |
+| POST | `/api/v1/historify/watchlist/list` | Installation-wide Historify administration |
+| POST | `/api/v1/historify/watchlist/remove` | Installation-wide Historify administration |
+| POST | `/api/v1/historify/download` | Installation-wide Historify administration |
+| POST | `/api/v1/historify/jobs/status` | Installation-wide Historify administration |
+| POST | `/api/v1/historify/schedules/create` | Installation-wide Historify administration |
 | POST | `/api/v1/analyzer/toggle` | Switches every surface at once (Flow, `/python`, TradingView webhooks) between Sandbox and Live; broader than "this device may trade" (M-3) |
 | GET, POST | `/api/v1/telegram/config` | Bot administration |
 | POST | `/api/v1/telegram/start` | Bot administration |
@@ -1059,7 +1066,7 @@ Not for devices (17), refused whatever the token holds:
 | GET | `/api/v1/chart` | Saved TradingView chart preferences behind the API key. Chart sync did not map it: devices read the chart setup from `/chart-sync/api/state` |
 | POST | `/api/v1/chart` | As above; `write:charts` stays reserved |
 
-17 + 17 + 25 + 1 + 17 = 77, plus restx's own two routes.
+17 + 17 + 25 + 1 + 24 = 84, plus restx's own two routes.
 
 ## Token auth outside `/api/v1`
 

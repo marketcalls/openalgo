@@ -171,11 +171,14 @@ GROUPS: tuple[Group, ...] = (
     Group(
         key="tools",
         label="Tools and alerts",
-        description=("Portfolio, SIP and sector analysis, the strategy module and alert messages."),
+        description=(
+            "Portfolio, SIP and sector analysis, Historify, the strategy module and alert messages."
+        ),
         endpoints=(
             Endpoint("PORTFOLIO", "Portfolio analysis", ("portfolio",)),
             Endpoint("SIP", "SIP backtest", ("sip",)),
             Endpoint("SECTORROTATION", "Sector rotation", ("sectorrotation",)),
+            Endpoint("HISTORIFY", "Historify", ("historify",)),
             Endpoint("STRATEGY", "Strategy module", ("strategy",)),
             Endpoint("TELEGRAM", "Telegram", ("telegram",)),
             Endpoint("WHATSAPP", "WhatsApp", ("whatsapp",)),
