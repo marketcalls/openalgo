@@ -32,14 +32,30 @@ Feature: Strategy module and risk management
     Then a single conditional update claims it
     And only one set of entry orders reaches the broker
 
-  # Source: test/test_strategy_module_engine.py:143
+  # Source: test/test_strategy_module_engine.py:152
   Scenario: Every batch leg resolves before anything is claimed
     Given one configured leg cannot resolve to a listed contract
     When the batch strategy starts
     Then no run row, strategy claim or broker order is created
     And the failure names the leg and reason
 
-  # Source: test/test_strategy_module_qa_segments.py:717
+  # Source: test/test_strategy_module_api.py:1044, test/test_strategy_module_engine.py:171
+  Scenario: An over-freeze batch entry is stopped before the broker
+    Given a derivative leg's exact resolved quantity is above its underlying's freeze quantity
+    When its configuration is validated or an older saved strategy starts
+    Then validation stops it at floor(freeze quantity / largest family lot size)
+    And start refuses before a run row, strategy claim or broker order
+    And the refusal names the exact quantity, freeze and largest whole-lot count
+
+  # Source: test/test_strategy_module_api.py:1152, test/test_strategy_module_api.py:1178, test/test_strategy_module_api.py:1187
+  Scenario: An unrelated edit does not rescue an over-freeze legacy strategy
+    Given a strategy saved before a freeze tightening is already over that cap
+    When an unrelated field is edited without changing its legs or underlying
+    Then the edit is allowed so the configuration remains operable
+    And changing the legs, underlying or underlying exchange reapplies the cap
+    And start still refuses the oversized order
+
+  # Source: test/test_strategy_module_qa_segments.py:727
   Scenario: Every leg is sent a product its venue accepts
     Given one strategy product applies to cash and derivative legs
     When an order is built
@@ -54,7 +70,7 @@ Feature: Strategy module and risk management
     Then subsequent live exits still reach the broker
     And a sandbox run still uses the sandbox book and execution pipe
 
-  # Source: services/strategy_module/engine.py:611, test/test_strategy_module_engine.py:318, test/test_strategy_module_scheduler.py:732
+  # Source: services/strategy_module/engine.py:699, test/test_strategy_module_engine.py:394, test/test_strategy_module_scheduler.py:732
   Scenario: Durable intent and acknowledgement surround every broker call
     Given the engine is about to place an entry or exit
     When it dispatches the order
@@ -78,7 +94,7 @@ Feature: Strategy module and risk management
     Then only the superseded position_ref is reduced
     And the replacement remains open and evaluated for risk
 
-  # Source: test/test_strategy_module_engine.py:717
+  # Source: test/test_strategy_module_engine.py:793
   Scenario: One exact owner cannot be sent two covering exits
     Given an open position owner
     When two risk rules fire before the first exit returns
@@ -169,7 +185,7 @@ Feature: Strategy module and risk management
     Then a weekday square-off is installed at that time
     And no start job is installed
 
-  # Source: test/test_strategy_module_qa_segments.py:1914, test/test_strategy_module_webhook_e2e.py:233
+  # Source: test/test_strategy_module_qa_segments.py:1930, test/test_strategy_module_webhook_e2e.py:234
   Scenario: A signal must name a listed contract and never doubles a held side
     Given a derivatives signal leg names only a base symbol or repeats its held side
     When its entry alert arrives
@@ -241,7 +257,7 @@ Feature: Strategy module and risk management
     Then real zero remains zero
     And every unusable quantity, price and P&L value renders unavailable
 
-  # Source: frontend/src/pages/strategy/Detail.test.tsx:1088, frontend/src/pages/strategy/strategy_module.test.ts:133
+  # Source: frontend/src/pages/strategy/Detail.test.tsx:1088, frontend/src/pages/strategy/strategy_module.test.ts:138
   Scenario: Broker order and trade truth keeps local reconciliation context
     Given broker rows and recorded strategy orders can match, differ or be ambiguous
     When the page reconciles them by broker order id
@@ -249,7 +265,7 @@ Feature: Strategy module and risk management
     And multiple trade fills aggregate quantity and weighted price before comparison
     And local-only, ambiguous, mismatch and rejection context remain visible
 
-  # Source: frontend/src/pages/strategy/Detail.test.tsx:790, frontend/src/pages/strategy/Detail.test.tsx:878, frontend/src/pages/strategy/strategy_module.test.ts:412, test/test_strategy_module_views.py:441
+  # Source: frontend/src/pages/strategy/Detail.test.tsx:790, frontend/src/pages/strategy/Detail.test.tsx:878, frontend/src/pages/strategy/strategy_module.test.ts:417, test/test_strategy_module_views.py:441
   Scenario: Position fallback preserves exposure without inventing valuation
     Given local audit has explicit positive fills in working or terminal statuses
     When the broker positionbook is unavailable

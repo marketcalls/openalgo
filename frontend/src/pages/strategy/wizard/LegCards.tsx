@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import {
   ATM_OFFSETS,
+  type BatchLotLimit,
   batchQuantityLabelFor,
   defaultQtyMode,
   derivativeExchangeFor,
@@ -179,6 +180,8 @@ interface LegCardProps {
   tab: UniverseTab
   index: number
   expiry: LegExpiryState
+  /** The freeze-aware lot ceiling for the strategy's underlying. */
+  lotLimit: BatchLotLimit
   onChange: (next: Leg) => void
   onRemove: () => void
   onOpenStrikePicker: () => void
@@ -190,6 +193,7 @@ export function LegCard({
   tab,
   index,
   expiry,
+  lotLimit,
   onChange,
   onRemove,
   onOpenStrikePicker,
@@ -197,6 +201,10 @@ export function LegCard({
 }: LegCardProps) {
   const segments = TAB_SEGMENTS[tab]
   const expiries = expiriesFor(tab, leg.segment)
+  // Shares on cash, lots on a derivative - and on a derivative the ceiling is
+  // the freeze-aware one the strategy's underlying resolves to, not the flat
+  // fallback, so the box stops where the server will.
+  const quantityCap = maxBatchQuantityFor(leg.segment, lotLimit.max)
 
   const update = <K extends keyof Leg>(key: K, value: Leg[K]) => {
     onChange({ ...leg, [key]: value })
@@ -272,20 +280,28 @@ export function LegCard({
           <Input
             type="number"
             min={1}
-            max={maxBatchQuantityFor(leg.segment)}
+            max={quantityCap}
             value={leg.lots ?? 1}
             onChange={(event) =>
               update(
                 'lots',
-                Math.min(
-                  maxBatchQuantityFor(leg.segment),
-                  Math.max(1, Number.parseInt(event.target.value || '1', 10))
-                )
+                Math.min(quantityCap, Math.max(1, Number.parseInt(event.target.value || '1', 10)))
               )
             }
             className={cn('font-mono', FIELD_TOUCH)}
           />
-          {leg.segment === 'cash' && <p className={HINT}>Shares, sent as-is.</p>}
+          {leg.segment === 'cash' ? (
+            <p className={HINT}>Shares, sent as-is.</p>
+          ) : (
+            // The cap is a real exchange limit, not a formality: say where it
+            // comes from so a low number reads as information, not a bug.
+            <p className={HINT}>
+              Up to {quantityCap.toLocaleString('en-IN')} lots
+              {lotLimit.freezeQty != null && lotLimit.lotSize != null
+                ? ` — freeze limit ${lotLimit.freezeQty.toLocaleString('en-IN')} ÷ largest lot size ${lotLimit.lotSize}`
+                : ''}
+            </p>
+          )}
         </Field>
 
         <Field label="Position">

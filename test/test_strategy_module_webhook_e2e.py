@@ -110,6 +110,7 @@ def broker():
                 quantity=75,
                 lots=1,
                 option_type="CE",
+                underlying="NIFTY",
                 strike=24000.0,
                 expiry="28-MAY-26",
                 underlying_ltp=24010.0,

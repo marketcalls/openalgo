@@ -350,6 +350,16 @@ migrations and brings the freeze limits and the holidays up to date.
 - **Upgrade from 2.0.4.4:** there is nothing to set. Orders of the last 30 days
   have their strategy at once.
 
+### Strategy Builder exchange freeze quantities
+
+- New and changed batch futures and options legs are capped at the exchange's
+  single-order freeze quantity. The wizard and API state the largest whole lot
+  count the underlying accepts.
+- An existing strategy already above the limit can still be renamed or edited
+  while its legs and underlying are unchanged, but it does not start: the
+  refusal names each contract over the exchange limit and its largest accepted
+  count, before any order is sent.
+
 ### The charting page is now Charts, at `/charts`
 
 - **Charts replaces Trading** as the page's name in the side rail, the top bar,

@@ -1,17 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useUnderlyingSearch } from '@/api/strategy_module'
 import { Input } from '@/components/ui/input'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/utils'
-
-/** A value that settles before it is used, so typing does not fan out a request per keystroke. */
-function useDebouncedValue<T>(value: T, delayMs: number): T {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const handle = setTimeout(() => setSettled(value), delayMs)
-    return () => clearTimeout(handle)
-  }, [value, delayMs])
-  return settled
-}
 
 /**
  * Search for an underlying instead of choosing from a seeded handful.

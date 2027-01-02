@@ -226,6 +226,61 @@ def _expiry_forms(text: str) -> tuple[str, str] | None:
     return text.strip().upper(), parsed.strftime("%d%b%y").upper()
 
 
+def _lot_sizes_for_underlying(
+    root: str,
+    venue: str,
+    *,
+    exact_limit: int | None = None,
+    fallback_limit: int | None = None,
+) -> list[int]:
+    """Positive lot sizes belonging to one underlying, in master-contract order.
+
+    ``name`` is the underlying root on most brokers. The symbol-prefix fallback
+    exists for brokers that put a description there instead, and the
+    digit check keeps GOLD from borrowing GOLDM's size. Returning the whole
+    set lets callers choose between the first row (the exact-contract legacy
+    answer) and the conservative family maximum without encoding two different
+    ideas of which rows belong to the underlying.
+    """
+    try:
+        from database.symbol import SymToken, db_session
+
+        exact_query = db_session.query(SymToken.lotsize).filter(
+            SymToken.name == root,
+            SymToken.exchange == venue,
+            SymToken.lotsize.isnot(None),
+            SymToken.lotsize > 0,
+        )
+        if exact_limit is not None:
+            exact_query = exact_query.limit(exact_limit)
+        exact_rows = exact_query.all()
+        exact_sizes = [int(row[0]) for row in exact_rows if row[0]]
+        if exact_sizes:
+            return exact_sizes
+
+        query = db_session.query(SymToken.symbol, SymToken.lotsize).filter(
+            SymToken.symbol.like(f"{root}%"),
+            SymToken.exchange == venue,
+            SymToken.lotsize.isnot(None),
+            SymToken.lotsize > 0,
+        )
+        if fallback_limit is not None:
+            query = query.limit(fallback_limit)
+
+        sizes: list[int] = []
+        for candidate, lotsize in query.all():
+            tail = str(candidate)[len(root) :]
+            # Either the row is this contract exactly, which is what a signal
+            # leg names, or the root is followed by the expiry day. "GOLDM..."
+            # is neither, so GOLD cannot borrow GOLDM's lot size.
+            if (tail == "" or tail[:1].isdigit()) and lotsize:
+                sizes.append(int(lotsize))
+        return sizes
+    except Exception:
+        logger.exception("Could not read a lot size for %s on %s", root, venue)
+        return []
+
+
 def lot_size_for(symbol: str, exchange: str) -> int | None:
     """The contract lot size for an underlying on an exchange, or None.
 
@@ -251,52 +306,28 @@ def lot_size_for(symbol: str, exchange: str) -> int | None:
     if venue not in DERIVATIVE_EXCHANGES:
         return None
 
-    root = str(symbol).upper()
-    try:
-        from database.symbol import SymToken, db_session
+    sizes = _lot_sizes_for_underlying(str(symbol).upper(), venue, exact_limit=1, fallback_limit=200)
+    return sizes[0] if sizes else None
 
-        record = (
-            db_session.query(SymToken.lotsize)
-            .filter(
-                SymToken.name == root,
-                SymToken.exchange == venue,
-                SymToken.lotsize.isnot(None),
-                SymToken.lotsize > 0,
-            )
-            .first()
-        )
-        if record and record[0]:
-            return int(record[0])
 
-        # Fall back to the normalised symbol, which reads the same on every
-        # broker. A LIKE prefix is not an anchor: GOLD% matches GOLDM and
-        # GOLDPETAL, so a base with no contract of its own used to be handed a
-        # neighbour's lot size, and the user's lot count was then multiplied by
-        # it. Every OpenAlgo derivative symbol is the base followed
-        # immediately by the expiry day, so the character after the root must
-        # be a digit for the row to belong to this base.
-        # find_near_month_futures anchors the same lookup for the same reason.
-        rows = (
-            db_session.query(SymToken.symbol, SymToken.lotsize)
-            .filter(
-                SymToken.symbol.like(f"{root}%"),
-                SymToken.exchange == venue,
-                SymToken.lotsize.isnot(None),
-                SymToken.lotsize > 0,
-            )
-            .limit(200)
-            .all()
-        )
-        for candidate, lotsize in rows:
-            tail = str(candidate)[len(root) :]
-            # Either the row is this contract exactly, which is what a signal
-            # leg names, or the root is followed by the expiry day. "GOLDM..."
-            # is neither, so GOLD cannot borrow GOLDM's lot size.
-            if (tail == "" or tail[:1].isdigit()) and lotsize:
-                return int(lotsize)
-    except Exception:
-        logger.exception("Could not read a lot size for %s on %s", root, venue)
-    return None
+def max_lot_size_for(symbol: str, exchange: str) -> int | None:
+    """The largest lot size any contract on this underlying carries, or None.
+
+    Expiries of one underlying can change lot size when the exchange revises
+    the contract. A family-level ceiling computed from whichever row happens
+    to come first can therefore permit the larger expiry to exceed the freeze,
+    so validation uses the conservative maximum. Exact contract resolution
+    still reads the row for the contract it will trade; this is only for a
+    ceiling decided before the expiry is known.
+    """
+    if not symbol or not exchange:
+        return None
+    venue = str(exchange).upper()
+    if venue not in DERIVATIVE_EXCHANGES:
+        return None
+
+    sizes = _lot_sizes_for_underlying(str(symbol).upper(), venue)
+    return max(sizes) if sizes else None
 
 
 def contract_exists(symbol: str, exchange: str) -> bool:

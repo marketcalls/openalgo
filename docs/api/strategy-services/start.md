@@ -124,6 +124,17 @@ HTTP 409.
 
 HTTP 400. Nothing was started and no order was placed.
 
+## Sample API Response (Freeze Limit Exceeded)
+
+```json
+{
+  "status": "error",
+  "message": "Leg 1 resolves to 1820 units of NIFTY04SEP2624500CE, above the NIFTY freeze limit of 1800 units for one order. Reduce the leg to 27 lots or fewer before starting it."
+}
+```
+
+HTTP 400. Nothing was claimed and no order was placed.
+
 ## Request Body
 
 | Parameter | Description | Mandatory/Optional | Default Value |
@@ -157,7 +168,7 @@ Each object in `legs`:
 | Code | Cause |
 |---|---|
 | 200 | A run was opened and at least one entry order was accepted |
-| 400 | Schema validation failed, including a missing or invalid `mode`. Also returned when the engine refused the start as badly configured, for example a leg that could not be resolved |
+| 400 | Schema validation failed, including a missing or invalid `mode`. Also returned when the engine refused the start as badly configured, for example a leg that could not be resolved or whose exact quantity exceeds the freeze limit |
 | 403 | `Invalid openalgo apikey` |
 | 404 | `Strategy not found` |
 | 409 | The strategy is already running, or `mode` is `live` on a strategy that has not opted into live trading |
@@ -170,6 +181,7 @@ Each object in `legs`:
 - **The value is matched exactly.** `LIVE`, `Sandbox`, `paper` and `real` are all 400s. A near miss is never quietly read as sandbox.
 - **Live is opt-in per strategy.** A strategy is created sandbox-only. Enable live trading on the strategy page at `/strategy` before asking for `mode: "live"`. This endpoint cannot enable it.
 - **Starting is idempotent by conflict, not by silence.** A second start against a running strategy answers 409, so two triggers firing at the same instant cannot both place a full set of entries.
+- **A derivative entry is checked against the freeze limit after exact contract resolution and before the strategy is claimed.** This also covers a strategy saved before the freeze existed or tightened. The refusal uses the exact resolved quantity and names the largest whole-lot count that fits; cash legs count shares and are outside the F&O freeze table.
 - A start through this API records `trigger_source: "manual"` on the run.
 - A run whose entry orders were **all** rejected is closed immediately and the call answers 400: a running strategy holding nothing would be worse than none. The message carries the venue's own words, so `Every entry order was rejected: MIS orders cannot be placed after square-off time (15:15 IST). Trading resumes at 09:00 AM IST.` rather than the bare sentence. When the legs were refused for different reasons each is listed against the leg it belongs to.
 - Partial success is a 200. Check `legs[].ok` rather than assuming every leg is in the market.
