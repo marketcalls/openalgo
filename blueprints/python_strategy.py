@@ -2024,30 +2024,32 @@ def schedule_strategy(strategy_id, start_time, stop_time=None, days=None):
     start_job_id = f"start_{strategy_id}"
     stop_job_id = f"stop_{strategy_id}"
 
-    # Remove existing jobs if any
-    if SCHEDULER.get_job(start_job_id):
-        SCHEDULER.remove_job(start_job_id)
-    if SCHEDULER.get_job(stop_job_id):
-        SCHEDULER.remove_job(stop_job_id)
-
-    # Schedule start with holiday check wrapper (time is already in IST from frontend)
+    # Construct both triggers before changing any existing jobs. Invalid
+    # input must not remove the current safety stop or install a partial schedule.
     hour, minute = map(int, start_time.split(":"))
-    SCHEDULER.add_job(
-        func=functools.partial(_run_scheduled_start, strategy_id),
-        trigger=CronTrigger(hour=hour, minute=minute, day_of_week=",".join(days), timezone=IST),
-        id=start_job_id,
-        replace_existing=True,
-    )
-
-    # Schedule stop if provided (always runs for safety)
+    start_trigger = CronTrigger(hour=hour, minute=minute, day_of_week=",".join(days), timezone=IST)
+    stop_trigger = None
     if stop_time:
         hour, minute = map(int, stop_time.split(":"))
+        stop_trigger = CronTrigger(hour=hour, minute=minute, day_of_week=",".join(days), timezone=IST)
+
+    # Install the safety stop before replacing the start. APScheduler can
+    # replace an existing job directly, so no pre-emptive removals are needed.
+    if stop_trigger is not None:
         SCHEDULER.add_job(
             func=functools.partial(_run_scheduled_stop, strategy_id),
-            trigger=CronTrigger(hour=hour, minute=minute, day_of_week=",".join(days), timezone=IST),
+            trigger=stop_trigger,
             id=stop_job_id,
             replace_existing=True,
         )
+    SCHEDULER.add_job(
+        func=functools.partial(_run_scheduled_start, strategy_id),
+        trigger=start_trigger,
+        id=start_job_id,
+        replace_existing=True,
+    )
+    if stop_trigger is None and SCHEDULER.get_job(stop_job_id):
+        SCHEDULER.remove_job(stop_job_id)
 
     # Update config
     updated = _update_config(

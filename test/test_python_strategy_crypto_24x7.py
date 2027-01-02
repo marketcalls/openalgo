@@ -235,3 +235,54 @@ def test_upload_without_a_stop_time(ps, monkeypatch, tmp_path, exchange, stored_
     (strategy_id,) = ps.STRATEGY_CONFIGS
     assert ps.STRATEGY_CONFIGS[strategy_id]["schedule_stop"] == stored_stop
     assert (f"stop_{strategy_id}" in scheduler.jobs) is has_stop_job
+
+
+@pytest.mark.parametrize(
+    ("start_time", "stop_time"),
+    [
+        ("25:00", "15:30"),
+        ("09:15", "25:00"),
+        ("invalid", "15:30"),
+        ("09:15", "invalid"),
+    ],
+)
+def test_invalid_schedule_preserves_existing_jobs(
+    offline, ps, monkeypatch, start_time, stop_time
+):
+    scheduler = FakeScheduler()
+    monkeypatch.setattr(ps, "SCHEDULER", scheduler)
+    monkeypatch.setattr(ps, "save_configs", lambda: None)
+    ps.STRATEGY_CONFIGS["c"] = {"exchange": "CRYPTO", "user_id": "u"}
+
+    ps.schedule_strategy("c", "09:00", "15:00")
+    previous_jobs = scheduler.jobs.copy()
+    previous_config = ps.STRATEGY_CONFIGS["c"].copy()
+
+    with pytest.raises(ValueError):
+        ps.schedule_strategy("c", start_time, stop_time)
+
+    assert scheduler.jobs == previous_jobs
+    assert ps.STRATEGY_CONFIGS["c"] == previous_config
+
+
+def test_valid_schedule_replaces_existing_jobs(offline, ps, monkeypatch):
+    scheduler = FakeScheduler()
+    monkeypatch.setattr(ps, "SCHEDULER", scheduler)
+    monkeypatch.setattr(ps, "save_configs", lambda: None)
+    ps.STRATEGY_CONFIGS["c"] = {"exchange": "CRYPTO", "user_id": "u"}
+
+    ps.schedule_strategy("c", "09:00", "15:00")
+    previous_jobs = scheduler.jobs.copy()
+
+    ps.schedule_strategy("c", "10:00", "16:00")
+
+    assert scheduler.jobs["start_c"] is not previous_jobs["start_c"]
+    assert scheduler.jobs["stop_c"] is not previous_jobs["stop_c"]
+    assert ps.STRATEGY_CONFIGS["c"]["schedule_start"] == "10:00"
+    assert ps.STRATEGY_CONFIGS["c"]["schedule_stop"] == "16:00"
+
+    ps.schedule_strategy("c", "10:00", None)
+
+    assert "start_c" in scheduler.jobs
+    assert "stop_c" not in scheduler.jobs
+    assert ps.STRATEGY_CONFIGS["c"]["schedule_stop"] is None
