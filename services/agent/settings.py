@@ -956,6 +956,7 @@ def set_risk_limits(**limits: Any) -> dict[str, Any]:
 # raising. The two sets of literals must be kept in step.
 # ---------------------------------------------------------------------------
 
+WEBSEARCH_AUTOMATIO = "automatio"
 WEBSEARCH_DUCKDUCKGO = "duckduckgo"
 WEBSEARCH_EXA = "exa"
 WEBSEARCH_FIRECRAWL = "firecrawl"
@@ -1071,6 +1072,14 @@ class WebSearchProviderSpec:
 
 #: By name, which is the order the settings page lists them in.
 WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
+    WebSearchProviderSpec(
+        id=WEBSEARCH_AUTOMATIO,
+        label="Automatio",
+        needs_key=True,
+        result_kind="links",
+        tool="web_search",
+        description="Returns links and snippets from a web search API.",
+    ),
     WebSearchProviderSpec(
         id=WEBSEARCH_DUCKDUCKGO,
         label="DuckDuckGo",

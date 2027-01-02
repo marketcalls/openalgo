@@ -385,6 +385,7 @@ export interface AgentSettingsResponse {
 
 /** The providers `ag_setting.websearch_provider` accepts. */
 export type WebSearchProviderId =
+  | 'automatio'
   | 'duckduckgo'
   | 'exa'
   | 'firecrawl'

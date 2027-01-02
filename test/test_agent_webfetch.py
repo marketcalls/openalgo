@@ -171,6 +171,38 @@ def test_firecrawl_search_reads_the_v2_shape(monkeypatch):
     assert sent["headers"]["Authorization"] == "Bearer fc-test"
 
 
+def test_automatio_search_reads_its_shape_and_trims_the_page(monkeypatch):
+    rows = [
+        {"url": SCREENER, "title": "Reliance", "description": "Financials", "content": ""},
+        {"url": "https://example.com/", "title": "Second", "description": "", "content": ""},
+    ]
+    sent = {}
+
+    def post(url, **kwargs):
+        sent.update(url=url, **kwargs)
+        return _Response({"success": True, "data": {"total_results": 2, "results": rows}})
+
+    monkeypatch.setattr(websearch, "_post", post)
+    monkeypatch.setattr(websearch, "_mark_key_used", lambda name: None)
+
+    outcome = websearch._automatio_search("reliance screener", 1, "au-test")
+
+    assert outcome.ok and outcome.results == (
+        {"title": "Reliance", "url": SCREENER, "snippet": "Financials"},
+    )
+    assert sent["url"] == websearch.AUTOMATIO_SEARCH_URL
+    assert sent["headers"]["Authorization"] == "Bearer au-test"
+    assert sent["json"] == {"query": "reliance screener"}
+
+
+def test_automatio_reports_an_answer_without_results_as_a_failure(monkeypatch):
+    monkeypatch.setattr(websearch, "_post", lambda url, **kwargs: _Response({"success": False}))
+
+    outcome = websearch._automatio_search("reliance screener", 3, "au-test")
+
+    assert not outcome.ok and outcome.error == "Automatio returned an invalid response."
+
+
 def test_tinyfish_search_is_a_get_with_the_key_header(monkeypatch):
     body = {"results": [{"url": SCREENER, "title": "Reliance", "snippet": "Financials"}]}
     sent = {}

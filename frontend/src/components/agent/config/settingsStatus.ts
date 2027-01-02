@@ -312,6 +312,7 @@ const LINK_ORDER: readonly WebSearchProviderId[] = [
   'firecrawl',
   'tinyfish',
   'serpapi',
+  'automatio',
 ]
 
 /** The research providers, in the order the agent turns to them. */

@@ -1,7 +1,7 @@
 """Web search and page fetch for the agent.
 
-Links come from DuckDuckGo, Exa, Firecrawl, SerpApi, Tavily or TinyFish, cited answers
-from Exa or Perplexity, and the text of one page from Exa, Firecrawl or TinyFish.
+Links come from Automatio, DuckDuckGo, Exa, Firecrawl, SerpApi, Tavily or TinyFish, cited
+answers from Exa or Perplexity, and the text of one page from Exa, Firecrawl or TinyFish.
 
 Three tools, not one
 --------------------
@@ -126,6 +126,7 @@ __all__ = [
     "DECISION_CONSTRAINED",
     "DECISION_FALLBACK",
     "DECISION_VERBATIM",
+    "PROVIDER_AUTOMATIO",
     "PROVIDER_DUCKDUCKGO",
     "PROVIDER_EXA",
     "PROVIDER_FIRECRAWL",
@@ -147,6 +148,7 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 PROVIDER_DUCKDUCKGO = "duckduckgo"
+PROVIDER_AUTOMATIO = "automatio"
 PROVIDER_EXA = "exa"
 PROVIDER_FIRECRAWL = "firecrawl"
 PROVIDER_PERPLEXITY = "perplexity"
@@ -160,6 +162,7 @@ DIRECT_LABEL = "Reading it from this server"
 #: Providers that answer ``web_search`` with a list of links.
 LINK_PROVIDERS: frozenset[str] = frozenset(
     {
+        PROVIDER_AUTOMATIO,
         PROVIDER_DUCKDUCKGO,
         PROVIDER_EXA,
         PROVIDER_FIRECRAWL,
@@ -178,6 +181,7 @@ KEYED_LINK_PROVIDERS: tuple[str, ...] = (
     PROVIDER_FIRECRAWL,
     PROVIDER_TINYFISH,
     PROVIDER_SERPAPI,
+    PROVIDER_AUTOMATIO,
 )
 
 #: Providers that answer ``web_fetch`` with the text of a page, in the order one
@@ -193,6 +197,7 @@ RESEARCH_PROVIDERS: tuple[str, ...] = (PROVIDER_PERPLEXITY, PROVIDER_EXA)
 #: Tinyfish, which is not its name.
 PROVIDER_LABELS: Mapping[str, str] = MappingProxyType(
     {
+        PROVIDER_AUTOMATIO: "Automatio",
         PROVIDER_DUCKDUCKGO: "DuckDuckGo",
         PROVIDER_EXA: "Exa",
         PROVIDER_FIRECRAWL: "Firecrawl",
@@ -236,6 +241,7 @@ DEFAULT_PERPLEXITY_MODEL = "openai/gpt-5.6-luna"
 DEFAULT_MAX_CALLS_PER_TURN = 10
 DEFAULT_DAILY_CAP = 200
 
+AUTOMATIO_SEARCH_URL = "https://automatio.ai/api/v1/tools/web_search"
 EXA_SEARCH_URL = "https://api.exa.ai/search"
 EXA_CONTENTS_URL = "https://api.exa.ai/contents"
 EXA_ANSWER_URL = "https://api.exa.ai/answer"
@@ -2062,10 +2068,63 @@ def _serpapi_search(query: str, max_results: int, api_key: str) -> ProviderOutco
     return ProviderOutcome(ok=True, provider=PROVIDER_SERPAPI, results=tuple(results))
 
 
+# ---------------------------------------------------------------------------
+# Automatio
+# ---------------------------------------------------------------------------
+
+
+def _automatio_search(query: str, max_results: int, api_key: str) -> ProviderOutcome:
+    """Search Automatio.
+
+    Args:
+        query: The already-constructed outgoing query.
+        max_results: How many results to keep. The API returns up to ten and has
+            no limit parameter, so this trims what comes back.
+        api_key: The decrypted Automatio key. Never logged and never returned.
+
+    Returns:
+        A :class:`ProviderOutcome`.
+    """
+    started = time.monotonic()
+    payload, failure = _provider_json(
+        PROVIDER_AUTOMATIO,
+        "Web search",
+        lambda: _post(
+            AUTOMATIO_SEARCH_URL,
+            json={"query": query},
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=SEARCH_TIMEOUT_SECONDS,
+        ),
+        SEARCH_TIMEOUT_SECONDS,
+    )
+    if failure is not None:
+        return failure
+
+    data = payload.get("data") if isinstance(payload, dict) else None
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return ProviderOutcome(
+            ok=False, provider=PROVIDER_AUTOMATIO, error="Automatio returned an invalid response."
+        )
+    results = _link_rows(rows, max_results, ("description",))
+
+    _mark_key_used(PROVIDER_AUTOMATIO)
+    logger.info(
+        "Automatio answered with %d result(s) in %d ms",
+        len(results),
+        int((time.monotonic() - started) * 1000),
+    )
+    return ProviderOutcome(ok=True, provider=PROVIDER_AUTOMATIO, results=tuple(results))
+
+
 #: Link search by provider, so the toolkit and the settings probe dispatch from
 #: one table instead of a chain of ``if`` branches that grows with each provider.
 _LINK_SEARCH = MappingProxyType(
     {
+        PROVIDER_AUTOMATIO: _automatio_search,
         PROVIDER_EXA: _exa_search,
         PROVIDER_FIRECRAWL: _firecrawl_search,
         PROVIDER_SERPAPI: _serpapi_search,

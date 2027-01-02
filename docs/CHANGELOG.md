@@ -19,6 +19,17 @@ each fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Automatio for the agent's web search
+
+- **Automatio is a web search provider** in Agent settings, Web search. It finds
+  pages. It does not read a page or answer a question.
+- **When several providers have a key**, Automatio is asked last, unless you
+  choose it as the search provider.
+- **Upgrade from 3.0.0.0:** there is nothing to set. Your provider and keys stay
+  as they are, and Automatio is not used until you store an Automatio key.
+
+## [Unreleased]
+
 ### Angel trade book
 
 - **The trade book shows the quantity of an Angel fill again.** It showed 0 for
