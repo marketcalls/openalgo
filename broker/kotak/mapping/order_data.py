@@ -48,17 +48,20 @@ def map_order_data(order_data):
     # Check if 'data' is None
     # if order_data has key 'data' and its value is None
 
-    if order_data["stat"] == "Not_Ok":
+    if not isinstance(order_data, dict):
         logger.debug("No data available.")
-        order_data = {}  # or set it to an empty list if it's supposed to be a list
-        return order_data
+        return []
 
-    if order_data["data"] is None:
+    if str(order_data.get("stat") or "").strip().lower() != "ok":
+        logger.debug("No data available.")
+        return []
+
+    if order_data.get("data") is None:
         # Handle the case where there is no data
         # For example, you might want to display a message to the user
         # or pass an empty list or dictionary to the template.
         logger.debug("No data available.")
-        order_data = {}  # or set it to an empty list if it's supposed to be a list
+        order_data = []
     else:
         order_data = order_data["data"]
 
