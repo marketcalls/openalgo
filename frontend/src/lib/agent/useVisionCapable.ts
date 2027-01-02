@@ -67,6 +67,10 @@ const PROVIDER_PREFIX: Record<Exclude<ProviderKind, 'engine'>, string> = {
   ollama: 'ollama',
   openai_compatible: 'openai',
   litellm: '',
+  // Command Code serves several families over one endpoint, so there is no
+  // single catalogue prefix: a Claude model's own entry decides, and the
+  // operator's checkbox decides for the rest.
+  command_code: '',
 }
 
 /** Which catalogue entry answers for a configured model. */

@@ -24,6 +24,7 @@ const KIND_TITLES: Record<string, string> = {
   ollama: 'Ollama',
   openai_compatible: 'OpenAI-compatible',
   litellm: 'LiteLLM',
+  command_code: 'Command Code',
 }
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0', 'host.docker.internal'])

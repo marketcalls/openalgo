@@ -116,6 +116,14 @@ const PROVIDER_KIND_SPECS: ProviderKindSpec[] = [
     needsBaseUrl: false,
     modelHint: 'Include the provider prefix, for example groq/llama-3.3-70b-versatile.',
   },
+  {
+    value: 'command_code',
+    label: 'CommandCode GOAT',
+    needsKey: true,
+    needsBaseUrl: false,
+    modelHint:
+      'The model name on its own, for example deepseek/deepseek-v4-flash or claude-sonnet-4-6. One Command Code API key serves every model.',
+  },
 ]
 
 const KIND_BY_VALUE = new Map(PROVIDER_KIND_SPECS.map((spec) => [spec.value as string, spec]))

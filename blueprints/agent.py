@@ -89,6 +89,7 @@ from services.agent import (
     chat_bridge,
     chatgpt_models,
     chatgpt_oauth,
+    command_code_models,
     chatgpt_plan,
     chatgpt_transfer,
     check_backs,
@@ -787,6 +788,17 @@ def catalog_models():
                 "data": rows,
             }
         )
+    if provider.lower() == catalog.COMMAND_CODE_PROVIDER_ID:
+        listing, rows = command_code_models.catalog_rows()
+        return _ok(
+            {
+                "available": catalog.is_available(),
+                "provider": info.as_dict() if info is not None else None,
+                "source": listing.source,
+                "message": listing.message,
+                "data": rows,
+            }
+        )
     models = catalog.list_models(provider, chat_only=chat_only)
     return _ok(
         {
@@ -1136,6 +1148,13 @@ def test_model(model_id: int):
                 "api_key": call_kwargs.get("api_key"),
                 "api_base": call_kwargs.get("api_base"),
             }
+            # A kind whose transport needs more than the endpoint (Command
+            # Code's session header and bearer form) carries it in the same
+            # kwargs the agent turn sends, so the test exercises that path.
+            if call_kwargs.get("extra_headers"):
+                target["extra_headers"] = call_kwargs["extra_headers"]
+            if call_kwargs.get("use_bearer_for_custom_base"):
+                target["use_bearer_for_custom_base"] = True
         stream = litellm.completion(
             messages=[{"role": "user", "content": "ping"}],
             max_tokens=1,
