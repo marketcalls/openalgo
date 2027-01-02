@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Tuple
 
 from database.auth_db import verify_api_key
 from database.symbol import SymToken, db_session
-from database.token_db_enhanced import get_cache
+from database.token_db_enhanced import extract_underlying_from_symbol, get_cache
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -43,8 +43,59 @@ def _instrument_rows(exchange: str | None) -> list:
     return query.all()
 
 
+def filter_instruments(
+    rows: list,
+    underlying: str | None = None,
+    expiry: str | None = None,
+    instrumenttype: str | None = None,
+    strike_min: float | None = None,
+    strike_max: float | None = None,
+) -> list:
+    """``rows`` narrowed by the F&O filters Symbol Search offers (issue #2977).
+
+    ``/api/v1/instruments`` could only be narrowed by exchange, so a caller
+    could not ask the API the question the search page asks: these are the same
+    filters, applied to the same rows. A missing filter matches everything.
+    """
+    wanted_underlying = (underlying or "").strip().upper() or None
+    wanted_expiry = (expiry or "").strip() or None
+    wanted_type = (instrumenttype or "").strip().upper() or None
+    if (
+        wanted_underlying is None
+        and wanted_expiry is None
+        and wanted_type is None
+        and strike_min is None
+        and strike_max is None
+    ):
+        return rows
+
+    kept = []
+    for row in rows:
+        if wanted_expiry and (row.expiry or "") != wanted_expiry:
+            continue
+        if wanted_type and (row.instrumenttype or "").upper() != wanted_type:
+            continue
+        if strike_min is not None and (row.strike is None or row.strike < strike_min):
+            continue
+        if strike_max is not None and (row.strike is None or row.strike > strike_max):
+            continue
+        if wanted_underlying:
+            found = extract_underlying_from_symbol(row.symbol, row.exchange) or ""
+            if found.upper() != wanted_underlying:
+                continue
+        kept.append(row)
+    return kept
+
+
 def get_instruments(
-    exchange: str = None, api_key: str = None, format: str = "json"
+    exchange: str = None,
+    api_key: str = None,
+    format: str = "json",
+    underlying: str = None,
+    expiry: str = None,
+    instrumenttype: str = None,
+    strike_min: float = None,
+    strike_max: float = None,
 ) -> tuple[bool, Any, int, dict[str, str]]:
     """
     Get all instruments/symbols from the database
@@ -53,6 +104,12 @@ def get_instruments(
         exchange: Optional exchange filter (NSE, BSE, NFO, BFO, BCD, CDS, MCX, NSE_INDEX, BSE_INDEX)
         api_key: API key for authentication
         format: Output format ('json' or 'csv')
+        underlying: Optional underlying filter for F&O (e.g. NIFTY) — the same
+            filter Symbol Search offers, so an API caller sees the same rows
+        expiry: Optional expiry filter, as stored (e.g. 27-NOV-26)
+        instrumenttype: Optional instrument type filter (e.g. FUT, CE, PE)
+        strike_min: Optional lowest strike, options only
+        strike_max: Optional highest strike, options only
 
     Returns:
         Tuple of (success, response_data, status_code, headers)
@@ -73,7 +130,14 @@ def get_instruments(
         else:
             logger.info("Fetching all instruments from all exchanges")
 
-        results = _instrument_rows(exchange)
+        results = filter_instruments(
+            _instrument_rows(exchange),
+            underlying=underlying,
+            expiry=expiry,
+            instrumenttype=instrumenttype,
+            strike_min=strike_min,
+            strike_max=strike_max,
+        )
 
         if not results:
             logger.info("No instruments found" + (f" for exchange: {exchange}" if exchange else ""))

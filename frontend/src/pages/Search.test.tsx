@@ -14,6 +14,7 @@ const RESULTS = [
     exchange: 'NSE',
     brexchange: 'NSE',
     token: '2885',
+    expiry: '27-NOV-26',
     lotsize: 1,
     freeze_qty: null,
   },
@@ -24,6 +25,7 @@ const RESULTS = [
     exchange: 'NSE',
     brexchange: 'NSE',
     token: '1594',
+    expiry: null,
     lotsize: 1,
     freeze_qty: null,
   },
@@ -87,5 +89,41 @@ describe('Search results', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(RESULTS.length)
     expect(screen.getAllByRole('checkbox', { name: 'Select RELIANCE' })).toHaveLength(1)
     expect(screen.getAllByRole('checkbox', { name: 'Select INFY' })).toHaveLength(1)
+  })
+})
+
+describe('Search filters', () => {
+  it('carries every filter of the search page through to the request', async () => {
+    // The filters are chosen on /search/token and arrive as query parameters;
+    // a filter that stops here would silently widen the results.
+    matchPhone(false)
+    render(
+      <MemoryRouter
+        initialEntries={[
+          '/search?symbol=&exchange=NFO&underlying=NIFTY,BANKNIFTY&expiry=27-NOV-26,25-DEC-26&instrumenttype=CE,PE&strikes_atm=20',
+        ]}
+      >
+        <Search />
+      </MemoryRouter>
+    )
+    await screen.findAllByRole('checkbox', { name: 'Select RELIANCE' })
+
+    const url = new URL(String(vi.mocked(fetch).mock.calls[0][0]), 'http://localhost')
+    expect(url.pathname).toBe('/search/api/search')
+    expect(url.searchParams.get('exchange')).toBe('NFO')
+    expect(url.searchParams.get('underlying')).toBe('NIFTY,BANKNIFTY')
+    expect(url.searchParams.get('expiry')).toBe('27-NOV-26,25-DEC-26')
+    expect(url.searchParams.get('instrumenttype')).toBe('CE,PE')
+    expect(url.searchParams.get('strikes_atm')).toBe('20')
+  })
+
+  it('shows the expiry of a result, and leaves it empty for cash', async () => {
+    matchPhone(false)
+    await renderResults()
+
+    expect(screen.getByRole('columnheader', { name: /expiry/i })).toBeInTheDocument()
+    expect(screen.getByText('27-NOV-26')).toBeInTheDocument()
+    // Cash rows have no expiry; the column says so rather than showing nothing.
+    expect(screen.getAllByText('--').length).toBeGreaterThan(0)
   })
 })

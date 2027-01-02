@@ -139,3 +139,71 @@ def test_cache_and_database_answers_match(cached):
         cached.query = query
         _, from_db, _, _ = svc.get_instruments(exchange="NFO", api_key="k")
     assert from_cache == from_db
+
+
+# -- the F&O filters Symbol Search offers (issue #2977) ----------------------
+
+
+def test_a_whole_exchange_is_returned_when_no_filter_is_given(cached):
+    ok, body, _, _ = svc.get_instruments(exchange="NFO", api_key="k")
+    assert ok and len(body["data"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("filters", "tokens"),
+    [
+        ({"underlying": "NIFTY"}, ["50001", "50002"]),
+        ({"underlying": "BANKNIFTY"}, []),
+        ({"underlying": "nifty"}, ["50001", "50002"]),
+        ({"instrumenttype": "CE"}, ["50001"]),
+        ({"instrumenttype": "pe"}, ["50002"]),
+        ({"expiry": "27-NOV-26"}, ["50001", "50002"]),
+        ({"expiry": "25-DEC-26"}, []),
+        ({"strike_min": 26000}, ["50001", "50002"]),
+        ({"strike_max": 25999}, []),
+        ({"underlying": "NIFTY", "instrumenttype": "PE", "expiry": "27-NOV-26"}, ["50002"]),
+    ],
+)
+def test_the_search_filters_narrow_the_list(cached, filters, tokens):
+    ok, body, _, _ = svc.get_instruments(exchange="NFO", api_key="k", **filters)
+    assert ok
+    assert [row["token"] for row in body["data"]] == tokens
+
+
+def test_a_filter_matches_nothing_outside_its_exchange(cached):
+    """NSE cash rows have no expiry or strike, so a strike filter excludes them."""
+    ok, body, _, _ = svc.get_instruments(api_key="k", strike_min=0)
+    assert ok
+    assert [row["token"] for row in body["data"]] == ["50001", "50002"]
+
+
+def test_filtered_rows_keep_the_instrument_shape(cached):
+    _, body, _, _ = svc.get_instruments(
+        exchange="NFO", api_key="k", underlying="NIFTY", instrumenttype="CE"
+    )
+    assert body["data"] == expected([ROWS[1]])
+
+
+def test_a_request_without_fno_filters_is_not_a_validation_error():
+    """The filters are optional: an absent one is null, not a 400.
+
+    Otherwise every plain `/api/v1/instruments` call would be refused before
+    the API key is even checked (the route-auth probe caught this).
+    """
+    from restx_api.data_schemas import InstrumentsSchema
+
+    loaded = InstrumentsSchema().load(
+        {
+            "apikey": "wrong",
+            "exchange": "NSE",
+            "underlying": None,
+            "expiry": None,
+            "instrumenttype": None,
+            "strike_min": None,
+            "strike_max": None,
+            "format": "json",
+        }
+    )
+    assert loaded["underlying"] is None
+    assert loaded["expiry"] is None
+    assert loaded["instrumenttype"] is None

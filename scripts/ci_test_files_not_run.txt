@@ -292,6 +292,7 @@ test/test_sandbox_pnl_snapshot_days.py               # unreviewed
 test/test_scalping_futures_contracts.py              # unreviewed
 test/test_scalping_risk_monitor.py                   # unreviewed
 test/test_scheduler_session_cleanup.py               # unreviewed
+test/test_search_strikes_from_atm.py                 # unreviewed
 test/test_sector_rotation.py                         # unreviewed
 test/test_sector_rotation_api.py                     # unreviewed
 test/test_security_audit_redaction.py                # unreviewed

@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/page-loader'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
@@ -29,12 +28,14 @@ interface SearchHistoryEntry {
   symbol: string
   // Comma-joined for backwards compat with older entries that used a single string
   exchange: string
+  // Comma-joined: Underlying and Expiry each take several values
   underlying?: string
   expiry?: string
   // Comma-joined ("FUT", "FUT,CE")
   instrumentType?: string
   strikeMin?: string
   strikeMax?: string
+  strikesAtm?: string
   ts: number
 }
 
@@ -70,6 +71,7 @@ function historyKey(e: SearchHistoryEntry): string {
     e.instrumentType || '',
     e.strikeMin || '',
     e.strikeMax || '',
+    e.strikesAtm || '',
   ].join('|')
 }
 
@@ -82,8 +84,17 @@ function formatHistoryLabel(e: SearchHistoryEntry): string {
   if (e.instrumentType) filters.push(e.instrumentType)
   if (e.expiry) filters.push(e.expiry)
   if (e.strikeMin || e.strikeMax) filters.push(`${e.strikeMin || '*'}-${e.strikeMax || '*'}`)
+  if (e.strikesAtm) filters.push(`ATM±${e.strikesAtm}`)
   if (filters.length) parts.push(`[${filters.join(' ')}]`)
   return parts.join(' · ') || '(empty)'
+}
+
+/** Split a stored comma-joined filter back into its values. */
+function parseCsvList(value: string | undefined): string[] {
+  return (value || '')
+    .split(',')
+    .map((v) => v.trim())
+    .filter(Boolean)
 }
 
 // EXCHANGES and FNO_EXCHANGES are now dynamic — provided by useSupportedExchanges() hook
@@ -121,6 +132,122 @@ function TipRow({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+/**
+ * A filter that takes several values at once — the shape the Exchange picker
+ * already had, so Underlying and Expiry behave the same way (issue #2977).
+ * The popover from 768 and the bottom sheet below it open the same list.
+ */
+function MultiPicker({
+  title,
+  placeholder,
+  options,
+  selected,
+  onToggle,
+  onClear,
+}: {
+  title: string
+  placeholder: string
+  options: string[]
+  selected: string[]
+  onToggle: (value: string) => void
+  onClear: () => void
+}) {
+  // The popover from 768 and the bottom sheet below it, mounted where drawn so
+  // only one of them is in the page at a time.
+  const phone = useMediaQuery(PHONE_QUERY)
+  const chosen = new Set(selected)
+  const list = (
+    <>
+      <div className="flex min-h-8 items-center justify-between px-2 text-xs text-text-3 max-md:min-h-11 max-md:text-sm">
+        <span>Pick one or more</span>
+        {selected.length > 0 ? (
+          <button
+            type="button"
+            onClick={onClear}
+            className="rounded-sm px-1 text-text-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
+      <div className="space-y-px">
+        {options.map((value) => {
+          const checked = chosen.has(value)
+          return (
+            <label
+              key={value}
+              className={cn(
+                'flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm hover:bg-raised max-md:h-11',
+                checked && 'bg-pressed hover:bg-pressed'
+              )}
+            >
+              <Checkbox checked={checked} onCheckedChange={() => onToggle(value)} />
+              <span className="flex-1 font-mono">{value}</span>
+              {checked ? <Check className="size-3.5 text-foreground" /> : null}
+            </label>
+          )
+        })}
+      </div>
+    </>
+  )
+
+  const label =
+    selected.length === 0
+      ? placeholder
+      : selected.length === 1
+        ? selected[0]
+        : `${selected.length} selected`
+
+  const trigger = (className?: string) => (
+    <Button
+      type="button"
+      variant="outline"
+      aria-label={title}
+      className={cn(
+        'w-full justify-between border-edge bg-raised px-[9px] font-normal hover:bg-raised data-[state=open]:border-brand data-[state=open]:bg-raised',
+        className
+      )}
+    >
+      <span
+        className={cn(
+          'truncate text-left',
+          selected.length === 0 && 'text-text-3',
+          selected.length === 1 && 'font-mono'
+        )}
+      >
+        {label}
+      </span>
+      <ChevronDown className="size-4 shrink-0 text-text-3" />
+    </Button>
+  )
+
+  return (
+    <div>
+      {phone ? (
+        <Sheet>
+          <SheetTrigger asChild>{trigger('h-11 text-base')}</SheetTrigger>
+          <SheetContent
+            side="bottom"
+            className="max-h-[85dvh] gap-0 pb-[env(safe-area-inset-bottom)]"
+          >
+            <SheetHeader className="pr-14">
+              <SheetTitle>{title}</SheetTitle>
+            </SheetHeader>
+            <div className="overflow-y-auto px-2 pb-4">{list}</div>
+          </SheetContent>
+        </Sheet>
+      ) : (
+        <Popover>
+          <PopoverTrigger asChild>{trigger()}</PopoverTrigger>
+          <PopoverContent className="max-h-80 w-64 overflow-auto p-1" align="start">
+            {list}
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
+  )
+}
+
 export default function Token() {
   // Below 768 the form is one column: Search Symbol is drawn beside Exchange
   // from 768 and under every field on a phone, and it is mounted where it is
@@ -130,11 +257,12 @@ export default function Token() {
   const navigate = useNavigate()
   const [symbol, setSymbol] = useState('')
   const [exchanges, setExchanges] = useState<string[]>([])
-  const [underlying, setUnderlying] = useState('')
+  const [selectedUnderlyings, setSelectedUnderlyings] = useState<string[]>([])
   const [instrumentTypes, setInstrumentTypes] = useState<string[]>([])
-  const [expiry, setExpiry] = useState('')
+  const [selectedExpiries, setSelectedExpiries] = useState<string[]>([])
   const [strikeMin, setStrikeMin] = useState('')
   const [strikeMax, setStrikeMax] = useState('')
+  const [strikesAtm, setStrikesAtm] = useState('')
 
   const [underlyings, setUnderlyings] = useState<string[]>([])
   const [expiries, setExpiries] = useState<string[]>([])
@@ -155,6 +283,8 @@ export default function Token() {
   const isFnoExchange = exchanges.length === 1 && fnoExchanges.some((ex) => ex.value === exchange)
   const exchangeCsv = exchanges.join(',')
   const instrumentTypeCsv = instrumentTypes.join(',')
+  const underlyingCsv = selectedUnderlyings.join(',')
+  const expiryCsv = selectedExpiries.join(',')
 
   const toggleExchange = (value: string) => {
     setExchanges((prev) =>
@@ -168,12 +298,25 @@ export default function Token() {
     )
   }
 
+  const toggleUnderlying = (value: string) => {
+    setSelectedUnderlyings((prev) =>
+      prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]
+    )
+  }
+
+  const toggleExpiry = (value: string) => {
+    setSelectedExpiries((prev) =>
+      prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]
+    )
+  }
+
   const resetFnoFilters = useCallback(() => {
-    setUnderlying('')
+    setSelectedUnderlyings([])
     setInstrumentTypes([])
-    setExpiry('')
+    setSelectedExpiries([])
     setStrikeMin('')
     setStrikeMax('')
+    setStrikesAtm('')
   }, [])
 
   // Fetch underlyings when exchange changes to FNO
@@ -192,15 +335,13 @@ export default function Token() {
 
     const fetchData = async () => {
       try {
-        const [underlyingsRes, expiriesRes] = await Promise.all([
-          // include_futures=true so MCX commodities with only live FUT contracts
-          // (NATURALGASMINI, COPPER, LEADMINI, ...) appear in the dropdown.
-          // Option-chain pages keep the default (options-only) behaviour.
-          fetch(`/search/api/underlyings?exchange=${exchange}&include_futures=true`, {
-            credentials: 'include',
-          }),
-          fetch(`/search/api/expiries?exchange=${exchange}`, { credentials: 'include' }),
-        ])
+        // include_futures=true so MCX commodities with only live FUT contracts
+        // (NATURALGASMINI, COPPER, LEADMINI, ...) appear in the dropdown.
+        // Option-chain pages keep the default (options-only) behaviour.
+        const underlyingsRes = await fetch(
+          `/search/api/underlyings?exchange=${exchange}&include_futures=true`,
+          { credentials: 'include' }
+        )
 
         if (cancelled) return
 
@@ -209,14 +350,6 @@ export default function Token() {
           if (cancelled) return
           if (data.status === 'success' && Array.isArray(data.underlyings)) {
             setUnderlyings(data.underlyings)
-          }
-        }
-
-        if (expiriesRes.ok) {
-          const data = await expiriesRes.json()
-          if (cancelled) return
-          if (data.status === 'success' && Array.isArray(data.expiries)) {
-            setExpiries(data.expiries)
           }
         }
       } catch (_error) {
@@ -232,33 +365,48 @@ export default function Token() {
     }
   }, [exchange, isFnoExchange, resetFnoFilters])
 
-  // Fetch expiries when underlying changes
+  // Fetch expiries for the exchange, and for each underlying picked: a trader
+  // comparing two underlyings wants the union of their expiries in one list.
   useEffect(() => {
-    if (!isFnoExchange || !underlying) return
+    if (!isFnoExchange) return
 
-    // Dropped when the underlying changes, so the expiries of the one picked
-    // before can never replace those of the one picked now.
+    // Dropped when the selection changes, so the expiries of what was picked
+    // before can never replace those of what is picked now. Each underlying's
+    // list is fetched; the union is what a trader wants to see.
+    const controller = new AbortController()
     let cancelled = false
-    const fetchExpiriesForUnderlying = async () => {
+    const loadExpiries = async () => {
       try {
-        const response = await fetch(
-          `/search/api/expiries?exchange=${exchange}&underlying=${underlying}`,
-          { credentials: 'include' }
+        const scope = selectedUnderlyings.length > 0 ? selectedUnderlyings : ['']
+        const replies = await Promise.all(
+          scope.map(async (underlying) => {
+            const params = new URLSearchParams({ exchange })
+            if (underlying) params.append('underlying', underlying)
+            const response = await fetch(`/search/api/expiries?${params}`, {
+              credentials: 'include',
+              signal: controller.signal,
+            })
+            if (cancelled || !response.ok) return null
+            return await response.json()
+          })
         )
-        if (cancelled || !response.ok) return
-        const data = await response.json()
         if (cancelled) return
-        if (data.status === 'success' && Array.isArray(data.expiries)) {
-          setExpiries(data.expiries)
+        const union = new Set<string>()
+        for (const data of replies) {
+          if (data?.status === 'success' && Array.isArray(data.expiries)) {
+            for (const expiry of data.expiries) union.add(expiry)
+          }
         }
+        setExpiries([...union])
       } catch (_error) {}
     }
 
-    fetchExpiriesForUnderlying()
+    loadExpiries()
     return () => {
       cancelled = true
+      controller.abort()
     }
-  }, [underlying, exchange, isFnoExchange])
+  }, [selectedUnderlyings, exchange, isFnoExchange])
 
   // Debounced search for autocomplete
   const performAutocompleteSearch = useCallback(
@@ -279,11 +427,12 @@ export default function Token() {
         const params = new URLSearchParams()
         params.append('q', query)
         if (exch) params.append('exchange', exch)
-        if (underlying) params.append('underlying', underlying)
-        if (expiry) params.append('expiry', expiry)
+        if (underlyingCsv) params.append('underlying', underlyingCsv)
+        if (expiryCsv) params.append('expiry', expiryCsv)
         if (instrumentTypeCsv) params.append('instrumenttype', instrumentTypeCsv)
         if (strikeMin) params.append('strike_min', strikeMin)
         if (strikeMax) params.append('strike_max', strikeMax)
+        if (strikesAtm) params.append('strikes_atm', strikesAtm)
 
         const response = await fetch(`/search/api/search?${params}`, {
           credentials: 'include',
@@ -299,7 +448,7 @@ export default function Token() {
         setIsLoading(false)
       }
     },
-    [underlying, expiry, instrumentTypeCsv, strikeMin, strikeMax]
+    [underlyingCsv, expiryCsv, instrumentTypeCsv, strikeMin, strikeMax, strikesAtm]
   )
 
   // Debounced input handler — fires ONLY when the user types in the Symbol
@@ -358,44 +507,37 @@ export default function Token() {
     persistToHistory({
       symbol,
       exchange: exchangeCsv,
-      underlying: underlying || undefined,
-      expiry: expiry || undefined,
+      underlying: underlyingCsv || undefined,
+      expiry: expiryCsv || undefined,
       instrumentType: instrumentTypeCsv || undefined,
       strikeMin: strikeMin || undefined,
       strikeMax: strikeMax || undefined,
+      strikesAtm: strikesAtm || undefined,
       ts: Date.now(),
     })
 
     const params = new URLSearchParams()
     if (symbol) params.append('symbol', symbol)
     if (exchangeCsv) params.append('exchange', exchangeCsv)
-    if (underlying) params.append('underlying', underlying)
-    if (expiry) params.append('expiry', expiry)
+    if (underlyingCsv) params.append('underlying', underlyingCsv)
+    if (expiryCsv) params.append('expiry', expiryCsv)
     if (instrumentTypeCsv) params.append('instrumenttype', instrumentTypeCsv)
     if (strikeMin) params.append('strike_min', strikeMin)
     if (strikeMax) params.append('strike_max', strikeMax)
+    if (strikesAtm) params.append('strikes_atm', strikesAtm)
 
     navigate(`/search?${params.toString()}`)
   }
 
   const applyHistoryEntry = (entry: SearchHistoryEntry) => {
     setSymbol(entry.symbol)
-    setExchanges(
-      (entry.exchange || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    )
-    setUnderlying(entry.underlying || '')
-    setExpiry(entry.expiry || '')
-    setInstrumentTypes(
-      (entry.instrumentType || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    )
+    setExchanges(parseCsvList(entry.exchange))
+    setSelectedUnderlyings(parseCsvList(entry.underlying))
+    setSelectedExpiries(parseCsvList(entry.expiry))
+    setInstrumentTypes(parseCsvList(entry.instrumentType))
     setStrikeMin(entry.strikeMin || '')
     setStrikeMax(entry.strikeMax || '')
+    setStrikesAtm(entry.strikesAtm || '')
     setSymbolError('')
     persistToHistory({ ...entry, ts: Date.now() })
     const params = new URLSearchParams()
@@ -406,6 +548,7 @@ export default function Token() {
     if (entry.instrumentType) params.append('instrumenttype', entry.instrumentType)
     if (entry.strikeMin) params.append('strike_min', entry.strikeMin)
     if (entry.strikeMax) params.append('strike_max', entry.strikeMax)
+    if (entry.strikesAtm) params.append('strikes_atm', entry.strikesAtm)
     navigate(`/search?${params.toString()}`)
   }
 
@@ -685,18 +828,14 @@ export default function Token() {
             <div className="grid grid-cols-2 gap-x-3 gap-y-3 md:flex md:flex-wrap md:items-end">
               <div className="col-span-2 space-y-1.5 md:w-50">
                 <Label>Underlying</Label>
-                <NativeSelect
-                  value={underlying}
-                  onChange={(e) => setUnderlying(e.target.value)}
-                  className="font-mono md:h-8"
-                >
-                  <option value="">All Underlyings</option>
-                  {(underlyings || []).map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </NativeSelect>
+                <MultiPicker
+                  title="Underlying"
+                  placeholder="All Underlyings"
+                  options={underlyings}
+                  selected={selectedUnderlyings}
+                  onToggle={toggleUnderlying}
+                  onClear={() => setSelectedUnderlyings([])}
+                />
               </div>
 
               <div className="col-span-2 space-y-1.5">
@@ -733,18 +872,14 @@ export default function Token() {
 
               <div className="col-span-2 space-y-1.5 md:w-50">
                 <Label>Expiry Date</Label>
-                <NativeSelect
-                  value={expiry}
-                  onChange={(e) => setExpiry(e.target.value)}
-                  className="font-mono md:h-8"
-                >
-                  <option value="">All Expiries</option>
-                  {(expiries || []).map((e) => (
-                    <option key={e} value={e}>
-                      {e}
-                    </option>
-                  ))}
-                </NativeSelect>
+                <MultiPicker
+                  title="Expiry Date"
+                  placeholder="All Expiries"
+                  options={expiries}
+                  selected={selectedExpiries}
+                  onToggle={toggleExpiry}
+                  onClear={() => setSelectedExpiries([])}
+                />
               </div>
 
               {/* Strike Range (for options only) */}
@@ -767,6 +902,20 @@ export default function Token() {
                       placeholder="e.g., 26000"
                       value={strikeMax}
                       onChange={(e) => setStrikeMax(e.target.value)}
+                      className="text-right font-mono max-md:h-11"
+                    />
+                  </div>
+                  {/* Nearest N strikes to each underlying's live price — the
+                      results are narrowed server-side from one batched quote. */}
+                  <div className="col-span-2 space-y-1.5 md:w-40">
+                    <Label htmlFor="strikes-atm">N strikes from ATM</Label>
+                    <Input
+                      id="strikes-atm"
+                      type="number"
+                      min={1}
+                      placeholder="e.g., 20"
+                      value={strikesAtm}
+                      onChange={(e) => setStrikesAtm(e.target.value)}
                       className="text-right font-mono max-md:h-11"
                     />
                   </div>
