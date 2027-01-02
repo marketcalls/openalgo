@@ -227,6 +227,7 @@ def test_the_providers_are_listed_by_name():
     labels = [spec.label for spec in agent_settings.WEBSEARCH_PROVIDERS]
 
     assert labels == [
+        "Automatio",
         "DuckDuckGo",
         "Exa",
         "Firecrawl",

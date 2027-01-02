@@ -6,6 +6,17 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind
 each fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Automatio for the agent's web search
+
+- **Automatio is a web search provider** in Agent settings, Web search. It finds
+  pages. It does not read a page or answer a question.
+- **When several providers have a key**, Automatio is asked last, unless you
+  choose it as the search provider.
+- **Upgrade from 3.0.0.1:** there is nothing to set. Your provider and keys stay
+  as they are, and Automatio is not used until you store an Automatio key.
+
 ## [3.0.0.1] - 2027-01-02
 
 ### Security Update

@@ -8,6 +8,7 @@ import {
 } from './settingsStatus'
 
 const LABELS: Record<WebSearchProvider['id'], string> = {
+  automatio: 'Automatio',
   duckduckgo: 'DuckDuckGo',
   exa: 'Exa',
   firecrawl: 'Firecrawl',
@@ -63,6 +64,12 @@ describe('searchRoutingState', () => {
     )
     expect(searchRoutingState(config('duckduckgo', ['serpapi', 'tavily'])).text).toContain(
       'Link searches run on Tavily'
+    )
+    expect(searchRoutingState(config('automatio', ['automatio', 'tavily'])).text).toBe(
+      'Link searches run on Automatio.'
+    )
+    expect(searchRoutingState(config('duckduckgo', ['automatio', 'serpapi'])).text).toContain(
+      'Link searches run on SerpApi'
     )
   })
 
