@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import httpx
 import numpy as np
@@ -124,12 +125,33 @@ def replace_symtoken_table(frames):
 # also listed by the scripmaster API but nothing reads it, so it is skipped.
 REQUIRED_SEGMENTS = ("NSE_CM", "NSE_FO", "BSE_CM", "CDE_FO", "MCX_FO", "BSE_FO")
 
+# One segment file can be a few megabytes, and a slow link needs longer than the
+# 30 seconds each of them used to get. They are fetched together, so this is a
+# bound on the whole set rather than a cost paid six times.
+SEGMENT_DOWNLOAD_TIMEOUT_SECONDS = 60
+
+
+def _fetch_kotak_segment(client, key, url):
+    """Fetch one segment file, or raise with what that segment answered."""
+    logger.info(f"Downloading {key} from {url}")
+    response = client.get(url, timeout=SEGMENT_DOWNLOAD_TIMEOUT_SECONDS)
+    if response.status_code != 200:
+        raise Exception(f"status code {response.status_code}")
+    if not response.content.strip():
+        raise Exception("the file was empty")
+    return response.content
+
 
 def download_csv_kotak_data(output_path):
     """Download every segment file, or raise.
 
     Each file is needed: a refresh that went ahead with one segment missing
     replaced the table without it, silently dropping that segment's symbols.
+
+    The six files are independent downloads from the same host, so they are
+    fetched together. One at a time made a slow link pay the sum of six waits,
+    and the failure that aborted the refresh did not name the segment until the
+    last file had been tried.
     """
     logger.info("Downloading Master Contract CSV Files")
 
@@ -147,50 +169,44 @@ def download_csv_kotak_data(output_path):
     # Create a list to hold the paths of the downloaded files
     downloaded_files = []
     failed = []
+    contents = {}
 
-    # Iterate through the segments and download the CSV files
-    for key in REQUIRED_SEGMENTS:
-        url = csv_urls.get(key)
-        if not url:
-            logger.error(f"Scripmaster did not list a file for {key}")
-            failed.append(key)
-            continue
-        try:
-            logger.info(f"Downloading {key} from {url}")
-            # Send GET request using httpx
-            response = client.get(url, timeout=30)
-            # Check if the request was successful
-            if response.status_code == 200 and response.content.strip():
-                # Construct the full output path for the file
-                file_path = f"{output_path}/{key}.csv"
-                # Write the content to the file
-                with open(file_path, "wb") as file:
-                    file.write(response.content)
-                downloaded_files.append(file_path)
-                logger.info(f"Successfully downloaded {key} ({len(response.content)} bytes)")
-            else:
-                logger.error(
-                    f"Failed to download {key} from {url}. Status code: {response.status_code}, "
-                    f"bytes: {len(response.content)}"
-                )
+    # Fetch the segments together, then write them once every answer is in.
+    with ThreadPoolExecutor(max_workers=len(REQUIRED_SEGMENTS)) as pool:
+        pending = {}
+        for key in REQUIRED_SEGMENTS:
+            url = csv_urls.get(key)
+            if not url:
+                logger.error(f"Scripmaster did not list a file for {key}")
                 failed.append(key)
-        except httpx.HTTPError as e:
-            logger.error(f"HTTP error downloading {key}: {e}")
-            failed.append(key)
-        except Exception as e:
-            logger.error(f"Error downloading {key}: {e}")
-            failed.append(key)
+                continue
+            pending[pool.submit(_fetch_kotak_segment, client, key, url)] = key
+
+        for future in as_completed(pending):
+            key = pending[future]
+            try:
+                contents[key] = future.result()
+            except Exception as e:
+                logger.error(f"Error downloading {key}: {e}")
+                failed.append(key)
+
+    for key in REQUIRED_SEGMENTS:
+        content = contents.get(key)
+        if content is None:
+            continue
+        # Construct the full output path for the file
+        file_path = f"{output_path}/{key}.csv"
+        # Write the content to the file
+        with open(file_path, "wb") as file:
+            file.write(content)
+        downloaded_files.append(file_path)
+        logger.info(f"Successfully downloaded {key} ({len(content)} bytes)")
 
     if failed:
         raise Exception(
             f"Could not download the Kotak symbol files for {', '.join(failed)}. "
             "Your existing symbols were kept; try the download again."
         )
-
-    logger.info(f"Downloaded {len(downloaded_files)} files successfully")
-    return downloaded_files
-
-
 def process_kotak_nse_csv(path):
     """
     Processes the kotak CSV file to fit the existing database schema and performs exchange name mapping.
